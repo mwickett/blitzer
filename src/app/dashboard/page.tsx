@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getDashboard } from "@/server/queries/stats";
 import { requireSignedIn } from "@/server/pageAuth";
+import YearInBlitzBanner from "@/components/YearInBlitzBanner";
 import CircleCtaSection from "./_components/CircleCtaSection";
 import DashboardGrid from "./_components/DashboardGrid";
 
@@ -32,6 +33,7 @@ export default async function Dashboard() {
   return (
     <section className="p-5">
       <CircleCtaSection />
+      {stats.games.gamesCount > 0 ? <YearInBlitzBanner scope="player" /> : null}
       <DashboardGrid
         stats={stats}
         initialLayout={layout}
