@@ -21,6 +21,11 @@ const TOPICS = [
     blurb: "The Dutch Blitz math, and what Blitzer does with it.",
   },
   {
+    href: "/guide/score-calculator",
+    title: "Score calculator",
+    blurb: "Score one round in seconds, no account needed.",
+  },
+  {
     href: "/guide/circles-and-pickup-games",
     title: "Circles & pickup games",
     blurb: "Two ways to play. Which one you want depends on how often.",
