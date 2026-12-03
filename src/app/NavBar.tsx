@@ -54,8 +54,8 @@ export default function NavBar({ children }: { children: React.ReactNode[] }) {
   const appLinks = signedInLinks(llmEnabled);
 
   return (
-    <div className="flex min-h-dvh flex-col">
-      <header className="sticky top-0 z-50 w-full border-b pt-[env(safe-area-inset-top)] bg-background/95 backdrop-blur-sm supports-backdrop-filter:bg-background/60">
+    <div className="flex min-h-dvh flex-col print:min-h-0">
+      <header className="sticky top-0 z-50 w-full border-b print:hidden pt-[env(safe-area-inset-top)] bg-background/95 backdrop-blur-sm supports-backdrop-filter:bg-background/60">
         <div className="container flex h-14 min-w-0 items-center gap-2 sm:gap-3">
           {/* Signed-out visitors have one link, so they get it inline in the
               header rather than a drawer with nothing else in it. */}
@@ -165,7 +165,7 @@ export default function NavBar({ children }: { children: React.ReactNode[] }) {
           </div>
         </div>
       </header>
-      <main className="flex-1 flex flex-col min-h-[calc(100dvh-3.5rem-env(safe-area-inset-top,0px))]">
+      <main className="flex-1 flex flex-col min-h-[calc(100dvh-3.5rem-env(safe-area-inset-top,0px))] print:min-h-0">
         {children[0]}
         {children.slice(1)}
       </main>

@@ -31,6 +31,11 @@ const TOPICS = [
     blurb: "Batting average, win odds, and the charts during a game.",
   },
   {
+    href: "/guide/score-sheet",
+    title: "Printable score sheet",
+    blurb: "A paper sheet that does the doubling, and a card for the box.",
+  },
+  {
     href: "/guide/why-blitzer",
     title: "Why Blitzer",
     blurb: "Why this exists at all.",
