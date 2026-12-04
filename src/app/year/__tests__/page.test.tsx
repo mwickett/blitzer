@@ -58,7 +58,7 @@ describe("Your year in Blitz", () => {
     expect(card("Best round")).toHaveTextContent("+44Round 1, Dec 31");
     expect(within(card("Best round")).getByRole("link")).toHaveAttribute("href", "/games/g4");
     expect(card("Closest win")).toHaveTextContent(
-      "On the tiebreakLevel on points, fewer Blitz cards left, Dec 24",
+      "On the tiebreakLevel on points, Dec 24",
     );
     expect(card("Top rival")).toHaveTextContent(
       "4 games together. You finished ahead 3 times, Ben 1 time.",

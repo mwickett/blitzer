@@ -189,7 +189,7 @@ function YearBody({
               }
               detail={
                 closestFinish.margin === 0
-                  ? `${closestFinish.winnerName} won on fewer Blitz cards left, ${formatRecapDay(closestFinish.at)}`
+                  ? `${closestFinish.winnerName} won on the tiebreak, ${formatRecapDay(closestFinish.at)}`
                   : `${closestFinish.winnerName} won, ${formatRecapDay(closestFinish.at)}`
               }
               href={`/games/${closestFinish.gameId}`}

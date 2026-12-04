@@ -315,6 +315,7 @@ export function summarizePlayerYear(
       )[0] ?? null;
 
   const { mine } = summarizeMomentHistory(games, playerId, 0);
+  mine.bounce_back = bounceBacksInYear(history, playerId, year);
   const moments = tallyMoments((kind) => mine[kind]);
 
   return {
@@ -333,6 +334,33 @@ export function summarizePlayerYear(
     moments,
     badges: badgesEarnedInYear(history, games, playerId, year),
   };
+}
+
+/**
+ * Bounce backs whose win falls in the year. The loss before one can be last
+ * December's, so this reads the whole history rather than the year's games.
+ */
+function bounceBacksInYear(
+  history: BadgeGame[],
+  playerId: string,
+  year: number,
+): number {
+  const decided = byFinish(
+    history.filter(
+      (game) => game.winnerId && game.players.some((p) => p.id === playerId),
+    ),
+  );
+  let count = 0;
+  for (let i = 1; i < decided.length; i++) {
+    if (
+      decided[i].winnerId === playerId &&
+      decided[i - 1].winnerId !== playerId &&
+      recapYearOf(decided[i].finishedAt) === year
+    ) {
+      count++;
+    }
+  }
+  return count;
 }
 
 function badgesEarnedInYear(

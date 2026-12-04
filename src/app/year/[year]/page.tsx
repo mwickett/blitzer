@@ -127,7 +127,7 @@ function YearBody({ summary, final }: { summary: PlayerYear; final: boolean }) {
             }
             detail={
               closestWin.margin === 0
-                ? `Level on points, fewer Blitz cards left, ${formatRecapDay(closestWin.at)}`
+                ? `Level on points, ${formatRecapDay(closestWin.at)}`
                 : formatRecapDay(closestWin.at)
             }
             href={`/games/${closestWin.gameId}`}

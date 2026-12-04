@@ -175,6 +175,23 @@ describe("a player's year", () => {
     ]);
   });
 
+  it("counts a bounce back in the year of the win, after last year's loss", () => {
+    const turnOfYear = [
+      game("d1", "2025-12-30T02:00:00Z", "ben", [{ ana: [10, 2], ben: [40, 0] }]),
+      game("d2", "2026-01-03T02:00:00Z", "ana", [{ ana: [40, 0], ben: [10, 2] }]),
+    ];
+    const bounceBacks = (y: number) =>
+      summarizePlayerYear(turnOfYear, "ana", y).moments.find(
+        (moment) => moment.kind === "bounce_back",
+      );
+    expect(bounceBacks(2026)).toEqual({
+      kind: "bounce_back",
+      label: "Bounce back",
+      count: 1,
+    });
+    expect(bounceBacks(2025)).toBeUndefined();
+  });
+
   it("is empty, not broken, for a year without games", () => {
     expect(summarizePlayerYear(history, "ana", 2024)).toMatchObject({
       name: null,
