@@ -199,3 +199,8 @@ async function reconcileCompletion(
     : null;
   return transition;
 }
+
+/** A round write that finished or reopened its game, for the follow-up layer. */
+export type RoundTransition = NonNullable<
+  Awaited<ReturnType<typeof reconcileCompletion>>
+>;

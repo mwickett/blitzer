@@ -32,7 +32,7 @@ Every PostHog product event Blitzer sends, where it fires, and what it carries. 
 
 | Event | Fires when | Properties |
 | --- | --- | --- |
-| `create_game` | A Circle game is created | `gameId`, `playerCount`, `guestPlayerCount`, `win_threshold` (camelCase kept for history) |
+| `create_game` | A Circle game is created | `gameId`, `playerCount`, `guestPlayerCount`, `win_threshold` (camelCase kept for history), `source` (`mcp` when an agent started it; absent from the app) |
 | `clone_game` | A rematch creates a new game | `originalGameId`, `newGameId` (camelCase kept for history) |
 | `game_note_saved` | A player saves or clears a game's note | `game_id`, `has_note` (the note text is never sent) |
 | `game_tag_saved` | A player sets, changes or removes a game's tag | `game_id`, `has_tag` (the tag text is never sent) |
@@ -56,6 +56,14 @@ Every PostHog product event Blitzer sends, where it fires, and what it carries. 
 | --- | --- | --- |
 | `key_moment_uploaded` | A player saves a photo to a game | `game_id`, `has_caption`, `has_round`, `size_kb` |
 | `key_moment_deleted` | The uploader removes their photo | `game_id` |
+
+## MCP server (server)
+
+| Event | Fires when | Properties |
+| --- | --- | --- |
+| `mcp_tool_called` | An agent calls a Blitzer MCP tool with a valid token | `tool`, `ok` (false when the tool refused or failed) |
+
+Rounds saved through MCP fire `update_game_as_finished` and `game_reopened_after_edit` like the app; the client `scoring_*` events don't fire.
 
 ## Account (server)
 
