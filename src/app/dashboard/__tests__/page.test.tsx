@@ -21,6 +21,12 @@ jest.mock("../_components/DashboardGrid", () => ({
   ),
 }));
 
+// Seasonal, so the dashboard test only checks who it is offered to.
+jest.mock("@/components/YearInBlitzBanner", () => ({
+  __esModule: true,
+  default: () => <div data-testid="year-in-blitz" />,
+}));
+
 const layout = { cards: ["record"] };
 const dashboard = (gamesCount: number) => ({ stats: { games: { gamesCount } }, layout });
 
@@ -54,6 +60,12 @@ describe("Dashboard page", () => {
     await renderPage(Dashboard());
     expect(screen.getByText("Your stats start with your first game.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Start a game" })).toHaveAttribute("href", "/games/new");
+    expect(screen.queryByTestId("year-in-blitz")).not.toBeInTheDocument();
+  });
+
+  it("offers Year in Blitz to players with games", async () => {
+    await renderPage(Dashboard());
+    expect(screen.getByTestId("year-in-blitz")).toBeInTheDocument();
   });
 
   it("does not load stats for a signed-out visitor", async () => {

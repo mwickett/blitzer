@@ -33,3 +33,21 @@ export async function getOrgMemberClerkIds(
 
   return memberIds;
 }
+
+/**
+ * The organization's (Circle's) name, or null when Clerk can't say. Pages
+ * that show it have a generic fallback, so a lookup failure never fails them.
+ */
+export async function getOrgName(
+  organizationId: string
+): Promise<string | null> {
+  try {
+    const client = await clerkClient();
+    const organization = await client.organizations.getOrganization({
+      organizationId,
+    });
+    return organization.name.trim() || null;
+  } catch {
+    return null;
+  }
+}

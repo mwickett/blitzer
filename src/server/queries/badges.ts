@@ -22,6 +22,29 @@ export async function getBadgeGamesForUser(
   db: Db = prisma,
   window = BADGE_GAMES_WINDOW,
 ): Promise<BadgeGame[]> {
+  return loadBadgeGames(playedBy(userId), window, db);
+}
+
+/** When the game row `g` finished; older games have no end time. */
+export const GAME_FINISHED_AT = Prisma.raw("COALESCE(g.ended_at, g.created_at)");
+
+/** Games with a seat for the user, as a condition on `g`. */
+export function playedBy(userId: string): Prisma.Sql {
+  return Prisma.sql`EXISTS (
+    SELECT 1 FROM "GamePlayers" p
+    WHERE p."gameId" = g.id AND p."userId" = ${userId}
+  )`;
+}
+
+/**
+ * Round-by-round series for the latest `limit` finished games matching
+ * `where`, a condition on the game row `g`.
+ */
+export async function loadBadgeGames(
+  where: Prisma.Sql,
+  limit: number,
+  db: Db = prisma,
+): Promise<BadgeGame[]> {
   type Row = {
     gameId: string;
     finishedAt: Date;
@@ -36,16 +59,13 @@ export async function getBadgeGamesForUser(
   const rows = await db.$queryRaw<Row[]>(Prisma.sql`
     WITH recent AS (
       SELECT g.id, g."winnerId", g.win_threshold,
-             COALESCE(g.ended_at, g.created_at) AS finished_at
+             ${GAME_FINISHED_AT} AS finished_at
       FROM "Game" g
       WHERE g.started_at IS NOT NULL
         AND g.is_finished
-        AND EXISTS (
-          SELECT 1 FROM "GamePlayers" p
-          WHERE p."gameId" = g.id AND p."userId" = ${userId}
-        )
+        AND ${where}
       ORDER BY finished_at DESC, g.id DESC
-      LIMIT ${window}
+      LIMIT ${limit}
     ),
     seats AS (
       SELECT
