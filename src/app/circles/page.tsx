@@ -9,6 +9,7 @@ import {
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { requireCircle } from "@/server/pageAuth";
+import YearInBlitzBanner from "@/components/YearInBlitzBanner";
 
 export const metadata: Metadata = { title: "Circle standings — Blitzer" };
 
@@ -21,6 +22,7 @@ export default async function CircleStandingsPage() {
 
   return (
     <main className="container mx-auto px-4 py-8">
+      <YearInBlitzBanner scope="circle" />
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold">Circle standings</h1>

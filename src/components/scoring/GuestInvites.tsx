@@ -6,6 +6,7 @@ import { usePostHog } from "posthog-js/react";
 import { type PlayerWithScore } from "./types";
 
 interface GuestInvitesProps {
+  gameId: string;
   guests: PlayerWithScore[];
   winnerId: string;
 }
@@ -19,19 +20,25 @@ export function inviteMessage(guest: PlayerWithScore, won: boolean) {
   return `${guest.name}, ${result}! Make a free Blitzer account and your next games will count toward your own stats.`;
 }
 
+/** The game's own page, where `invite=1` swaps in the account offer. */
+export function inviteUrl(origin: string, gameId: string) {
+  return `${origin}/games/${gameId}?invite=1`;
+}
+
 /**
- * Post-game invites for guest players. The invite is a link to Blitzer's
- * home page shared from the player's own phone; the guest signs up into a
- * fresh account and this game's scores stay guest scores.
+ * Post-game invites for guest players, shared from the player's own phone.
+ * The link opens this game, so the guest sees the result the message
+ * mentions next to the offer to sign up. The guest signs up into a fresh
+ * account and this game's scores stay guest scores.
  */
-export function GuestInvites({ guests, winnerId }: GuestInvitesProps) {
+export function GuestInvites({ gameId, guests, winnerId }: GuestInvitesProps) {
   const posthog = usePostHog();
   const [states, setStates] = useState<Record<string, InviteState>>({});
 
   if (guests.length === 0) return null;
 
   const invite = async (guest: PlayerWithScore) => {
-    const url = window.location.origin;
+    const url = inviteUrl(window.location.origin, gameId);
     const text = inviteMessage(guest, guest.id === winnerId);
     let method: "share" | "copy";
     try {

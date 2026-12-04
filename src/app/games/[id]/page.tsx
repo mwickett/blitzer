@@ -16,7 +16,9 @@ import {
   assignColorsToPlayers,
 } from "@/lib/scoring/colors";
 import { auth } from "@clerk/nextjs/server";
-import { Suspense } from "react";
+import type { Metadata } from "next";
+import { cache, Suspense } from "react";
+import { describeGameForSharing } from "@/lib/gameShare";
 import { isLlmFeaturesEnabled } from "@/featureFlags";
 import GameStory, { GameStorySkeleton } from "./GameStory";
 import GameNote from "./GameNote";
@@ -24,15 +26,62 @@ import GameTag from "./GameTag";
 import ShareResult from "./ShareResult";
 import KeyMoments from "./KeyMoments";
 import { isKeyMomentStorageConfigured } from "@/server/keyMoments";
+import ScoredWithBlitzer from "./ScoredWithBlitzer";
 
-export default async function GameView(props: {
+// The share tags and the page read the same game once per request.
+const loadGame = cache(getGameById);
+
+type GameViewProps = {
   params: Promise<{ id: string }>;
-}) {
+  searchParams?: Promise<{ invite?: string | string[] }>;
+};
+
+/**
+ * Chat apps preview a shared game from these tags: who won or leads, under
+ * the game's own address, with the recap picture from opengraph-image.tsx.
+ * No images are set here, so Next uses that picture for X's card as well.
+ * Game pages are for the people sent the link, so search engines are asked
+ * not to list them.
+ */
+export async function generateMetadata(
+  props: Pick<GameViewProps, "params">,
+): Promise<Metadata> {
+  const { id } = await props.params;
+  const game = await loadGame(id);
+  if (!game || (game.kind === "PICKUP" && !game.startedAt)) {
+    return { title: "Game — Blitzer", robots: { index: false } };
+  }
+  const { title, description } = describeGameForSharing(game);
+  const path = `/games/${game.id}`;
+  return {
+    title: `${title} — Blitzer`,
+    description,
+    alternates: { canonical: path },
+    robots: { index: false },
+    openGraph: {
+      type: "website",
+      locale: "en_US",
+      siteName: "Blitzer",
+      url: path,
+      title,
+      description,
+    },
+    twitter: {
+      card: "summary_large_image",
+      site: "@blitzerfun",
+      title,
+      description,
+    },
+  };
+}
+
+export default async function GameView(props: GameViewProps) {
   const params = await props.params;
+  const { invite } = (await props.searchParams) ?? {};
 
   // Parallelize independent async calls — they don't depend on each other
   const [gameData, { userId, orgId }] = await Promise.all([
-    getGameById(params.id),
+    loadGame(params.id),
     auth(),
   ]);
 
@@ -186,6 +235,8 @@ export default async function GameView(props: {
           />
         </Suspense>
       ) : null}
+      {/* Last, so a shared game reads through before the pitch. */}
+      {userId ? null : <ScoredWithBlitzer invite={invite === "1"} />}
     </section>
   );
 }

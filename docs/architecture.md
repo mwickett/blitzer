@@ -49,7 +49,7 @@ flowchart LR
 
 ## Request paths
 
-**Viewing.** Pages are server components that call `server/queries/<domain>` directly, which read PostgreSQL through Prisma. Circle membership comes from Clerk (`server/clerkOrgs.ts`). Public game links render a spectator view; no write affordances are shown and none are trusted on the server.
+**Viewing.** Pages are server components that call `server/queries/<domain>` directly, which read PostgreSQL through Prisma. Circle membership comes from Clerk (`server/clerkOrgs.ts`). Public game links render a spectator view; no write affordances are shown and none are trusted on the server. A game page carries its own share tags (the result line from `lib/gameShare.ts`, the recap picture from `opengraph-image.tsx`) and asks search engines not to list it; signed-out viewers also get a short card with a sign-up button (`ScoredWithBlitzer.tsx`), which a guest's post-game invite (`?invite=1`) turns into the account offer.
 
 **Scoring.** The client keeps the round draft (`useScoringDraft`) and calls the `rounds` server actions. Both create and edit go through `server/scoring/writeRound.ts`, which locks the game row, re-checks authorization, validates the roster and limits, compares the round revision, writes scores, and recomputes completion in one transaction. When a save finishes a game, completion emails are scheduled after the response.
 
@@ -60,6 +60,8 @@ flowchart LR
 **Identity.** Clerk owns sign-in and Circles. `/api/webhooks` verifies the Clerk signature and provisions or updates the local `User` by immutable Clerk user ID. Guests (`GuestUser`) have no login and exist only as game participants.
 
 **Dashboard.** The dashboard loads everything through `getDashboard` in `queries/stats.ts`, which builds on the shared bounded aggregates in `queries/playerStats.ts`. Each user's card order and hidden cards are saved on their `User` row through `mutations/dashboard.ts`.
+
+**Year in Blitz.** `/year/[year]` and `/year/[year]/circle` recap a player's and a Circle's finished games for the year, recomputed from the badge round series (`queries/yearInBlitz.ts`, `lib/scoring/yearInBlitz.ts`); nothing new is stored. Years turn at 10:00 UTC so a New Year's Eve game counts in the year it was played. Each page shares a portrait picture drawn by its `picture` route for the signed-in viewer only, never published at an address. A banner on the dashboard and Circle standings points at the year from December 20 through January.
 
 **Insights.** Everything AI is gated by the `llm-features` flag and traced to PostHog in privacy mode. `/api/chat` builds a system prompt from the caller's aggregate stats plus `queries/playerHighlights.ts` (rivals, streaks, comebacks) and streams a reply from OpenAI. Finished games get a story from `ai/gameStory.ts`, written from the stored rounds and `lib/scoring/gameHighlights.ts`, cached in `GameStory` until a round revision changes; the completion email reuses it for flagged recipients, or writes a personal version for players who saved a story style on Insights. Between rounds, `/api/games/[gameId]/recap` writes a short announcer recap from the standings and `queries/rosterHistory.ts`, and the browser reads it aloud with speech synthesis.
 

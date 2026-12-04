@@ -24,6 +24,7 @@ Every PostHog product event Blitzer sends, where it fires, and what it carries. 
 | `game_over_back_to_games` | "Back to Games" is tapped on the finished screen | none |
 | `game_result_shared` | "Share result" on a finished game shares or copies it (closing the share sheet is not counted) | `game_id`, `method` (`image` for the recap picture, `link`, `copy`) |
 | `game_over_guest_invite` | A guest invite is shared or copied from the finished screen (closing the share sheet is not counted) | `method` (`share`, `copy`), `guest_count` |
+| `year_in_blitz_shared` | "Share your year" or "Share the Circle's year" shares or saves the year's picture (closing the share sheet is not counted) | `scope` (`player`, `circle`), `year`, `method` (`image` through the share sheet, `download` where the device can't share files) |
 
 `entry_duration_ms` runs from the first value typed into the draft to the successful save, so it measures entry effort rather than how long the round took to play. It is `null` when a save happens without any typing (for example, resubmitting an unchanged edit).
 
@@ -60,6 +61,7 @@ Every PostHog product event Blitzer sends, where it fires, and what it carries. 
 
 | Event | Fires when | Properties |
 | --- | --- | --- |
+| `user_signed_up` | Clerk reports a new account (the `user.created` webhook), whichever way it signed up | none. The event id is fixed per account, so a redelivered webhook doesn't count twice |
 | `delete_account` | A player deletes their account from the Delete account page | `anonymized` |
 
 ## Email and LLM (server)
@@ -77,7 +79,7 @@ LLM generations are traced separately by `@posthog/ai` in privacy mode.
 
 | Event | Fires when | Properties |
 | --- | --- | --- |
-| `marketing_cta_clicked` | A marketing page call to action is clicked | `section`, `destination` |
+| `marketing_cta_clicked` | A call to action is clicked on a marketing page, or on the card signed-out viewers see under a game | `section` (`hero`, `final_cta`, `guide_footer`; `shared_game` under a shared game; `guest_invite` when a guest opens their post-game invite), `destination` (a path, or `sign-up`) |
 
 ## Printables
 
@@ -99,3 +101,4 @@ Signed-out visitors to `/start` are counted by its pageviews, and its buttons se
 - **Do games get abandoned?** `create_game` and `start_pickup_game` that never reach `update_game_as_finished` for the same game.
 - **Do the printed sheets and cards get used?** Pageviews of `/start` plus `start_link_opened` count the code being scanned; `printable_print_clicked` by `printable` shows what gets printed.
 - **How often do two devices collide?** `scoring_round_conflict` by `reason`.
+- **Where do new accounts come from?** `user_signed_up` counts them. For the source, run a funnel from `marketing_cta_clicked` with `destination` = `sign-up`, broken down by `section`, to `user_signed_up`: the browser's earlier clicks join the new account when it identifies after sign-up. Pickup players who sign up to join show as `user_signed_up` followed by `join_pickup_game`. Sign-ups from the nav bar and on another device have no click before them.
