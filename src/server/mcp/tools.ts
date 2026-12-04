@@ -1,0 +1,407 @@
+import { clerkClient } from "@clerk/nextjs/server";
+import type { PostHog } from "posthog-node";
+import type { User } from "@/generated/prisma/client";
+import prisma from "@/server/db/db";
+import { resolveClerkUser } from "@/server/users/provision";
+import { getOrgMemberClerkIds, getUserCircles } from "@/server/clerkOrgs";
+import { createCircleGame } from "@/server/games/createCircleGame";
+import { writeRound } from "@/server/scoring/writeRound";
+import { assertGameScoringAccess } from "@/server/scoring/access";
+import { followUpRoundWrite } from "@/server/scoring/followUpRoundWrite";
+import { getGameById, type GameDetail } from "@/server/queries/games";
+import transformGameData from "@/lib/gameLogic";
+import { SITE_URL } from "@/lib/siteMetadata";
+
+/** A refusal whose message is safe and useful to read back to the player. */
+export class ToolError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ToolError";
+  }
+}
+
+/** The signed-in player an MCP token speaks for. */
+export type McpCaller = {
+  clerkUserId: string;
+  user: Pick<User, "id" | "username">;
+  circles: { id: string; name: string }[];
+  posthog: Pick<PostHog, "captureImmediate">;
+};
+
+/**
+ * Resolves the local player for a verified Clerk user id. Provisions the row
+ * the same way pickup joins do, in case the user.created webhook is late.
+ */
+export async function resolveMcpCaller(
+  clerkUserId: string,
+  posthog: McpCaller["posthog"],
+): Promise<McpCaller> {
+  const user = await resolveClerkUser(clerkUserId, async () => {
+    const clerkUser = await (await clerkClient()).users.getUser(clerkUserId);
+    return {
+      email: clerkUser.primaryEmailAddress?.emailAddress ?? "",
+      username: clerkUser.username,
+      avatarUrl: clerkUser.imageUrl,
+    };
+  });
+  if (user.deactivatedAt) throw new ToolError("This account has been deleted.");
+  const circles = await getUserCircles(clerkUserId);
+  return { clerkUserId, user, circles, posthog };
+}
+
+function appUrl() {
+  return process.env.NEXT_PUBLIC_APP_URL || SITE_URL;
+}
+
+function normalize(name: string) {
+  return name.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/** Matches a spoken name or an id to exactly one candidate. */
+function matchOne<T extends { id: string; name: string }>(
+  candidates: T[],
+  reference: string,
+  what: string,
+): T {
+  const byId = candidates.find((candidate) => candidate.id === reference);
+  if (byId) return byId;
+  const wanted = normalize(reference);
+  const matches = candidates.filter(
+    (candidate) => normalize(candidate.name) === wanted,
+  );
+  if (matches.length === 1) return matches[0];
+  const names = candidates.map((candidate) => candidate.name).join(", ");
+  if (matches.length > 1)
+    throw new ToolError(
+      `More than one ${what} is called "${reference}". Use their id instead.`,
+    );
+  throw new ToolError(`No ${what} called "${reference}". Choose from: ${names}.`);
+}
+
+function pickCircle(caller: McpCaller, circleId?: string) {
+  if (caller.circles.length === 0)
+    throw new ToolError(
+      "You are not in a Circle yet. Set one up in Blitzer first (Circles > Set up a Circle).",
+    );
+  if (circleId) {
+    const circle = caller.circles.find(
+      (candidate) => candidate.id === circleId,
+    );
+    if (!circle) throw new ToolError("You are not a member of that Circle.");
+    return circle;
+  }
+  if (caller.circles.length > 1)
+    throw new ToolError(
+      `You are in several Circles, so pass circle_id. Your Circles: ${caller.circles
+        .map((circle) => `${circle.name} (${circle.id})`)
+        .join(", ")}.`,
+    );
+  return caller.circles[0];
+}
+
+async function circleMembers(circleId: string) {
+  const clerkIds = [...(await getOrgMemberClerkIds(circleId))];
+  const users = await prisma.user.findMany({
+    where: { clerk_user_id: { in: clerkIds }, deactivatedAt: null },
+    select: { id: true, username: true },
+    orderBy: { username: "asc" },
+  });
+  return users.map((user) => ({ id: user.id, name: user.username }));
+}
+
+export async function listCircles(caller: McpCaller) {
+  const circles = await Promise.all(
+    caller.circles.map(async (circle) => ({
+      circle_id: circle.id,
+      name: circle.name,
+      members: (await circleMembers(circle.id)).map((member) => ({
+        player_id: member.id,
+        name: member.name,
+      })),
+    })),
+  );
+  return {
+    you: { player_id: caller.user.id, name: caller.user.username },
+    circles,
+  };
+}
+
+/** The Circle whose permissions apply to this game, when the caller is in it. */
+function callerOrgFor(caller: McpCaller, game: Pick<GameDetail, "organizationId">) {
+  return caller.circles.some((circle) => circle.id === game.organizationId)
+    ? (game.organizationId ?? undefined)
+    : undefined;
+}
+
+/**
+ * Loads a game the caller played in or that belongs to one of their Circles.
+ * Any other game reads as missing, so ids can't be probed.
+ */
+async function loadGame(caller: McpCaller, gameId: string) {
+  const game = await getGameById(gameId);
+  const isPlayer = game?.players.some(
+    (player) => player.user?.clerk_user_id === caller.clerkUserId,
+  );
+  if (!game || (!isPlayer && !callerOrgFor(caller, game)))
+    throw new ToolError("No game with that id.");
+  return game;
+}
+
+function assertCanScore(caller: McpCaller, game: GameDetail) {
+  try {
+    assertGameScoringAccess(game, {
+      userId: caller.clerkUserId,
+      orgId: callerOrgFor(caller, game),
+    });
+  } catch {
+    throw new ToolError(
+      game.kind === "CIRCLE"
+        ? "Only members of this game's Circle can score it."
+        : game.kind === "PICKUP" && !game.startedAt
+          ? "This pickup game hasn't started yet. Start it in the app first."
+          : "You can't score this game.",
+    );
+  }
+}
+
+function playerName(player: GameDetail["players"][number]) {
+  return player.user?.username ?? player.guestUser?.name ?? "Unknown player";
+}
+
+/** Standings in the shape tools return, with a sentence to read aloud. */
+export function describeGame(game: GameDetail) {
+  const standings = transformGameData(game).sort(
+    (a, b) => b.total - a.total,
+  );
+  const roundsPlayed = game.rounds.length;
+  const winner = standings.find((player) => player.isWinner);
+  const lastRound = game.rounds.at(-1);
+  const order = standings
+    .map((player) => `${player.username} ${player.total}`)
+    .join(", ");
+  const summary = game.isFinished
+    ? `${winner?.username ?? "Nobody"} won after ${roundsPlayed} rounds. Final scores: ${order}.`
+    : roundsPlayed === 0
+      ? `No rounds yet. First to ${game.winThreshold} wins.`
+      : `After round ${roundsPlayed}: ${order}. First to ${game.winThreshold} wins.`;
+  return {
+    game_id: game.id,
+    url: `${appUrl()}/games/${game.id}`,
+    kind: game.kind.toLowerCase(),
+    status: game.isFinished ? "finished" : "in_progress",
+    win_threshold: game.winThreshold,
+    rounds_played: roundsPlayed,
+    next_round: game.isFinished ? null : (lastRound?.round ?? 0) + 1,
+    winner: winner?.username ?? null,
+    players: standings.map((player) => ({
+      player_id: player.id,
+      name: player.username,
+      is_guest: player.isGuest,
+      total: player.total,
+      points_to_win: game.isFinished
+        ? 0
+        : Math.max(game.winThreshold - player.total, 0),
+      round_scores: player.scoresByRound,
+    })),
+    summary,
+  };
+}
+
+export async function startGame(
+  caller: McpCaller,
+  input: {
+    circle_id?: string;
+    players: string[];
+    guests?: string[];
+    win_threshold?: number;
+  },
+) {
+  const circle = pickCircle(caller, input.circle_id);
+  const members = await circleMembers(circle.id);
+  const chosen = input.players.map((reference) =>
+    matchOne(members, reference, "member of this Circle"),
+  );
+  const users = [
+    ...chosen.map((member) => ({ id: member.id })),
+    ...(input.guests ?? []).map((name, index) => ({
+      id: `guest-${index}`,
+      username: name,
+      isGuest: true,
+    })),
+  ];
+  const result = await createCircleGame(
+    {
+      clerkUserId: caller.clerkUserId,
+      prismaUserId: caller.user.id,
+      orgId: circle.id,
+      posthog: caller.posthog,
+      source: "mcp",
+    },
+    { users, winThreshold: input.win_threshold },
+  );
+  if (!result.ok) throw new ToolError(result.message);
+  const game = await getGameById(result.gameId);
+  if (!game) throw new ToolError("The game was created but could not be loaded.");
+  return describeGame(game);
+}
+
+export async function getGame(caller: McpCaller, input: { game_id?: string }) {
+  if (input.game_id) return describeGame(await loadGame(caller, input.game_id));
+  // Without an id, the caller's latest unfinished game is the one at the table.
+  const latest = await prisma.game.findFirst({
+    where: {
+      isFinished: false,
+      kind: { in: ["CIRCLE", "PICKUP"] },
+      // An unstarted pickup lobby is not a game at the table yet.
+      startedAt: { not: null },
+      OR: [
+        { players: { some: { user: { clerk_user_id: caller.clerkUserId } } } },
+        {
+          kind: "CIRCLE",
+          organizationId: { in: caller.circles.map((circle) => circle.id) },
+        },
+      ],
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true },
+  });
+  if (!latest)
+    throw new ToolError("You have no game in progress. Start one with start_game.");
+  return describeGame(await loadGame(caller, latest.id));
+}
+
+export async function listGames(caller: McpCaller, input: { limit?: number }) {
+  const games = await prisma.game.findMany({
+    where: {
+      OR: [
+        { players: { some: { user: { clerk_user_id: caller.clerkUserId } } } },
+        {
+          kind: "CIRCLE",
+          organizationId: { in: caller.circles.map((circle) => circle.id) },
+        },
+      ],
+    },
+    orderBy: { createdAt: "desc" },
+    take: input.limit ?? 5,
+    select: { id: true },
+  });
+  const details = await Promise.all(
+    games.map((game) => getGameById(game.id)),
+  );
+  return {
+    games: details.flatMap((game) =>
+      game
+        ? [{ ...describeGame(game), started_at: game.createdAt.toISOString() }]
+        : [],
+    ),
+  };
+}
+
+export type SpokenScore = {
+  player: string;
+  blitz_pile_left?: number;
+  cards_played?: number;
+  round_total?: number;
+};
+
+/** Maps spoken player references to the game's roster, one score each. */
+function toSubmittedScores(game: GameDetail, scores: SpokenScore[]) {
+  const roster = game.players.map((player) => ({
+    id: player.userId ?? player.guestId ?? player.id,
+    name: playerName(player),
+    player,
+  }));
+  const seen = new Set<string>();
+  const submitted = scores.map((score) => {
+    const { player } = matchOne(roster, score.player, "player in this game");
+    const key = player.userId ?? player.guestId ?? player.id;
+    if (seen.has(key))
+      throw new ToolError(`${playerName(player)} has more than one score.`);
+    seen.add(key);
+    return {
+      ...(player.userId ? { userId: player.userId } : { guestId: player.guestId! }),
+      blitzPileRemaining: score.blitz_pile_left,
+      totalCardsPlayed: score.cards_played,
+      typedScore: score.round_total,
+    };
+  });
+  const missing = roster.filter(
+    ({ player }) => !seen.has(player.userId ?? player.guestId ?? player.id),
+  );
+  if (missing.length > 0)
+    throw new ToolError(
+      `Every player needs a score. Missing: ${missing.map((entry) => entry.name).join(", ")}.`,
+    );
+  return submitted;
+}
+
+// writeRound's messages speak to the scoring screen; point agents at tools.
+function roundRefusal(
+  reason: "invalid_input" | "round_conflict" | "stale_round" | "game_finished",
+  message: string,
+  kind: unknown,
+) {
+  switch (reason) {
+    case "invalid_input":
+      return message;
+    case "round_conflict":
+      return kind === "edit"
+        ? "Someone changed that round just now. Read it back with get_game and try again."
+        : "That round is already recorded with different scores. Read it back with get_game, or change it with correct_round.";
+    case "stale_round":
+      return "That isn't the next round. Call get_game for next_round.";
+    case "game_finished":
+      return "This game has finished. Use correct_round to fix a recorded round.";
+  }
+}
+
+async function saveRound(
+  caller: McpCaller,
+  game: GameDetail,
+  command: Record<string, unknown>,
+) {
+  const result = await writeRound(
+    prisma,
+    { userId: caller.clerkUserId, orgId: callerOrgFor(caller, game) },
+    command,
+  );
+  if (!result.ok) throw new ToolError(roundRefusal(result.reason, result.message, command.kind));
+  followUpRoundWrite(result.transition, {
+    clerkUserId: caller.clerkUserId,
+    posthog: caller.posthog,
+  });
+  const updated = await getGameById(game.id);
+  if (!updated) throw new ToolError("The round was saved but the game could not be loaded.");
+  return describeGame(updated);
+}
+
+export async function recordRound(
+  caller: McpCaller,
+  input: { game_id: string; round_number: number; scores: SpokenScore[] },
+) {
+  const game = await loadGame(caller, input.game_id);
+  assertCanScore(caller, game);
+  return saveRound(caller, game, {
+    kind: "create",
+    gameId: game.id,
+    roundNumber: input.round_number,
+    scores: toSubmittedScores(game, input.scores),
+  });
+}
+
+export async function correctRound(
+  caller: McpCaller,
+  input: { game_id: string; round_number: number; scores: SpokenScore[] },
+) {
+  const game = await loadGame(caller, input.game_id);
+  assertCanScore(caller, game);
+  const round = game.rounds.find((saved) => saved.round === input.round_number);
+  if (!round) throw new ToolError(`Round ${input.round_number} hasn't been recorded.`);
+  return saveRound(caller, game, {
+    kind: "edit",
+    gameId: game.id,
+    roundId: round.id,
+    expectedRevision: round.revision,
+    scores: toSubmittedScores(game, input.scores),
+  });
+}

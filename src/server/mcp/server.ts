@@ -1,0 +1,228 @@
+import * as Sentry from "@sentry/nextjs";
+import { z } from "zod";
+import { isClerkAuthInfo } from "@clerk/mcp-tools/next";
+import type { McpServer } from "@modelcontextprotocol/server";
+import posthogClient from "@/app/posthog";
+import { captureServerEvent } from "@/server/telemetry";
+import { AccountDeactivatedError } from "@/server/users/deactivate";
+import { GAME_RULES } from "@/lib/validation/gameRules";
+import {
+  ToolError,
+  correctRound,
+  getGame,
+  listCircles,
+  listGames,
+  recordRound,
+  resolveMcpCaller,
+  startGame,
+  type McpCaller,
+} from "./tools";
+
+export const MCP_INSTRUCTIONS = `Blitzer keeps score for Dutch Blitz. You act as the signed-in player.
+- One person enters every player's score for the round, as at the table.
+- Call list_circles to learn the players, then start_game. Call get_game to see standings and the next round number.
+- Each round, every player needs either blitz_pile_left plus cards_played, or a round_total, entered the same way for everyone. At least one player must have blitzed (0 left) and played at least 4 cards.
+- Read the scores back to the players and get a yes before record_round. Use correct_round to fix a recorded round.
+- Each result includes a summary sentence you can read aloud.`;
+
+type ToolContext = {
+  http?: { authInfo?: Parameters<typeof isClerkAuthInfo>[0] };
+};
+
+function textResult(value: unknown, isError = false) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(value) }],
+    ...(isError ? { isError: true } : {}),
+  };
+}
+
+/**
+ * Runs a tool as the token's player. Refusals come back as readable tool
+ * errors; anything unexpected is reported and answered generically.
+ */
+function asPlayer<I>(
+  name: string,
+  run: (caller: McpCaller, input: I) => Promise<unknown>,
+) {
+  return async (input: I, ctx: ToolContext) => {
+    const authInfo = ctx.http?.authInfo;
+    if (!isClerkAuthInfo(authInfo))
+      return textResult({ error: "Sign in to Blitzer first." }, true);
+    const posthog = posthogClient();
+    const clerkUserId = authInfo.extra.userId;
+    let ok = false;
+    try {
+      const caller = await resolveMcpCaller(clerkUserId, posthog);
+      const result = await run(caller, input);
+      ok = true;
+      return textResult(result);
+    } catch (error) {
+      if (error instanceof ToolError || error instanceof AccountDeactivatedError)
+        return textResult({ error: error.message }, true);
+      console.error(`MCP tool ${name} failed`, error);
+      Sentry.captureException(error, { tags: { mcp_tool: name } });
+      return textResult(
+        { error: "Something went wrong in Blitzer. Try again in a moment." },
+        true,
+      );
+    } finally {
+      captureServerEvent(posthog, {
+        distinctId: clerkUserId,
+        event: "mcp_tool_called",
+        properties: { tool: name, ok },
+      });
+    }
+  };
+}
+
+const playerScore = z
+  .object({
+    player: z
+      .string()
+      .min(1)
+      .describe("The player's name as listed in the game, or their player_id."),
+    blitz_pile_left: z
+      .number()
+      .int()
+      .min(0)
+      .max(GAME_RULES.MAX_BLITZ_PILE)
+      .optional()
+      .describe("Cards left in their Blitz pile. 0 means they blitzed."),
+    cards_played: z
+      .number()
+      .int()
+      .min(0)
+      .max(GAME_RULES.MAX_CARDS_PLAYED)
+      .optional()
+      .describe("Cards they put in the middle (Dutch piles)."),
+    round_total: z
+      .number()
+      .int()
+      .min(GAME_RULES.MIN_ROUND_SCORE)
+      .max(GAME_RULES.MAX_ROUND_SCORE)
+      .optional()
+      .describe(
+        "The round score if the table already did the math. Leave out blitz_pile_left and cards_played when set.",
+      ),
+  })
+  .describe("One player's round.");
+
+const roundInput = z.object({
+  game_id: z.string().min(1),
+  round_number: z
+    .number()
+    .int()
+    .positive()
+    .describe("The round being scored: next_round from get_game when recording."),
+  scores: z
+    .array(playerScore)
+    .min(2)
+    .max(GAME_RULES.MAX_PLAYERS)
+    .describe("Exactly one entry per player in the game."),
+});
+
+export function registerBlitzerTools(server: McpServer) {
+  server.registerTool(
+    "list_circles",
+    {
+      title: "List Circles and players",
+      description:
+        "Who you are, your Circles, and the members of each, to pick players for a new game.",
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    asPlayer("list_circles", (caller) => listCircles(caller)),
+  );
+
+  server.registerTool(
+    "start_game",
+    {
+      title: "Start a game",
+      description:
+        "Start a Circle game. Name the Circle members playing (include yourself if you're playing) and any guests.",
+      inputSchema: z.object({
+        circle_id: z
+          .string()
+          .optional()
+          .describe("Needed only when you are in more than one Circle."),
+        players: z
+          .array(z.string().min(1))
+          .max(GAME_RULES.MAX_PLAYERS)
+          .describe("Circle members playing, by name or player_id."),
+        guests: z
+          .array(z.string().trim().min(1).max(50))
+          .max(GAME_RULES.MAX_PLAYERS)
+          .optional()
+          .describe("Names of players without a Blitzer account."),
+        win_threshold: z
+          .number()
+          .int()
+          .min(25)
+          .max(200)
+          .optional()
+          .describe("Points to win. Defaults to 75."),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    asPlayer("start_game", startGame),
+  );
+
+  server.registerTool(
+    "get_game",
+    {
+      title: "Get standings",
+      description:
+        "Standings, round scores and the next round number. Without game_id, your latest game in progress.",
+      inputSchema: z.object({ game_id: z.string().optional() }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    asPlayer("get_game", getGame),
+  );
+
+  server.registerTool(
+    "list_games",
+    {
+      title: "List recent games",
+      description: "Your most recent games, newest first, with final or current standings.",
+      inputSchema: z.object({
+        limit: z.number().int().min(1).max(10).optional(),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    asPlayer("list_games", listGames),
+  );
+
+  server.registerTool(
+    "record_round",
+    {
+      title: "Record a round",
+      description:
+        "Save one round's scores for the whole table. Sending the same round again with the same scores is safe.",
+      inputSchema: roundInput,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    asPlayer("record_round", recordRound),
+  );
+
+  server.registerTool(
+    "correct_round",
+    {
+      title: "Correct a round",
+      description:
+        "Replace the scores of a round already recorded, for every player. Can reopen or finish the game.",
+      inputSchema: roundInput,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    asPlayer("correct_round", correctRound),
+  );
+}

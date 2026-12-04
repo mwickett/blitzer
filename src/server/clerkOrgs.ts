@@ -51,3 +51,35 @@ export async function getOrgName(
     return null;
   }
 }
+
+/**
+ * The Circles (Clerk organizations) a user belongs to, for callers without a
+ * browser session's active Circle, such as the MCP server.
+ */
+export async function getUserCircles(
+  clerkUserId: string
+): Promise<{ id: string; name: string }[]> {
+  const client = await clerkClient();
+  const circles: { id: string; name: string }[] = [];
+  let offset = 0;
+
+  while (true) {
+    const page = await client.users.getOrganizationMembershipList({
+      userId: clerkUserId,
+      limit: MEMBERSHIP_PAGE_SIZE,
+      offset,
+    });
+
+    for (const membership of page.data) {
+      circles.push({
+        id: membership.organization.id,
+        name: membership.organization.name.trim() || "Circle",
+      });
+    }
+
+    if (page.data.length < MEMBERSHIP_PAGE_SIZE) break;
+    offset += MEMBERSHIP_PAGE_SIZE;
+  }
+
+  return circles;
+}
