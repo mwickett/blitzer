@@ -18,6 +18,7 @@ import { findNamedMoments } from "@/lib/scoring/namedMoments";
 import { usePostHog } from "posthog-js/react";
 
 interface GameOverViewProps {
+  gameId: string;
   winner: PlayerWithScore;
   players: PlayerWithScore[];
   stats: GameStats;
@@ -37,6 +38,7 @@ function formatSpread(value: number) {
 }
 
 export function GameOverView({
+  gameId,
   winner,
   players,
   stats,
@@ -292,6 +294,7 @@ export function GameOverView({
 
       {canEdit && (
         <GuestInvites
+          gameId={gameId}
           guests={players.filter((player) => player.isGuest)}
           winnerId={winner.id}
         />

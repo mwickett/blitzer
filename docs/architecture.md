@@ -49,7 +49,7 @@ flowchart LR
 
 ## Request paths
 
-**Viewing.** Pages are server components that call `server/queries/<domain>` directly, which read PostgreSQL through Prisma. Circle membership comes from Clerk (`server/clerkOrgs.ts`). Public game links render a spectator view; no write affordances are shown and none are trusted on the server.
+**Viewing.** Pages are server components that call `server/queries/<domain>` directly, which read PostgreSQL through Prisma. Circle membership comes from Clerk (`server/clerkOrgs.ts`). Public game links render a spectator view; no write affordances are shown and none are trusted on the server. A game page carries its own share tags (the result line from `lib/gameShare.ts`, the recap picture from `opengraph-image.tsx`) and asks search engines not to list it; signed-out viewers also get a short card with a sign-up button (`ScoredWithBlitzer.tsx`), which a guest's post-game invite (`?invite=1`) turns into the account offer.
 
 **Scoring.** The client keeps the round draft (`useScoringDraft`) and calls the `rounds` server actions. Both create and edit go through `server/scoring/writeRound.ts`, which locks the game row, re-checks authorization, validates the roster and limits, compares the round revision, writes scores, and recomputes completion in one transaction. When a save finishes a game, completion emails are scheduled after the response.
 
