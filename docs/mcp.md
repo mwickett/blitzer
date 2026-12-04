@@ -19,7 +19,7 @@ Blitzer serves a [Model Context Protocol](https://modelcontextprotocol.io) endpo
 | `get_game` | Standings, round scores, `next_round` and a sentence to read aloud; without `game_id`, your latest started, unfinished game |
 | `list_games` | Your recent games, newest first (up to 10) |
 | `record_round` | One round for every player: `blitz_pile_left` + `cards_played`, or `round_total`. Requires `round_number`, so a retried call is a no-op instead of a second round |
-| `correct_round` | Replaces a recorded round's scores at its current revision |
+| `correct_round` | Replaces a recorded round's scores. Takes the `round_revision` that `get_game` listed, so a stale or retried correction is refused instead of undoing a newer edit |
 
 Players are named as the game lists them (case-insensitive) or by id. Rule failures (nobody blitzed, a missing player) come back as tool errors written to be read aloud.
 

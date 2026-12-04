@@ -124,6 +124,7 @@ describe("describeGame", () => {
       ["sarah", 2],
     ]);
     expect(described.next_round).toBe(2);
+    expect(described.rounds).toEqual([{ round_number: 1, revision: 0 }]);
     expect(described.summary).toBe(
       "After round 1: mike 20, Gran 4, sarah 2. First to 75 wins.",
     );
@@ -220,22 +221,34 @@ describe("recordRound", () => {
 });
 
 describe("correctRound", () => {
-  it("edits the round at its current revision", async () => {
+  it("edits the round at the revision the agent read", async () => {
     jest.mocked(getGameById).mockResolvedValue(
       game({ rounds: [{ id: "r1", round: 1, revision: 2, scores: [] }] as never }),
     );
     jest.mocked(writeRound).mockResolvedValue({ ok: true, round: {} as never, transition: null });
-    await correctRound(caller, { game_id: "g1", round_number: 1, scores: roundOne });
+    await correctRound(caller, {
+      game_id: "g1",
+      round_number: 1,
+      round_revision: 1,
+      scores: roundOne,
+    });
+    // Passed through unchanged: writeRound refuses it as stale, instead of
+    // adopting revision 2 and undoing someone else's edit.
     expect(jest.mocked(writeRound).mock.calls[0][2]).toMatchObject({
       kind: "edit",
       roundId: "r1",
-      expectedRevision: 2,
+      expectedRevision: 1,
     });
   });
 
   it("refuses a round that was never recorded", async () => {
     await expect(
-      correctRound(caller, { game_id: "g1", round_number: 4, scores: roundOne }),
+      correctRound(caller, {
+        game_id: "g1",
+        round_number: 4,
+        round_revision: 0,
+        scores: roundOne,
+      }),
     ).rejects.toThrow("Round 4 hasn't been recorded.");
   });
 });

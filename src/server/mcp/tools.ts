@@ -203,6 +203,12 @@ export function describeGame(game: GameDetail) {
         : Math.max(game.winThreshold - player.total, 0),
       round_scores: player.scoresByRound,
     })),
+    // correct_round needs the revision the agent read, so a stale or retried
+    // correction can't silently undo a newer edit.
+    rounds: game.rounds.map((round) => ({
+      round_number: round.round,
+      revision: round.revision,
+    })),
     summary,
   };
 }
@@ -291,7 +297,7 @@ export async function listGames(caller: McpCaller, input: { limit?: number }) {
   return {
     games: details.flatMap((game) =>
       game
-        ? [{ ...describeGame(game), started_at: game.createdAt.toISOString() }]
+        ? [{ ...describeGame(game), started_at: game.startedAt?.toISOString() ?? null }]
         : [],
     ),
   };
@@ -391,7 +397,12 @@ export async function recordRound(
 
 export async function correctRound(
   caller: McpCaller,
-  input: { game_id: string; round_number: number; scores: SpokenScore[] },
+  input: {
+    game_id: string;
+    round_number: number;
+    round_revision: number;
+    scores: SpokenScore[];
+  },
 ) {
   const game = await loadGame(caller, input.game_id);
   assertCanScore(caller, game);
@@ -401,7 +412,7 @@ export async function correctRound(
     kind: "edit",
     gameId: game.id,
     roundId: round.id,
-    expectedRevision: round.revision,
+    expectedRevision: input.round_revision,
     scores: toSubmittedScores(game, input.scores),
   });
 }

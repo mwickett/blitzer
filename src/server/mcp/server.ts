@@ -22,7 +22,7 @@ export const MCP_INSTRUCTIONS = `Blitzer keeps score for Dutch Blitz. You act as
 - One person enters every player's score for the round, as at the table.
 - Call list_circles to learn the players, then start_game. Call get_game to see standings and the next round number.
 - Each round, every player needs either blitz_pile_left plus cards_played, or a round_total, entered the same way for everyone. At least one player must have blitzed (0 left) and played at least 4 cards.
-- Read the scores back to the players and get a yes before record_round. Use correct_round to fix a recorded round.
+- Read the scores back to the players and get a yes before record_round. Use correct_round with the round's revision from get_game to fix a recorded round.
 - Each result includes a summary sentence you can read aloud.`;
 
 type ToolContext = {
@@ -121,6 +121,16 @@ const roundInput = z.object({
     .describe("Exactly one entry per player in the game."),
 });
 
+const correctionInput = roundInput.extend({
+  round_revision: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe(
+      "The round's revision from get_game's rounds list, as read before this correction.",
+    ),
+});
+
 export function registerBlitzerTools(server: McpServer) {
   server.registerTool(
     "list_circles",
@@ -214,8 +224,8 @@ export function registerBlitzerTools(server: McpServer) {
     {
       title: "Correct a round",
       description:
-        "Replace the scores of a round already recorded, for every player. Can reopen or finish the game.",
-      inputSchema: roundInput,
+        "Replace the scores of a round already recorded, for every player. Pass the round_revision from get_game; if the round changed since, read it again. Can reopen or finish the game.",
+      inputSchema: correctionInput,
       annotations: {
         readOnlyHint: false,
         destructiveHint: true,
