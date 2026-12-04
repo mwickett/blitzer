@@ -53,6 +53,19 @@ function game(
   };
 }
 
+/** Nana, then Ana, goes from last to first; the game names only Nana's. */
+const twoUTurns = game("u1", "2026-05-01T02:00:00Z", "ana", [
+  { ana: [20, 0], ben: [10, 0], nana: [2, 0] },
+  { ana: [0, 5], ben: [5, 0], nana: [30, 0] },
+  { ana: [40, 0], ben: [0, 0], nana: [0, 0] },
+  { ana: [30, 0], ben: [0, 0], nana: [0, 0] },
+]);
+
+/** Ben and Nana both finish below zero; the game names only Nana's. */
+const twoBelowZero = game("z1", "2026-05-02T02:00:00Z", "ana", [
+  { ana: [40, 0], ben: [0, 3], nana: [0, 5] },
+]);
+
 describe("the Year in Blitz clock", () => {
   it("counts a New Year's Eve game that runs past midnight in the old year", () => {
     // 11:30 p.m. Eastern on Dec 31 and 12:30 a.m. Pacific on Jan 1.
@@ -192,6 +205,24 @@ describe("a player's year", () => {
     expect(bounceBacks(2025)).toBeUndefined();
   });
 
+  it("counts every U-turn and below-zero finish, not only the one a game names", () => {
+    const shared = [twoUTurns, twoBelowZero];
+    expect(summarizePlayerYear(shared, "ana", 2026).moments).toContainEqual({
+      kind: "u_turn",
+      label: "U-turn",
+      count: 1,
+    });
+    const ben = summarizePlayerYear(shared, "ben", 2026);
+    expect(ben.moments).toContainEqual({
+      kind: "shortcoming",
+      label: "Shortcoming",
+      count: 1,
+    });
+    expect(ben.badges.find((b) => b.badge.id === "shortcoming")).toMatchObject({
+      times: 1,
+    });
+  });
+
   it("is empty, not broken, for a year without games", () => {
     expect(summarizePlayerYear(history, "ana", 2024)).toMatchObject({
       name: null,
@@ -250,6 +281,15 @@ describe("a Circle's year", () => {
   it("tallies the table's named moments", () => {
     expect(year.moments).toEqual(
       expect.arrayContaining([{ kind: "shortcoming", label: "Shortcoming", count: 1 }]),
+    );
+  });
+
+  it("counts each player's U-turn and below-zero finish", () => {
+    expect(summarizeCircleYear([twoUTurns, twoBelowZero], 2026).moments).toEqual(
+      expect.arrayContaining([
+        { kind: "u_turn", label: "U-turns", count: 2 },
+        { kind: "shortcoming", label: "Shortcomings", count: 2 },
+      ]),
     );
   });
 });

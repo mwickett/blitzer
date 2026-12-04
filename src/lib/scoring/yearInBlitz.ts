@@ -5,6 +5,7 @@ import {
   tierName,
   type Badge,
   type BadgeGame,
+  type BadgeId,
 } from "@/lib/scoring/badges";
 import {
   findNamedMoments,
@@ -117,6 +118,15 @@ export interface YearMoment {
   label: string;
   count: number;
 }
+
+/**
+ * Moments several players can have in one game. A game names one example of
+ * each, so the year counts every player's, as the badges do.
+ */
+const SHARED_MOMENTS = ["u_turn", "shortcoming"] as const;
+type SharedMoment = (typeof SHARED_MOMENTS)[number];
+const isSharedMoment = (kind: string): kind is SharedMoment =>
+  (SHARED_MOMENTS as readonly string[]).includes(kind);
 
 /** Each moment that happened in the year, labelled for its count. */
 function tallyMoments(count: (kind: YearMomentKind) => number): YearMoment[] {
@@ -314,8 +324,10 @@ export function summarizePlayerYear(
           a.name.localeCompare(b.name),
       )[0] ?? null;
 
+  const momentBadges = countMomentBadges(games, playerId);
   const { mine } = summarizeMomentHistory(games, playerId, 0);
   mine.bounce_back = bounceBacksInYear(history, playerId, year);
+  for (const kind of SHARED_MOMENTS) mine[kind] = momentBadges.get(kind) ?? 0;
   const moments = tallyMoments((kind) => mine[kind]);
 
   return {
@@ -332,7 +344,7 @@ export function summarizePlayerYear(
     busiestMonth,
     rival,
     moments,
-    badges: badgesEarnedInYear(history, games, playerId, year),
+    badges: badgesEarnedInYear(history, momentBadges, playerId, year),
   };
 }
 
@@ -363,18 +375,26 @@ function bounceBacksInYear(
   return count;
 }
 
+/** How many of the year's games earned the player each moment badge. */
+function countMomentBadges(
+  games: BadgeGame[],
+  playerId: string,
+): Map<BadgeId, number> {
+  const counts = new Map<BadgeId, number>();
+  for (const game of games) {
+    for (const id of gameMomentBadges(game, playerId)) {
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
 function badgesEarnedInYear(
   history: BadgeGame[],
-  yearGames: BadgeGame[],
+  timesThisYear: Map<BadgeId, number>,
   playerId: string,
   year: number,
 ): YearBadge[] {
-  const timesThisYear = new Map<string, number>();
-  for (const game of yearGames) {
-    for (const id of gameMomentBadges(game, playerId)) {
-      timesThisYear.set(id, (timesThisYear.get(id) ?? 0) + 1);
-    }
-  }
   const inYear = (at: string | null) => !!at && recapYearOf(at) === year;
 
   return computeBadges(history, playerId).flatMap<YearBadge>((progress) => {
@@ -509,7 +529,13 @@ export function summarizeCircleYear(
         scoresByRound: game.scoresByRound,
         winThreshold: game.winThreshold,
       })) {
+        if (isSharedMoment(moment.kind)) continue;
         momentCounts.set(moment.kind, (momentCounts.get(moment.kind) ?? 0) + 1);
+      }
+      for (const player of game.players) {
+        for (const id of gameMomentBadges(game, player.id)) {
+          if (isSharedMoment(id)) momentCounts.set(id, (momentCounts.get(id) ?? 0) + 1);
+        }
       }
     }
   }

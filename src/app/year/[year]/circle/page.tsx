@@ -52,7 +52,12 @@ function ranks(players: CircleYear["players"]): number[] {
 function Standings({ players }: { players: CircleYear["players"] }) {
   const places = ranks(players);
   return (
-    <div className="overflow-x-auto rounded-xl border-[1.5px] border-borderWarm bg-surfaceRaised">
+    <div
+      role="group"
+      aria-label="Standings table"
+      tabIndex={0}
+      className="overflow-x-auto rounded-xl border-[1.5px] border-borderWarm bg-surfaceRaised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brandAccent"
+    >
       <table className="w-full text-sm">
         <thead>
           <tr className="text-left text-xs text-textMuted">

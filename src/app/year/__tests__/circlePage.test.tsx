@@ -52,6 +52,8 @@ describe("A Circle's year in Blitz", () => {
       .slice(1)
       .map((row) => row.textContent);
     expect(rows).toEqual(["1Ana134", "1Ben134", "3Nana120", "4Kit010"]);
+    // A keyboard can reach the table to scroll it when it overflows.
+    expect(screen.getByRole("group", { name: "Standings table" })).toHaveAttribute("tabindex", "0");
   });
 
   it("keeps the year's records, moments and a picture to share", async () => {
