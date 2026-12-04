@@ -4,6 +4,7 @@ import Image from "next/image";
 const GUIDE_LINKS = [
   { label: "Getting started", href: "/guide/getting-started" },
   { label: "How scoring works", href: "/guide/how-scoring-works" },
+  { label: "Score calculator", href: "/guide/score-calculator" },
   { label: "Circles & pickup games", href: "/guide/circles-and-pickup-games" },
   { label: "Reading your stats", href: "/guide/reading-your-stats" },
   { label: "Printable score sheet", href: "/guide/score-sheet" },

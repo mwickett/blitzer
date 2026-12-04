@@ -81,14 +81,15 @@ LLM generations are traced separately by `@posthog/ai` in privacy mode.
 | --- | --- | --- |
 | `marketing_cta_clicked` | A call to action is clicked on a marketing page, or on the card signed-out viewers see under a game | `section` (`hero`, `final_cta`, `guide_footer`; `shared_game` under a shared game; `guest_invite` when a guest opens their post-game invite), `destination` (a path, or `sign-up`) |
 
-## Printables
+## Printables and the score calculator
 
 | Event | Fires when | Properties |
 | --- | --- | --- |
 | `printable_print_clicked` | A print button on the printable score sheet page is clicked (client; printing from the browser's own menu is not counted) | `printable` (`score_sheet`, `box_cards`) |
+| `score_calculator_used` | The score calculator works out its first round score on a page view (client) | `player_count` |
 | `start_link_opened` | A signed-in player opens `/start`, the address in the printables' code, and goes straight to a new game (server) | none |
 
-Signed-out visitors to `/start` are counted by its pageviews, and its buttons send `marketing_cta_clicked` with `section` `start_page`.
+Signed-out visitors to `/start` are counted by its pageviews, and its buttons send `marketing_cta_clicked` with `section` `start_page`. The calculator's Start a game button uses `section` `score_calculator`.
 
 ## Answering common questions
 

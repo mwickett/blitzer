@@ -7,6 +7,7 @@ const PUBLIC_PATHS = [
   "/guide",
   "/guide/getting-started",
   "/guide/how-scoring-works",
+  "/guide/score-calculator",
   "/guide/circles-and-pickup-games",
   "/guide/reading-your-stats",
   "/guide/score-sheet",
