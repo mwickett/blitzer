@@ -6,6 +6,7 @@ const GUIDE_LINKS = [
   { label: "How scoring works", href: "/guide/how-scoring-works" },
   { label: "Circles & pickup games", href: "/guide/circles-and-pickup-games" },
   { label: "Reading your stats", href: "/guide/reading-your-stats" },
+  { label: "Printable score sheet", href: "/guide/score-sheet" },
   { label: "Why Blitzer", href: "/guide/why-blitzer" },
 ];
 
@@ -16,7 +17,7 @@ const LEGAL_LINKS = [
 
 export default function Footer() {
   return (
-    <footer className="mt-auto border-t-[1.5px] border-borderWarm bg-surfaceSubtle">
+    <footer className="mt-auto border-t-[1.5px] border-borderWarm bg-surfaceSubtle print:hidden">
       <div className="mx-auto max-w-5xl px-6 py-10">
         <div className="grid gap-8 md:grid-cols-[1.5fr_1fr_1fr]">
           <div>

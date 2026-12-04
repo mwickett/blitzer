@@ -438,3 +438,34 @@
   }
 
 }
+
+/*
+ * Printables (/guide/score-sheet). The page holds a score sheet and a page
+ * of box cards. PrintButton names the one to print on <body>; printing from
+ * the browser's own menu prints both, one to a page. Site chrome carries
+ * `print:hidden` where it is rendered.
+ */
+@media print {
+  @page {
+    margin: 0.4in;
+  }
+
+  body {
+    background: white;
+  }
+
+  [data-printable] {
+    break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body[data-printing="score_sheet"] [data-printable="box_cards"],
+  body[data-printing="box_cards"] [data-printable="score_sheet"] {
+    display: none;
+  }
+
+  body:not([data-printing="box_cards"]) [data-printable="box_cards"] {
+    break-before: page;
+  }
+}

@@ -81,6 +81,15 @@ LLM generations are traced separately by `@posthog/ai` in privacy mode.
 | --- | --- | --- |
 | `marketing_cta_clicked` | A call to action is clicked on a marketing page, or on the card signed-out viewers see under a game | `section` (`hero`, `final_cta`, `guide_footer`; `shared_game` under a shared game; `guest_invite` when a guest opens their post-game invite), `destination` (a path, or `sign-up`) |
 
+## Printables
+
+| Event | Fires when | Properties |
+| --- | --- | --- |
+| `printable_print_clicked` | A print button on the printable score sheet page is clicked (client; printing from the browser's own menu is not counted) | `printable` (`score_sheet`, `box_cards`) |
+| `start_link_opened` | A signed-in player opens `/start`, the address in the printables' code, and goes straight to a new game (server) | none |
+
+Signed-out visitors to `/start` are counted by its pageviews, and its buttons send `marketing_cta_clicked` with `section` `start_page`.
+
 ## Answering common questions
 
 - **How often are rounds corrected?** `scoring_round_edited` against `scoring_round_submitted`; `scoring_round_edit_cancelled` shows edits opened and abandoned.
@@ -90,5 +99,6 @@ LLM generations are traced separately by `@posthog/ai` in privacy mode.
 - **How many rounds skip the card breakdown?** `scoring_round_submitted` by `entry_mode`; `score_entry_mode_changed` shows who switched.
 - **Do people use "save as my default colour"?** `set_accent_color` against `create_game`.
 - **Do games get abandoned?** `create_game` and `start_pickup_game` that never reach `update_game_as_finished` for the same game.
+- **Do the printed sheets and cards get used?** Pageviews of `/start` plus `start_link_opened` count the code being scanned; `printable_print_clicked` by `printable` shows what gets printed.
 - **How often do two devices collide?** `scoring_round_conflict` by `reason`.
 - **Where do new accounts come from?** `user_signed_up` counts them. For the source, run a funnel from `marketing_cta_clicked` with `destination` = `sign-up`, broken down by `section`, to `user_signed_up`: the browser's earlier clicks join the new account when it identifies after sign-up. Pickup players who sign up to join show as `user_signed_up` followed by `join_pickup_game`. Sign-ups from the nav bar and on another device have no click before them.
