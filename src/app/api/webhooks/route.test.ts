@@ -16,9 +16,10 @@ jest.mock("@/server/db/db", () => ({
   default: { user: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() } },
 }));
 jest.mock("@/server/email", () => ({ sendWelcomeEmail: jest.fn() }));
+const mockPosthogCapture = jest.fn();
 jest.mock("@/app/posthog", () => ({
   __esModule: true,
-  default: () => ({ capture: jest.fn() }),
+  default: () => ({ capture: mockPosthogCapture }),
 }));
 jest.mock("@/lib/utils", () => ({ generateRandomUsername: jest.fn() }));
 
@@ -326,6 +327,45 @@ it("sends the welcome email only for created accounts", async () => {
 
   expect((await POST(request)).status).toBe(200);
   expect(sendWelcomeEmail).not.toHaveBeenCalled();
+});
+
+it("counts each new account once, under the same event id if Clerk redelivers", async () => {
+  (verifyWebhook as jest.Mock).mockResolvedValue(
+    event("user.created", { created_at: Date.parse("2026-12-03T04:00:00Z") }),
+  );
+
+  expect((await POST(request)).status).toBe(200);
+  expect((await POST(request)).status).toBe(200);
+
+  const signups = mockPosthogCapture.mock.calls
+    .map(([captured]) => captured)
+    .filter((captured) => captured.event === "user_signed_up");
+  expect(signups).toHaveLength(2);
+  expect(signups[0]).toEqual({
+    distinctId: "clerk-current",
+    event: "user_signed_up",
+    uuid: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
+    timestamp: new Date("2026-12-03T04:00:00Z"),
+  });
+  // Identical id and time let PostHog keep one copy; nothing else is sent.
+  expect(signups[1]).toEqual(signups[0]);
+});
+
+it("does not count profile updates or accounts it could not set up", async () => {
+  rows.push(user());
+  (verifyWebhook as jest.Mock).mockResolvedValue(event("user.updated"));
+  expect((await POST(request)).status).toBe(200);
+
+  rows.push(user({ id: "local-other", clerk_user_id: "clerk-other", email: "taken@example.test" }));
+  (verifyWebhook as jest.Mock).mockResolvedValue(
+    event("user.created", {
+      id: "clerk-new",
+      email_addresses: [{ id: "email-current", email_address: "taken@example.test" }],
+    }),
+  );
+  expect((await POST(request)).status).toBe(409);
+
+  expect(mockPosthogCapture).not.toHaveBeenCalled();
 });
 
 it.each(["session.created", "organization.created"])(

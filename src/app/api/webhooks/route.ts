@@ -1,7 +1,10 @@
 import type { WebhookEvent, UserJSON } from "@clerk/nextjs/server";
 import { verifyWebhook } from "@clerk/nextjs/webhooks";
 import { type NextRequest } from "next/server";
+import PostHogClient from "@/app/posthog";
 import { sendWelcomeEmail } from "@/server/email";
+import { stableEventId } from "@/server/eventIds";
+import { captureServerEvent } from "@/server/telemetry";
 import {
   AccountEmailConflictError,
   resolveClerkUser,
@@ -41,6 +44,17 @@ export async function POST(req: NextRequest) {
         if (!result.success) {
           console.error("Welcome email failed", { userId: user.id });
         }
+        // Counted here so every new account counts once, however it signed
+        // up. Where it came from is the marketing_cta_clicked before it. A
+        // redelivered event repeats this id and time, so PostHog keeps one.
+        captureServerEvent(PostHogClient(), {
+          distinctId: profile.id,
+          event: "user_signed_up",
+          uuid: stableEventId(`user_signed_up:${profile.id}`),
+          ...(profile.created_at
+            ? { timestamp: new Date(profile.created_at) }
+            : {}),
+        });
       }
     } catch (error) {
       if (error instanceof AccountEmailConflictError) {

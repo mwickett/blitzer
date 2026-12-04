@@ -375,6 +375,7 @@ function ScoringSession({
         (isFinished && winner ? (
           <fieldset className="min-w-0" disabled={isSaving || awaitingRefresh}>
             <GameOverView
+              gameId={gameId}
               winner={winner}
               players={effectivePlayers}
               stats={gameStats}

@@ -47,8 +47,52 @@ export function MarketingCta({
 }
 
 /**
- * The start-game CTA differs by auth state: a signed-out visitor is sent to
- * Clerk's sign-up flow, a signed-in one should go straight to /games/new.
+ * A sign-up button for a visitor the page already knows is signed out. The
+ * click is counted under `section` before Clerk takes over, so PostHog can
+ * join it to the `user_signed_up` that follows once the browser identifies.
+ * New and returning players alike land on `redirectTo`.
+ */
+export function SignUpCta({
+  section,
+  redirectTo,
+  variant = "primary",
+  children,
+}: {
+  section: string;
+  redirectTo: string;
+  variant?: CtaVariant;
+  children: React.ReactNode;
+}) {
+  const posthog = usePostHog();
+
+  return (
+    <SignUpButton
+      forceRedirectUrl={redirectTo}
+      signInForceRedirectUrl={redirectTo}
+    >
+      <button
+        type="button"
+        className={cn(BASE, VARIANTS[variant])}
+        onClick={() => {
+          try {
+            posthog?.capture("marketing_cta_clicked", {
+              section,
+              destination: "sign-up",
+            });
+          } catch {
+            // Analytics must not stand between a visitor and signing up.
+          }
+        }}
+      >
+        {children}
+      </button>
+    </SignUpButton>
+  );
+}
+
+/**
+ * The start-game CTA differs by auth state: a signed-out visitor signs up
+ * and lands in a new game, a signed-in one goes straight to /games/new.
  * Clerk's <Show> renders exactly one branch at runtime.
  */
 export function StartGameCta({
@@ -60,25 +104,12 @@ export function StartGameCta({
   variant?: CtaVariant;
   children?: React.ReactNode;
 }) {
-  const posthog = usePostHog();
-
   return (
     <>
       <Show when="signed-out">
-        <SignUpButton>
-          <button
-            type="button"
-            className={cn(BASE, VARIANTS[variant])}
-            onClick={() =>
-              posthog?.capture("marketing_cta_clicked", {
-                section,
-                destination: "sign-up",
-              })
-            }
-          >
-            {children}
-          </button>
-        </SignUpButton>
+        <SignUpCta section={section} redirectTo="/games/new" variant={variant}>
+          {children}
+        </SignUpCta>
       </Show>
       <Show when="signed-in">
         <MarketingCta section={section} href="/games/new" variant={variant}>

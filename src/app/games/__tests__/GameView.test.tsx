@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import GameView from "../[id]/page";
+import GameView, { generateMetadata } from "../[id]/page";
 import { getGameById } from "@/server/queries/games";
 import { getPredictionProfilesForGame } from "@/server/queries/predictionProfiles";
 import { isLlmFeaturesEnabled } from "@/featureFlags";
@@ -317,5 +317,88 @@ describe("new badges", () => {
     (getGameById as jest.Mock).mockResolvedValue(game(true));
     render(await GameView({ params: Promise.resolve({ id: "game" }) }));
     expect(getBadgesForUser).not.toHaveBeenCalled();
+  });
+});
+
+describe("shared links", () => {
+  const finishedGame = {
+    id: "game",
+    kind: "CIRCLE",
+    organizationId: "circle",
+    isFinished: true,
+    winnerId: "a",
+    endedAt: new Date(),
+    winThreshold: 25,
+    players: ["a", "b"].map((id) => ({
+      id,
+      userId: id,
+      user: { username: id, clerk_user_id: `clerk-${id}` },
+    })),
+    rounds: [
+      {
+        id: "r1",
+        revision: 0,
+        round: 1,
+        scores: [
+          { userId: "a", totalCardsPlayed: 30, blitzPileRemaining: 0 },
+          { userId: "b", totalCardsPlayed: 4, blitzPileRemaining: 0 },
+        ],
+      },
+    ],
+  };
+  const signedOut = () => {
+    const { auth } = jest.requireMock("@clerk/nextjs/server");
+    (auth as jest.Mock).mockResolvedValueOnce({ userId: null, orgId: null });
+  };
+
+  it("previews a game under its own address with its result, unlisted", async () => {
+    (getGameById as jest.Mock).mockResolvedValue(finishedGame);
+    const meta = await generateMetadata({ params: Promise.resolve({ id: "game" }) });
+    expect(meta.title).toBe("a won at Dutch Blitz, 30 to 4 — Blitzer");
+    expect(meta.alternates?.canonical).toBe("/games/game");
+    expect(meta.robots).toEqual({ index: false });
+    expect(meta.openGraph).toMatchObject({
+      url: "/games/game",
+      title: "a won at Dutch Blitz, 30 to 4",
+    });
+    // The recap picture comes from opengraph-image.tsx, not the site image.
+    expect(meta.openGraph?.images).toBeUndefined();
+    expect(meta.twitter?.images).toBeUndefined();
+  });
+
+  it("keeps an unstarted pickup lobby's link generic", async () => {
+    (getGameById as jest.Mock).mockResolvedValue({ ...finishedGame, kind: "PICKUP", startedAt: null });
+    const meta = await generateMetadata({ params: Promise.resolve({ id: "game" }) });
+    expect(meta.title).toBe("Game — Blitzer");
+    expect(meta.openGraph).toBeUndefined();
+  });
+
+  it("shows signed-out viewers what Blitzer is and how to start a game", async () => {
+    signedOut();
+    (getGameById as jest.Mock).mockResolvedValue(finishedGame);
+    render(await GameView({ params: Promise.resolve({ id: "game" }) }));
+    expect(screen.getByRole("heading", { name: "Scored with Blitzer" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start a game" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "How it works" })).toHaveAttribute("href", "/guide");
+  });
+
+  it("offers a guest arriving from their invite an account instead", async () => {
+    signedOut();
+    (getGameById as jest.Mock).mockResolvedValue(finishedGame);
+    render(
+      await GameView({
+        params: Promise.resolve({ id: "game" }),
+        searchParams: Promise.resolve({ invite: "1" }),
+      }),
+    );
+    expect(screen.getByRole("heading", { name: "Make your next game count" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create a free account" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start a game" })).not.toBeInTheDocument();
+  });
+
+  it("leaves the card out for signed-in viewers", async () => {
+    (getGameById as jest.Mock).mockResolvedValue(finishedGame);
+    render(await GameView({ params: Promise.resolve({ id: "game" }) }));
+    expect(screen.queryByText("Scored with Blitzer")).not.toBeInTheDocument();
   });
 });

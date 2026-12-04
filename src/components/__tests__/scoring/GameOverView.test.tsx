@@ -69,6 +69,7 @@ const rounds = [
 ];
 
 const baseProps = {
+  gameId: "game-1",
   winner: players[0],
   players,
   stats,
