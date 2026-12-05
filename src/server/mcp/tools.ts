@@ -11,6 +11,21 @@ import { followUpRoundWrite } from "@/server/scoring/followUpRoundWrite";
 import { getGameById, type GameDetail } from "@/server/queries/games";
 import transformGameData from "@/lib/gameLogic";
 import { SITE_URL } from "@/lib/siteMetadata";
+import { Prisma } from "@/generated/prisma/client";
+import { buildScoredGameSeries } from "@/lib/scoring/gameHighlights";
+import { computeGameSituation } from "@/lib/stats/gameSituation";
+import {
+  computeCircleForm,
+  describeCircleRecord,
+  recordWatch,
+} from "@/lib/stats/circleSummary";
+import { BADGE_GAMES_WINDOW, loadBadgeGames } from "@/server/queries/badges";
+import { getCircleRecordsForOrg } from "@/server/queries/circleRecords";
+import { getCircleStandingsForOrg } from "@/server/queries/circleStandings";
+import {
+  getHeadToHeadForUser,
+  getPlayerProfileForUser,
+} from "@/server/queries/playerProfile";
 
 /** A refusal whose message is safe and useful to read back to the player. */
 export class ToolError extends Error {
@@ -179,6 +194,11 @@ export function describeGame(game: GameDetail) {
   const order = standings
     .map((player) => `${player.username} ${player.total}`)
     .join(", ");
+  const situation = computeGameSituation(
+    buildScoredGameSeries(game),
+    game.winThreshold,
+    game.isFinished,
+  );
   const summary = game.isFinished
     ? `${winner?.username ?? "Nobody"} won after ${roundsPlayed} rounds. Final scores: ${order}.`
     : roundsPlayed === 0
@@ -210,6 +230,9 @@ export function describeGame(game: GameDetail) {
       revision: round.revision,
     })),
     summary,
+    // Live commentary after the standings: who took the round, blitz runs,
+    // lead changes and who could finish next round.
+    commentary: situation.summary.slice(1),
   };
 }
 
@@ -252,7 +275,12 @@ export async function startGame(
 }
 
 export async function getGame(caller: McpCaller, input: { game_id?: string }) {
-  if (input.game_id) return describeGame(await loadGame(caller, input.game_id));
+  return describeGame(await loadGameAtTable(caller, input.game_id));
+}
+
+/** The named game, or without an id the caller's latest game in progress. */
+async function loadGameAtTable(caller: McpCaller, gameId?: string) {
+  if (gameId) return loadGame(caller, gameId);
   // Without an id, the caller's latest unfinished game is the one at the table.
   const latest = await prisma.game.findFirst({
     where: {
@@ -273,7 +301,7 @@ export async function getGame(caller: McpCaller, input: { game_id?: string }) {
   });
   if (!latest)
     throw new ToolError("You have no game in progress. Start one with start_game.");
-  return describeGame(await loadGame(caller, latest.id));
+  return loadGame(caller, latest.id);
 }
 
 export async function listGames(caller: McpCaller, input: { limit?: number }) {
@@ -415,4 +443,181 @@ export async function correctRound(
     expectedRevision: input.round_revision,
     scores: toSubmittedScores(game, input.scores),
   });
+}
+
+/** Pace, gaps, blitz runs and Circle record watch for a game, for commentary. */
+export async function getGameSituation(
+  caller: McpCaller,
+  input: { game_id?: string },
+) {
+  const game = await loadGameAtTable(caller, input.game_id);
+  const series = buildScoredGameSeries(game);
+  const situation = computeGameSituation(series, game.winThreshold, game.isFinished);
+  const records =
+    game.kind === "CIRCLE" && game.organizationId
+      ? await getCircleRecordsForOrg(game.organizationId)
+      : [];
+  const names = new Map(series.players.map((p) => [p.id, p.name]));
+  return {
+    game_id: game.id,
+    status: game.isFinished ? "finished" : "in_progress",
+    rounds_played: situation.roundsPlayed,
+    win_threshold: situation.winThreshold,
+    leader: situation.leaderId ? names.get(situation.leaderId) : null,
+    lead_margin: situation.leadMargin,
+    lead_changes: situation.leadChanges,
+    players: situation.players.map((p) => ({
+      name: p.name,
+      total: p.total,
+      place: p.place,
+      behind_leader: p.behindLeader,
+      points_to_win: p.pointsToWin,
+      last_round: p.lastRound,
+      pace: p.pace,
+      rounds_to_win_at_pace: p.roundsToWinAtPace,
+      could_finish_next_round: p.withinBestRound,
+      blitz_run: p.blitzRun,
+    })),
+    summary: [
+      ...situation.summary,
+      ...(game.isFinished ? [] : recordWatch(records, series.players, series.deltasByRound)),
+    ],
+  };
+}
+
+/** The caller's form, placings, style and bests from their latest games. */
+export async function getMyStats(caller: McpCaller) {
+  const p = await getPlayerProfileForUser(caller.user.id);
+  const window = (w: typeof p.overall) => ({
+    games: w.games,
+    wins: w.wins,
+    win_rate: Math.round(w.winRate * 100),
+    even_share_win_rate: Math.round(w.fairShare * 100),
+    wins_above_even_share: w.winsAboveFair,
+    average_place: w.avgPlace,
+    points_per_round: w.pointsPerRound,
+    blitz_rate: Math.round(w.blitzRate * 100),
+  });
+  const s = p.style;
+  return {
+    sampled_games: p.sampledGames,
+    form: p.form,
+    overall: window(p.overall),
+    last_10_games: window(p.recent),
+    last_30_days: window(p.month),
+    places: p.placement.counts,
+    by_table_size: p.placement.byTableSize.map((t) => ({
+      players: t.seats,
+      games: t.games,
+      wins: t.wins,
+    })),
+    style: {
+      shape: s.shape,
+      opening_rounds_average: s.openingAverage,
+      later_rounds_average: s.finishAverage,
+      round_score_spread: s.consistency,
+      negative_round_rate: Math.round(s.negativeRoundRate * 100),
+      best_round: s.bestRound?.value ?? null,
+      worst_round: s.worstRound?.value ?? null,
+      average_rounds_per_game: s.avgRoundsPerGame,
+    },
+    bests: {
+      highest_total: p.bests.highestTotal?.value ?? null,
+      biggest_win_margin: p.bests.biggestWin?.value ?? null,
+      biggest_comeback: p.bests.biggestComeback?.value ?? null,
+      fastest_win_rounds: p.bests.fastestWin?.value ?? null,
+      longest_win_streak: p.bests.longestWinStreak,
+      current_streak: p.bests.currentStreak,
+    },
+    summary: p.summary,
+  };
+}
+
+/** The caller against one opponent they have played, named as spoken. */
+export async function getHeadToHead(
+  caller: McpCaller,
+  input: { opponent: string },
+) {
+  const lookup = await getHeadToHeadForUser(caller.user.id, input.opponent);
+  if (lookup.status === "ambiguous")
+    throw new ToolError(
+      `More than one player matches "${input.opponent}": ${lookup.candidates
+        .map((c) => c.name)
+        .join(", ")}. Which one?`,
+    );
+  if (lookup.status === "not_found")
+    throw new ToolError(
+      lookup.opponents.length
+        ? `You haven't finished a game with anyone called "${input.opponent}". You've played: ${lookup.opponents
+            .map((o) => o.name)
+            .join(", ")}.`
+        : "You haven't finished a game with anyone yet.",
+    );
+  const h = lookup.headToHead;
+  const meeting = (m: typeof h.lastMeeting) =>
+    m && { game_id: m.gameId, at: m.at, your_total: m.myTotal, their_total: m.theirTotal };
+  return {
+    opponent: h.opponent.name,
+    games_together: h.gamesTogether,
+    you_finished_ahead: h.aheadCount,
+    they_finished_ahead: h.behindCount,
+    tied: h.tiedCount,
+    your_wins: h.myWins,
+    their_wins: h.theirWins,
+    average_margin: h.averageMargin,
+    current_run: h.currentRun && {
+      ahead: h.currentRun.leaderIsMe ? "you" : h.opponent.name,
+      games: h.currentRun.length,
+    },
+    last_meeting: meeting(h.lastMeeting),
+    your_biggest_win: meeting(h.myBiggestWin),
+    their_biggest_win: meeting(h.theirBiggestWin),
+    summary: h.summary,
+  };
+}
+
+/** A Circle's standings, record book and recent form. */
+export async function getCircleSummary(
+  caller: McpCaller,
+  input: { circle_id?: string },
+) {
+  const circle = pickCircle(caller, input.circle_id);
+  const [standings, records, games] = await Promise.all([
+    getCircleStandingsForOrg(circle.id),
+    getCircleRecordsForOrg(circle.id),
+    loadBadgeGames(
+      Prisma.sql`g.kind = 'CIRCLE' AND g.organization_id = ${circle.id}`,
+      BADGE_GAMES_WINDOW,
+    ),
+  ]);
+  const form = computeCircleForm(games);
+  const leaders = standings.standings.filter((row) => row.decidedGames > 0).slice(0, 3);
+  return {
+    circle: circle.name,
+    standings: standings.standings.map((row) => ({
+      name: row.displayName,
+      games: row.gamesPlayed,
+      wins: row.winCount,
+      win_rate: Math.round(row.winRate),
+    })),
+    records: records.map((record) => ({
+      kind: record.kind,
+      value: record.value,
+      player: record.playerName,
+      game_id: record.gameId,
+      at: record.at.toISOString(),
+      sentence: describeCircleRecord(record),
+    })),
+    recent_winners: form.recentWinners,
+    summary: [
+      ...(leaders.length
+        ? [
+            `All-time win rates: ${leaders
+              .map((row) => `${row.displayName} ${Math.round(row.winRate)} percent`)
+              .join(", ")}.`,
+          ]
+        : []),
+      ...form.summary,
+    ],
+  };
 }

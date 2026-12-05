@@ -9,7 +9,11 @@ import { GAME_RULES } from "@/lib/validation/gameRules";
 import {
   ToolError,
   correctRound,
+  getCircleSummary,
   getGame,
+  getGameSituation,
+  getHeadToHead,
+  getMyStats,
   listCircles,
   listGames,
   recordRound,
@@ -23,7 +27,8 @@ export const MCP_INSTRUCTIONS = `Blitzer keeps score for Dutch Blitz. You act as
 - Call list_circles to learn the players, then start_game. Call get_game to see standings and the next round number.
 - Each round, every player needs either blitz_pile_left plus cards_played, or a round_total, entered the same way for everyone. At least one player must have blitzed (0 left) and played at least 4 cards.
 - Read the scores back to the players and get a yes before record_round. Use correct_round with the round's revision from get_game to fix a recorded round.
-- Each result includes a summary sentence you can read aloud.`;
+- Each result includes a summary sentence you can read aloud. Game results also carry commentary lines (who took the round, blitz runs, who could finish next); mention one when it's interesting.
+- For questions about how someone is playing, use get_game_situation (this game), get_my_stats (form, style, bests), get_head_to_head (against one person) and get_circle_summary (standings, records, who's hot).`;
 
 type ToolContext = {
   http?: { authInfo?: Parameters<typeof isClerkAuthInfo>[0] };
@@ -234,5 +239,65 @@ export function registerBlitzerTools(server: McpServer) {
       },
     },
     asPlayer("correct_round", correctRound),
+  );
+
+  server.registerTool(
+    "get_game_situation",
+    {
+      title: "How the game stands",
+      description:
+        "Gap to the leader, each player's pace and rounds to win at that pace, blitz runs, lead changes, who could finish next round, and Circle record watch. Without game_id, your latest game in progress.",
+      inputSchema: z.object({ game_id: z.string().optional() }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    asPlayer("get_game_situation", getGameSituation),
+  );
+
+  server.registerTool(
+    "get_my_stats",
+    {
+      title: "My stats",
+      description:
+        "Your form (last 10 games and last 30 days against your usual), wins against an even share for the table size, places, playing style and personal bests, from your latest 300 finished games.",
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    asPlayer("get_my_stats", (caller) => getMyStats(caller)),
+  );
+
+  server.registerTool(
+    "get_head_to_head",
+    {
+      title: "Head to head",
+      description:
+        "Your record against one person you've played: who finished ahead, outright wins, average margin, current run and last meeting.",
+      inputSchema: z.object({
+        opponent: z
+          .string()
+          .trim()
+          .min(1)
+          .max(50)
+          .describe("Their name as said at the table; a first name or the start of it is enough."),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    asPlayer("get_head_to_head", getHeadToHead),
+  );
+
+  server.registerTool(
+    "get_circle_summary",
+    {
+      title: "Circle summary",
+      description:
+        "A Circle's all-time standings, record book, recent winners and who's hot.",
+      inputSchema: z.object({
+        circle_id: z
+          .string()
+          .optional()
+          .describe("Needed only when you are in more than one Circle."),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    asPlayer("get_circle_summary", getCircleSummary),
   );
 }

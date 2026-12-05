@@ -2,7 +2,10 @@ import {
   ToolError,
   correctRound,
   describeGame,
+  getCircleSummary,
   getGame,
+  getGameSituation,
+  getHeadToHead,
   recordRound,
   startGame,
   type McpCaller,
@@ -14,6 +17,10 @@ import { writeRound } from "../scoring/writeRound";
 import { followUpRoundWrite } from "../scoring/followUpRoundWrite";
 import { createCircleGame } from "../games/createCircleGame";
 import { getOrgMemberClerkIds } from "../clerkOrgs";
+import { getHeadToHeadForUser } from "../queries/playerProfile";
+import { getCircleRecordsForOrg } from "../queries/circleRecords";
+import { getCircleStandingsForOrg } from "../queries/circleStandings";
+import { loadBadgeGames } from "../queries/badges";
 
 jest.mock("@clerk/nextjs/server", () => ({ clerkClient: jest.fn() }));
 jest.mock("../db/db", () => ({
@@ -34,6 +41,16 @@ jest.mock("../clerkOrgs", () => ({
   getUserCircles: jest.fn(),
 }));
 jest.mock("../users/provision", () => ({ resolveClerkUser: jest.fn() }));
+jest.mock("../queries/playerProfile", () => ({
+  getHeadToHeadForUser: jest.fn(),
+  getPlayerProfileForUser: jest.fn(),
+}));
+jest.mock("../queries/circleRecords", () => ({ getCircleRecordsForOrg: jest.fn() }));
+jest.mock("../queries/circleStandings", () => ({ getCircleStandingsForOrg: jest.fn() }));
+jest.mock("../queries/badges", () => ({
+  BADGE_GAMES_WINDOW: 300,
+  loadBadgeGames: jest.fn(),
+}));
 
 const posthog = { captureImmediate: jest.fn() };
 const caller: McpCaller = {
@@ -128,6 +145,99 @@ describe("describeGame", () => {
     expect(described.summary).toBe(
       "After round 1: mike 20, Gran 4, sarah 2. First to 75 wins.",
     );
+    expect(described.commentary).toEqual(["mike took round 1 with 20."]);
+  });
+});
+
+const scored = (mike: number, sarah: number, gran: number, round = 1) => ({
+  id: `r${round}`,
+  round,
+  revision: 0,
+  scores: [
+    { userId: "u_mike", guestId: null, blitzPileRemaining: null, totalCardsPlayed: null, typedScore: mike },
+    { userId: "u_sarah", guestId: null, blitzPileRemaining: null, totalCardsPlayed: null, typedScore: sarah },
+    { userId: null, guestId: "g_gran", blitzPileRemaining: null, totalCardsPlayed: null, typedScore: gran },
+  ],
+});
+
+describe("getGameSituation", () => {
+  it("adds Circle record watch to a game in progress", async () => {
+    jest.mocked(getGameById).mockResolvedValue(
+      game({ rounds: [scored(10, 5, 0, 1), scored(30, 2, 1, 2)] as never }),
+    );
+    jest.mocked(getCircleRecordsForOrg).mockResolvedValue([
+      { kind: "highestRound", value: 28, gameId: "old", playerName: "sarah", roundNumber: 3, at: new Date() },
+    ]);
+    const result = await getGameSituation(caller, { game_id: "g1" });
+    expect(result.leader).toBe("mike");
+    expect(result.lead_margin).toBe(33);
+    expect(result.players[0]).toMatchObject({ name: "mike", points_to_win: 35, pace: 20 });
+    expect(result.summary).toContain("mike's 30 beats the Circle record round of 28.");
+  });
+});
+
+describe("getHeadToHead", () => {
+  it("asks which player when a name matches several", async () => {
+    jest.mocked(getHeadToHeadForUser).mockResolvedValue({
+      status: "ambiguous",
+      candidates: [
+        { id: "a", name: "Sam", gamesTogether: 2 },
+        { id: "b", name: "Samira", gamesTogether: 1 },
+      ],
+    });
+    await expect(getHeadToHead(caller, { opponent: "sa" })).rejects.toThrow(
+      'More than one player matches "sa": Sam, Samira. Which one?',
+    );
+  });
+
+  it("lists who the caller has played when nobody matches", async () => {
+    jest.mocked(getHeadToHeadForUser).mockResolvedValue({
+      status: "not_found",
+      opponents: [{ id: "a", name: "sarah", gamesTogether: 4 }],
+    });
+    await expect(getHeadToHead(caller, { opponent: "zed" })).rejects.toThrow(
+      /You've played: sarah\./,
+    );
+  });
+});
+
+describe("getCircleSummary", () => {
+  it("reads standings, records and recent form for the caller's Circle", async () => {
+    jest.mocked(getCircleStandingsForOrg).mockResolvedValue({
+      organizationId: "org_family",
+      standings: [
+        { displayName: "sarah", gamesPlayed: 4, winCount: 3, decidedGames: 4, winRate: 75 },
+        { displayName: "mike", gamesPlayed: 4, winCount: 1, decidedGames: 4, winRate: 25 },
+      ] as never,
+      headToHead: [],
+    });
+    jest.mocked(getCircleRecordsForOrg).mockResolvedValue([
+      { kind: "fastestWin", value: 4, gameId: "g9", playerName: "sarah", roundNumber: null, at: new Date("2026-11-01") },
+    ]);
+    const finishedGame = (id: string, day: number, winnerId: string) => ({
+      gameId: id,
+      finishedAt: new Date(Date.UTC(2026, 10, day)).toISOString(),
+      winnerId,
+      winThreshold: 75,
+      players: [{ id: "u_mike", name: "mike" }, { id: "u_sarah", name: "sarah" }],
+      scoresByRound: {},
+      deltasByRound: {},
+      blitzByRound: {},
+    });
+    jest.mocked(loadBadgeGames).mockResolvedValue([
+      finishedGame("a", 1, "u_mike"),
+      finishedGame("b", 2, "u_sarah"),
+      finishedGame("c", 3, "u_sarah"),
+    ]);
+    const result = await getCircleSummary(caller, {});
+    expect(result.records[0].sentence).toBe("Fastest win: sarah in 4 rounds.");
+    expect(result.recent_winners).toEqual(["sarah", "sarah", "mike"]);
+    expect(result.summary).toEqual([
+      "All-time win rates: sarah 75 percent, mike 25 percent.",
+      "sarah is the one to beat: 2 wins in the last 3 games.",
+      "sarah won the last game.",
+      "That's 2 in a row for sarah.",
+    ]);
   });
 });
 
