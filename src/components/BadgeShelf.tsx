@@ -126,7 +126,7 @@ export function GameBadgesEarned({
       aria-labelledby="game-badges-heading"
       className="mx-auto mt-6 max-w-2xl rounded-lg border bg-card p-4"
     >
-      <h2 id="game-badges-heading" className="text-lg font-semibold">
+      <h2 id="game-badges-heading" className="font-display text-xl font-bold text-brandAccent">
         {badges.length === 1 ? "New badge" : "New badges"}
       </h2>
       <p className="text-sm text-muted-foreground">

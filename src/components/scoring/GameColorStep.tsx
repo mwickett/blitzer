@@ -140,7 +140,7 @@ export function GameColorStep({ players, onConfirm, onBack }: GameColorStepProps
           Back
         </Button>
         <Button
-          className="bg-[#2a6517] hover:bg-[#1d4a10] text-white font-medium px-6"
+          className="bg-[#290806] hover:bg-[#3d1a0a] text-[#fff7ea] font-medium px-6"
           onClick={handleConfirm}
           disabled={isPending || players.length < 2}
         >

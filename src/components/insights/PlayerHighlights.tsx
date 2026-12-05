@@ -66,7 +66,7 @@ export default function PlayerHighlights({ highlights }: { highlights: Highlight
   return (
     <section aria-labelledby="highlights-heading" className="space-y-4">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <h2 id="highlights-heading" className="text-xl font-semibold">Highlights</h2>
+        <h2 id="highlights-heading" className="font-display text-2xl font-bold text-brandAccent">Highlights</h2>
         {highlights.recentResults.length ? (
           <div className="flex items-center gap-1" aria-label="Recent results, oldest to newest">
             <span className="mr-1 text-sm text-muted-foreground">Recent form</span>

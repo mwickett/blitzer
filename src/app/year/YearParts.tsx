@@ -115,7 +115,7 @@ export function Section({
 }) {
   return (
     <section className="mt-8" aria-label={title}>
-      <h2 className="text-lg font-semibold text-brandAccent">{title}</h2>
+      <h2 className="font-display text-xl font-bold text-brandAccent">{title}</h2>
       {intro ? <p className="text-sm text-muted-foreground">{intro}</p> : null}
       <div className="mt-3">{children}</div>
     </section>

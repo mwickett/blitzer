@@ -3,7 +3,6 @@
 import { useId, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { usePostHog } from "posthog-js/react";
-import { ACCENT_COLORS } from "@/lib/scoring/colors";
 import { GAME_RULES, calculateRoundScore } from "@/lib/validation/gameRules";
 import { cn } from "@/lib/utils";
 
@@ -163,10 +162,6 @@ export function ScoreCalculator() {
                 ROW_PADDING,
                 "items-center gap-y-1 rounded-xl border-[1.5px] border-[#e6d7c3] bg-white py-2 sm:gap-y-0",
               )}
-              style={{
-                borderLeftWidth: 5,
-                borderLeftColor: ACCENT_COLORS[index % ACCENT_COLORS.length].value,
-              }}
             >
               <input
                 id={`${field}-name`}

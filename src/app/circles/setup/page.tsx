@@ -12,7 +12,7 @@ export default async function CircleSetupPage() {
   return (
     <main className="container mx-auto p-4 max-w-lg py-8">
       <div className="mb-8 text-center">
-        <h1 className="text-2xl font-bold mb-2">Welcome to Circles</h1>
+        <h1 className="font-display text-3xl font-bold tracking-[-0.02em] text-brandAccent mb-2">Welcome to Circles</h1>
         <p className="text-muted-foreground">
           Circles are groups of players you play Dutch Blitz with — your family,
           game night crew, or coworkers. They keep a regular group together so
