@@ -117,7 +117,7 @@ export function GameOverView({
         <div className="mt-3 text-xs font-bold uppercase tracking-[0.08em] text-[#8b5e3c]">
           Winner
         </div>
-        <div className="wrap-break-word font-display text-[34px] font-bold leading-tight tracking-[-0.02em] text-[#290806]">
+        <div className="w-full min-w-0 hyphens-auto [overflow-wrap:anywhere] font-display text-[26px] sm:text-[34px] font-bold leading-tight tracking-[-0.02em] text-[#290806]">
           {winner.name}
         </div>
         <div className="text-base font-semibold text-[#8b5e3c]">
@@ -174,7 +174,7 @@ export function GameOverView({
             </span>
             <PlayerMark name={player.name} color={player.color} />
             <div className="min-w-0 flex-1">
-              <div className="wrap-break-word text-base font-bold leading-tight text-[#290806]">
+              <div className="[overflow-wrap:anywhere] text-base font-bold leading-tight text-[#290806]">
                 {player.name}
               </div>
               <div className="mt-0.5 text-xs text-[#8b5e3c]">
@@ -197,66 +197,66 @@ export function GameOverView({
 
       {/* Game stats grid */}
       <div className="mx-4 mt-4 grid grid-cols-2 gap-2">
-        <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-lg p-3 text-center">
-          <div className="text-xl font-extrabold text-[#290806]">
+        <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-2xl p-3 text-center">
+          <div className="font-display text-2xl font-bold text-[#290806]">
             {stats.roundsPlayed}
           </div>
-          <div className="text-[9px] text-[#8b5e3c] uppercase tracking-wider mt-0.5">
+          <div className="text-[11px] font-semibold text-[#8b5e3c] uppercase tracking-wider mt-0.5">
             Rounds Played
           </div>
         </div>
-        <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-lg p-3 text-center">
-          <div className="text-xl font-extrabold text-[#2a6517]">
+        <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-2xl p-3 text-center">
+          <div className="font-display text-2xl font-bold text-[#2a6517]">
             +{stats.biggestRound.delta}
           </div>
-          <div className="text-[9px] text-[#8b5e3c] uppercase tracking-wider mt-0.5">
+          <div className="text-[11px] font-semibold text-[#8b5e3c] uppercase tracking-wider mt-0.5">
             Biggest Round
           </div>
-          <div className="text-[10px] text-[#8b5e3c]">
+          <div className="text-xs text-[#8b5e3c]">
             {stats.biggestRound.playerName} · R{stats.biggestRound.roundNumber}
           </div>
         </div>
-        <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-lg p-3 text-center">
-          <div className="text-xl font-extrabold text-[#b91c1c]">
+        <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-2xl p-3 text-center">
+          <div className="font-display text-2xl font-bold text-[#b91c1c]">
             {stats.worstRound.delta}
           </div>
-          <div className="text-[9px] text-[#8b5e3c] uppercase tracking-wider mt-0.5">
+          <div className="text-[11px] font-semibold text-[#8b5e3c] uppercase tracking-wider mt-0.5">
             Worst Round
           </div>
-          <div className="text-[10px] text-[#8b5e3c]">
+          <div className="text-xs text-[#8b5e3c]">
             {stats.worstRound.playerName} · R{stats.worstRound.roundNumber}
           </div>
         </div>
-        <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-lg p-3 text-center">
-          <div className="text-xl font-extrabold text-[#290806]">
+        <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-2xl p-3 text-center">
+          <div className="font-display text-2xl font-bold text-[#290806]">
             {stats.totalBlitzes}
           </div>
-          <div className="text-[9px] text-[#8b5e3c] uppercase tracking-wider mt-0.5">
+          <div className="text-[11px] font-semibold text-[#8b5e3c] uppercase tracking-wider mt-0.5">
             Total Blitzes
           </div>
         </div>
         {stats.widestRound && stats.finalSpread !== null && (
           <>
-            <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-lg p-3 text-center">
-              <div className="text-xl font-extrabold text-[#290806]">
+            <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-2xl p-3 text-center">
+              <div className="font-display text-2xl font-bold text-[#290806]">
                 {formatSpread(stats.widestRound.range)}
               </div>
-              <div className="text-[9px] text-[#8b5e3c] uppercase tracking-wider mt-0.5">
+              <div className="text-[11px] font-semibold text-[#8b5e3c] uppercase tracking-wider mt-0.5">
                 Widest Round
               </div>
-              <div className="text-[10px] text-[#8b5e3c]">
+              <div className="text-xs text-[#8b5e3c]">
                 {stats.widestRound.playerName} vs the field · R
                 {stats.widestRound.roundNumber}
               </div>
             </div>
-            <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-lg p-3 text-center">
-              <div className="text-xl font-extrabold text-[#290806]">
+            <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-2xl p-3 text-center">
+              <div className="font-display text-2xl font-bold text-[#290806]">
                 {formatSpread(stats.finalSpread)}
               </div>
-              <div className="text-[9px] text-[#8b5e3c] uppercase tracking-wider mt-0.5">
+              <div className="text-[11px] font-semibold text-[#8b5e3c] uppercase tracking-wider mt-0.5">
                 Final Spread
               </div>
-              <div className="text-[10px] text-[#8b5e3c]">
+              <div className="text-xs text-[#8b5e3c]">
                 Leader vs the field&rsquo;s average
               </div>
             </div>

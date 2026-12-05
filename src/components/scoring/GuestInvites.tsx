@@ -98,7 +98,7 @@ export function GuestInvites({ gameId, guests, winnerId }: GuestInvitesProps) {
                 type="button"
                 onClick={() => invite(guest)}
                 aria-label={`Invite ${guest.name} to Blitzer`}
-                className="shrink-0 inline-flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-bold bg-[#290806] text-white hover:bg-[#3d1a0a] transition-colors cursor-pointer"
+                className="press shrink-0 inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-xl text-sm font-bold bg-[#290806] text-[#fff7ea] hover:bg-[#3d1a0a] transition-colors cursor-pointer"
               >
                 {state === "sent" || state === "copied" ? (
                   <Check className="h-3.5 w-3.5" aria-hidden />

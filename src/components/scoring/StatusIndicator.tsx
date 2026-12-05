@@ -34,7 +34,7 @@ export function StatusIndicator({ status }: { status: EntryStatus }) {
             cy="14"
             r="12.5"
             fill="none"
-            stroke={status === "partial" ? "#b45309" : "#c9b59c"}
+            stroke={status === "partial" ? "#b45309" : "#a08a6f"}
             strokeWidth="2"
             strokeDasharray="4 4"
           />

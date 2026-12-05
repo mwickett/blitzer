@@ -33,7 +33,7 @@ function handleNumericInput(
 }
 
 const inputClass =
-  "w-full min-w-0 h-12 bg-[#fff7ea] border-[1.5px] border-[#e6d7c3] rounded-[10px] text-[#290806] text-[22px] font-bold text-center focus:border-[#8b5e3c] focus:outline-hidden transition-colors";
+  "w-full min-w-0 h-12 bg-[#fff7ea] border-[1.5px] border-[#e6d7c3] rounded-[10px] text-[#290806] text-[22px] font-bold text-center focus:border-[#8b5e3c] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-[#8b5e3c]/40 scroll-mt-24 scroll-mb-32 transition-colors";
 
 /**
  * "Do math" entry: one round total. Phone number pads have no minus key, so
@@ -128,7 +128,11 @@ export function ScoreEntryColumns({ mode = "cards" }: { mode?: EntryMode }) {
       <span className="min-w-[calc(30px+0.75rem+4rem)] flex-1" />
       <span className={`${ENTRY_FIELDS} text-center`}>
         {mode === "total" ? (
-          <span className="flex-1">Round score</span>
+          <>
+            {/* Stands in for the minus toggle, so the label sits over the field. */}
+            <span className="-mr-0.5 w-11 shrink-0" />
+            <span className="min-w-0 flex-1">Round score</span>
+          </>
         ) : (
           <>
             <span className="min-w-0 flex-1">Blitz left</span>
@@ -158,7 +162,7 @@ export function ScoreEntryCard({
     >
       <PlayerMark name={name} color={color} />
       <div className="min-w-16 flex-1">
-        <div className="wrap-break-word text-base font-bold leading-tight text-[#290806]">
+        <div className="text-base font-bold leading-tight text-[#290806] [overflow-wrap:anywhere]">
           {name}
         </div>
         <div

@@ -52,7 +52,7 @@ export function RoundEditor({
       <div className="mb-3">
         <EntryModeToggle mode={draft.mode} onChange={onModeChange} />
       </div>
-      <fieldset disabled={isSaving} className="space-y-2">
+      <fieldset disabled={isSaving} className="mx-auto min-w-0 max-w-[540px] space-y-2">
         <legend className="sr-only">Round {draft.roundNumber} scores</legend>
         <ScoreEntryColumns mode={draft.mode} />
         {draft.players.map((player) => (
@@ -73,14 +73,14 @@ export function RoundEditor({
           type="button"
           disabled={isSaving}
           onClick={onCancel}
-          className="press flex-1 rounded-lg bg-[#f0e6d2] px-3 py-3 font-bold text-[#8b5e3c]"
+          className="press flex-1 rounded-xl bg-[#f0e6d2] px-3 py-3 font-bold text-[#8b5e3c]"
         >
           Cancel
         </button>
         <button
           type="submit"
           disabled={isSaving || blocked || !complete}
-          className="press flex-1 rounded-lg bg-[#2a6517] px-3 py-3 font-bold text-white disabled:opacity-50"
+          className="press flex-1 rounded-xl bg-[#290806] px-3 py-3 font-bold text-[#fff7ea] disabled:opacity-50"
         >
           {isSaving ? "Saving changes…" : "Save Changes"}
         </button>

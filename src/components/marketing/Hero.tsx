@@ -53,12 +53,12 @@ export function Hero() {
         {/* A fanned hand of deck cards behind the score entry it leads to.
             Sizes are relative to the container so the fan never overflows a
             narrow phone. */}
-        <div className="@container relative mx-auto w-full max-w-[380px] pt-[22%]">
+        <div className="@container relative mx-auto w-full max-w-[380px] pt-[27%] max-[359px]:-ml-3 max-[359px]:w-[calc(100%+1.5rem)]">
           {FAN.map((card) => (
             <span
               key={card.letter}
               aria-hidden="true"
-              className="absolute flex aspect-[23/32] w-[24%] items-center justify-center rounded-[3cqw] font-display text-[14cqw] font-bold leading-none text-brand shadow-[0_1px_0_rgb(41_8_6/0.25)]"
+              className="absolute flex aspect-[23/32] w-[24%] items-start justify-center rounded-[3cqw] pt-[3cqw] font-display text-[14cqw] font-bold leading-none text-brand shadow-[0_1px_0_rgb(41_8_6/0.25)]"
               style={{
                 backgroundColor: card.color,
                 left: card.left,

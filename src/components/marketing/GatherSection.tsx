@@ -40,7 +40,7 @@ export function GatherSection() {
               <div className="text-[11px] font-semibold uppercase tracking-[0.09em] text-textMuted">
                 or enter code
               </div>
-              <div className="font-display text-3xl font-bold tracking-[0.16em] text-brandAccent">
+              <div className="font-display text-2xl font-bold tracking-[0.16em] min-[360px]:text-3xl text-brandAccent">
                 4KTQR8
               </div>
             </div>

@@ -7,7 +7,7 @@ export default async function GameStory({ game, viewerId }: { game: GameDetail; 
   if (!result) return null;
 
   return (
-    <section aria-labelledby="game-story-heading" className="mx-auto mt-6 max-w-2xl rounded-lg border bg-card p-4">
+    <section aria-labelledby="game-story-heading" className="mx-4 mt-6 rounded-2xl border-[1.5px] border-borderWarm bg-surfaceRaised p-4">
       <h2 id="game-story-heading" className="font-display text-xl font-bold text-brandAccent">
         <span aria-hidden="true" className="mr-1">📖</span>
         The story of this game

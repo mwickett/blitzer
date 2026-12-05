@@ -23,7 +23,7 @@ export function StatCard({
     >
       <div className="mb-3 flex items-start justify-between gap-2">
         <div>
-          <h2 className="text-sm font-bold text-brandAccent">{title}</h2>
+          <h2 className="font-display text-base font-bold leading-tight text-brandAccent">{title}</h2>
           {subtitle ? (
             <p className="text-xs text-textMuted">{subtitle}</p>
           ) : null}

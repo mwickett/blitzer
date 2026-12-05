@@ -52,7 +52,7 @@ export default function GameNote({
   return (
     <section
       aria-labelledby="game-note-heading"
-      className="mx-auto mt-6 max-w-2xl rounded-lg border bg-card p-4"
+      className="mx-4 mt-6 rounded-2xl border-[1.5px] border-borderWarm bg-surfaceRaised p-4"
     >
       <div className="flex items-center justify-between gap-2">
         <h2 id="game-note-heading" className="font-display text-xl font-bold text-brandAccent">
@@ -112,7 +112,7 @@ export default function GameNote({
               <button
                 type="submit"
                 disabled={saving}
-                className="min-h-11 rounded-md bg-[#2a6517] px-4 text-sm font-bold text-white disabled:opacity-50"
+                className="min-h-11 rounded-md bg-[#290806] px-4 text-sm font-bold text-white disabled:opacity-50"
               >
                 {saving ? "Saving…" : "Save note"}
               </button>
