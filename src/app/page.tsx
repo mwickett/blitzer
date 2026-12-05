@@ -4,6 +4,7 @@ import { GatherSection } from "@/components/marketing/GatherSection";
 import { PlaySection } from "@/components/marketing/PlaySection";
 import { SettleSection } from "@/components/marketing/SettleSection";
 import { RememberSection } from "@/components/marketing/RememberSection";
+import { AssistantSection } from "@/components/marketing/AssistantSection";
 import { QuoteSection } from "@/components/marketing/QuoteSection";
 import { GuideTeaser } from "@/components/marketing/GuideTeaser";
 import { FinalCta } from "@/components/marketing/FinalCta";
@@ -30,6 +31,7 @@ export default function Home() {
       <PlaySection />
       <SettleSection />
       <RememberSection />
+      <AssistantSection />
       <QuoteSection />
       <GuideTeaser />
       <FinalCta />
