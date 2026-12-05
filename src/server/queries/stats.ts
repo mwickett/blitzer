@@ -22,8 +22,9 @@ import {
 import { getPlayerHighlightsForUser } from "./playerHighlights";
 import { highlightMoments } from "@/components/insights/PlayerHighlights";
 import { summarizeMomentHistory, type MomentHistory } from "@/lib/scoring/namedMoments";
-import { getBadgesForUser } from "./badges";
-import type { BadgeProgress } from "@/lib/scoring/badges";
+import { getBadgeGamesForUser } from "./badges";
+import { computeBadges, type BadgeProgress } from "@/lib/scoring/badges";
+import { computePlayerProfile, type PlayerProfile } from "@/lib/stats/playerProfile";
 import {
   normalizeDashboardLayout,
   type DashboardLayout,
@@ -84,6 +85,8 @@ export type DashboardStats = {
   momentHistory: MomentHistory;
   /** Every badge, earned or locked, in catalog order. */
   badges: BadgeProgress[];
+  /** Form, style and bests from the same games badges read (lib/stats). */
+  profile: PlayerProfile;
 };
 
 export type DashboardMoment = ReturnType<typeof highlightMoments>[number];
@@ -177,7 +180,7 @@ export async function getDashboardStatsForUser(
   userId: string,
   db: Db = prisma
 ): Promise<DashboardStats> {
-  const [roundStats, scoreExtremes, gameRoundExtremes, games, recentGames, streaks, rivals, highlights, decks, widest, momentGames, badges] =
+  const [roundStats, scoreExtremes, gameRoundExtremes, games, recentGames, streaks, rivals, highlights, decks, widest, momentGames, badgeGames] =
     await Promise.all([
       getRoundStatsForUser(userId, db),
       getHighestAndLowestScoreForUser(userId, db),
@@ -190,7 +193,8 @@ export async function getDashboardStatsForUser(
       getDeckStatsForUser(userId, db),
       getWidestGamesForUser(userId, db),
       getMomentHistoryGamesForUser(userId, db),
-      getBadgesForUser(userId, db),
+      // One load feeds both badges and the stats profile.
+      getBadgeGamesForUser(userId, db),
     ]);
 
   return {
@@ -214,7 +218,8 @@ export async function getDashboardStatsForUser(
     decks,
     widest,
     momentHistory: summarizeMomentHistory(momentGames, userId),
-    badges,
+    badges: computeBadges(badgeGames, userId),
+    profile: computePlayerProfile(badgeGames, userId, new Date()),
   };
 }
 
