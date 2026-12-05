@@ -14,6 +14,9 @@ import {
   getGameSituation,
   getHeadToHead,
   getMyStats,
+  getMyBadges,
+  getGameStory,
+  getYearInBlitz,
   listCircles,
   listGames,
   recordRound,
@@ -28,7 +31,8 @@ export const MCP_INSTRUCTIONS = `Blitzer keeps score for Dutch Blitz. You act as
 - Each round, every player needs either blitz_pile_left plus cards_played, or a round_total, entered the same way for everyone. At least one player must have blitzed (0 left) and played at least 4 cards.
 - Read the scores back to the players and get a yes before record_round. Use correct_round with the round's revision from get_game to fix a recorded round.
 - Each result includes a summary sentence you can read aloud. Game results also carry commentary lines (who took the round, blitz runs, who could finish next); mention one when it's interesting.
-- For questions about how someone is playing, use get_game_situation (this game), get_my_stats (form, style, bests), get_head_to_head (against one person) and get_circle_summary (standings, records, who's hot).`;
+- For questions about how someone is playing, use get_game_situation (this game), get_my_stats (form, style, bests), get_head_to_head (against one person) and get_circle_summary (standings, records, who's hot).
+- get_my_badges says what's earned and what's close; get_game_story tells a finished game's story; get_year_in_blitz recaps a year for you or your Circle.`;
 
 type ToolContext = {
   http?: { authInfo?: Parameters<typeof isClerkAuthInfo>[0] };
@@ -299,5 +303,50 @@ export function registerBlitzerTools(server: McpServer) {
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     asPlayer("get_circle_summary", getCircleSummary),
+  );
+
+  server.registerTool(
+    "get_my_badges",
+    {
+      title: "My badges",
+      description:
+        "Badges you've earned, the ones still locked with how to earn them, and how close each milestone's next tier is.",
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    asPlayer("get_my_badges", (caller) => getMyBadges(caller)),
+  );
+
+  server.registerTool(
+    "get_game_story",
+    {
+      title: "Game story",
+      description:
+        "A short story of a finished game, the same one the game page shows. Without game_id, your latest finished game. Only for accounts with game stories turned on.",
+      inputSchema: z.object({ game_id: z.string().optional() }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    asPlayer("get_game_story", getGameStory),
+  );
+
+  server.registerTool(
+    "get_year_in_blitz",
+    {
+      title: "Year in Blitz",
+      description:
+        "Your year (games, wins, best round, rival, moments, badges) or your Circle's year. Defaults to the current recap year: this year from December, otherwise last year.",
+      inputSchema: z.object({
+        year: z.number().int().min(2000).max(2100).optional(),
+        scope: z.enum(["me", "circle"]).optional().describe("Defaults to me."),
+        circle_id: z
+          .string()
+          .optional()
+          .describe("For scope circle, needed only when you are in more than one Circle."),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    asPlayer("get_year_in_blitz", (caller, input: { year?: number; scope?: "me" | "circle"; circle_id?: string }) =>
+      getYearInBlitz(caller, input),
+    ),
   );
 }
