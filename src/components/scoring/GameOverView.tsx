@@ -13,6 +13,7 @@ import { BlitzPileCard } from "./graphs/BlitzPileCard";
 import { buildRoundGraphSeries } from "./roundGraphSeries";
 import { GameHighlights } from "./GameHighlights";
 import { GuestInvites } from "./GuestInvites";
+import { PlayerMark } from "./PlayerMark";
 import { findGameHighlights } from "@/lib/scoring/gameHighlights";
 import { findNamedMoments } from "@/lib/scoring/namedMoments";
 import { usePostHog } from "posthog-js/react";
@@ -104,38 +105,23 @@ export function GameOverView({
     <div>
       {/* Header */}
       <div className="text-center py-4 border-b border-[#f0e6d2]">
-        <h2 className="text-xl font-extrabold text-[#290806]">Game Complete</h2>
+        <h2 className="font-display text-[28px] font-bold tracking-[-0.02em] text-[#290806]">Game Complete</h2>
         <div className="text-xs text-[#8b5e3c] mt-1">
           {stats.roundsPlayed} rounds · {players.length} players
         </div>
       </div>
 
       {/* Winner card */}
-      <div
-        className="mx-4 mt-4 mb-3 p-5 rounded-2xl text-center relative overflow-hidden"
-        style={{ border: `2px solid ${winner.color}` }}
-      >
-        <div
-          className="absolute inset-0 opacity-10"
-          style={{ backgroundColor: winner.color }}
-        />
-        <div className="relative z-10">
-          <div className="text-4xl mb-2">🏆</div>
-          <div
-            className="text-[10px] font-bold uppercase tracking-widest mb-1"
-            style={{ color: winner.color }}
-          >
-            Winner
-          </div>
-          <div
-            className="text-[28px] font-black"
-            style={{ color: winner.color }}
-          >
-            {winner.name}
-          </div>
-          <div className="text-lg font-bold" style={{ color: winner.color }}>
-            {winner.score} points
-          </div>
+      <div className="mx-4 mt-4 mb-3 flex flex-col items-center rounded-2xl border-[1.5px] border-[#e6d7c3] bg-white p-5 text-center">
+        <PlayerMark name={winner.name} color={winner.color} size="lg" />
+        <div className="mt-3 text-xs font-bold uppercase tracking-[0.08em] text-[#8b5e3c]">
+          Winner
+        </div>
+        <div className="wrap-break-word font-display text-[34px] font-bold leading-tight tracking-[-0.02em] text-[#290806]">
+          {winner.name}
+        </div>
+        <div className="text-base font-semibold text-[#8b5e3c]">
+          {winner.score} points
         </div>
       </div>
 
@@ -177,42 +163,37 @@ export function GameOverView({
       )}
 
       {/* Final standings */}
-      <div className="px-4 space-y-1.5">
+      <ol className="mx-4 rounded-2xl border-[1.5px] border-[#e6d7c3] bg-white px-3.5">
         {sorted.map((player, i) => (
-          <div
+          <li
             key={player.id}
-            className={`flex items-center justify-between py-2.5 px-3 border-[1.5px] border-[#e6d7c3] rounded-lg ${
-              player.id === winner.id ? "bg-[#eff6ff]" : "bg-white"
-            }`}
-            style={{ borderLeftWidth: "5px", borderLeftColor: player.color }}
+            className="flex items-center gap-3 border-t border-[#efe3d0] py-3 first:border-t-0"
           >
-            <div className="flex items-center gap-2.5">
-              <span className="text-sm font-extrabold text-[#8b5e3c] w-5">
-                {i + 1}
-              </span>
-              <span className="text-sm font-semibold text-[#290806]">
+            <span className="w-3.5 shrink-0 font-display text-base font-semibold text-[#8b5e3c]">
+              {i + 1}
+            </span>
+            <PlayerMark name={player.name} color={player.color} />
+            <div className="min-w-0 flex-1">
+              <div className="wrap-break-word text-base font-bold leading-tight text-[#290806]">
                 {player.name}
-              </span>
-            </div>
-            <div className="text-right">
-              <div
-                className="text-base font-extrabold"
-                style={{
-                  color: player.score < 0 ? "#b91c1c" : player.color,
-                }}
-              >
-                {player.score}
               </div>
-              <div className="text-[9px] text-[#8b5e3c]">
+              <div className="mt-0.5 text-xs text-[#8b5e3c]">
                 {stats.roundWins[player.id] ?? 0} round win
                 {(stats.roundWins[player.id] ?? 0) !== 1 ? "s" : ""} ·{" "}
                 {stats.blitzCounts[player.id] ?? 0} blitz
                 {(stats.blitzCounts[player.id] ?? 0) !== 1 ? "es" : ""}
               </div>
             </div>
-          </div>
+            <div
+              className={`shrink-0 font-display text-[28px] font-bold leading-none ${
+                player.score < 0 ? "text-[#b91c1c]" : "text-[#290806]"
+              }`}
+            >
+              {player.score}
+            </div>
+          </li>
         ))}
-      </div>
+      </ol>
 
       {/* Game stats grid */}
       <div className="mx-4 mt-4 grid grid-cols-2 gap-2">

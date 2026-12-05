@@ -3,6 +3,13 @@ import { StartGameCta, MarketingCta } from "./MarketingCta";
 import { ScoreEntryPreview } from "./ScoreEntryPreview";
 import { FactsRow } from "./FactsRow";
 
+const FAN = [
+  { letter: "B", color: "#356f9f", left: "12%", top: "1.5cqw", rotate: "-16deg" },
+  { letter: "L", color: "#c44536", left: "29%", top: "0cqw", rotate: "-5deg" },
+  { letter: "I", color: "#8f6a0a", left: "47%", top: "0.2cqw", rotate: "6deg" },
+  { letter: "T", color: "#2f7a45", left: "64%", top: "2cqw", rotate: "17deg" },
+];
+
 export function Hero() {
   return (
     <section className="border-b-[1.5px] border-borderWarm bg-brand px-6 py-14 md:py-20">
@@ -43,11 +50,28 @@ export function Hero() {
           <FactsRow className="mt-7 justify-center md:justify-start" />
         </div>
 
-        {/* Phone frame — the scoring UI is designed thumb-first, so show it
-            at the width it is actually used at. */}
-        <div className="mx-auto w-[240px] rounded-[26px] border-[2.5px] border-brandAccent bg-surfaceRaised p-2.5">
-          <div className="mx-auto mb-2 h-1 w-12 rounded-full bg-[#d1bfa8]" />
-          <ScoreEntryPreview />
+        {/* A fanned hand of deck cards behind the score entry it leads to.
+            Sizes are relative to the container so the fan never overflows a
+            narrow phone. */}
+        <div className="@container relative mx-auto w-full max-w-[380px] pt-[22%]">
+          {FAN.map((card) => (
+            <span
+              key={card.letter}
+              aria-hidden="true"
+              className="absolute flex aspect-[23/32] w-[24%] items-center justify-center rounded-[3cqw] font-display text-[14cqw] font-bold leading-none text-brand shadow-[0_1px_0_rgb(41_8_6/0.25)]"
+              style={{
+                backgroundColor: card.color,
+                left: card.left,
+                top: card.top,
+                rotate: card.rotate,
+              }}
+            >
+              {card.letter}
+            </span>
+          ))}
+          <div className="relative rounded-[22px] border-[1.5px] border-borderWarm bg-surfaceRaised p-3.5 shadow-[0_18px_40px_-22px_rgb(41_8_6/0.45)]">
+            <ScoreEntryPreview />
+          </div>
         </div>
       </div>
     </section>

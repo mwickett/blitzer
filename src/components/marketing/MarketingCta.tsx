@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 export type CtaVariant = "primary" | "ghost" | "inverse" | "inverseGhost";
 
 const BASE =
-  "inline-flex items-center justify-center gap-2 rounded-lg border-[1.5px] px-6 py-3.5 text-[15px] font-semibold transition-colors";
+  "inline-flex min-h-14 items-center justify-center gap-2 rounded-2xl border-[1.5px] px-7 py-3.5 text-[17px] font-bold transition-colors";
 
 const VARIANTS: Record<CtaVariant, string> = {
   primary: "bg-brandAccent border-brandAccent text-brand hover:bg-brandAccent/90",

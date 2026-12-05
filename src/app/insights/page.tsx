@@ -22,7 +22,7 @@ export default async function InsightsPage() {
   return (
     <div className="container mx-auto p-4">
       <div className="flex items-center gap-3 mb-4">
-        <h1 className="text-2xl font-bold">Game Insights</h1>
+        <h1 className="font-display text-3xl font-bold tracking-[-0.02em] text-brandAccent">Game Insights</h1>
         <Badge
           variant="outline"
           className="bg-yellow-100 text-yellow-800 border-yellow-300"
@@ -35,7 +35,7 @@ export default async function InsightsPage() {
         <div className="space-y-8">
           <PlayerHighlights highlights={highlights} />
           <section aria-labelledby="chat-heading" className="space-y-3">
-            <h2 id="chat-heading" className="text-xl font-semibold">Ask about your games</h2>
+            <h2 id="chat-heading" className="font-display text-2xl font-bold text-brandAccent">Ask about your games</h2>
             <p className="text-muted-foreground">
               Chat about your record, your rivals, and your most memorable games.
             </p>

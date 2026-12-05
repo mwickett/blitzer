@@ -55,7 +55,7 @@ export default function GameNote({
       className="mx-auto mt-6 max-w-2xl rounded-lg border bg-card p-4"
     >
       <div className="flex items-center justify-between gap-2">
-        <h2 id="game-note-heading" className="text-lg font-semibold">
+        <h2 id="game-note-heading" className="font-display text-xl font-bold text-brandAccent">
           <span aria-hidden="true" className="mr-1">
             📝
           </span>

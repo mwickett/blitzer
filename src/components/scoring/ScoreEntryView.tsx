@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { ScoreEntryCard } from "./ScoreEntryCard";
+import { ScoreEntryCard, ScoreEntryColumns } from "./ScoreEntryCard";
 import { FloatingCTA } from "./FloatingCTA";
 import { RoundHeader } from "./RoundHeader";
 import { RaceTrack } from "./RaceTrack";
@@ -66,6 +66,7 @@ export function ScoreEntryView({
         className="px-4 pt-2 pb-2 space-y-2.5 max-w-[540px]"
       >
         <legend className="sr-only">Round {draft.roundNumber} scores</legend>
+        <ScoreEntryColumns mode={draft.mode} />
         {draft.players.map((player) => (
           <ScoreEntryCard
             key={player.id}

@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react";
 import { StatusIndicator } from "./StatusIndicator";
+import { PlayerMark } from "./PlayerMark";
 import { type EntryMode, type EntryStatus, type PlayerEntry } from "./types";
 import { GAME_RULES } from "@/lib/validation/gameRules";
 
@@ -32,7 +33,7 @@ function handleNumericInput(
 }
 
 const inputClass =
-  "w-full h-11 bg-[#fff7ea] border-[1.5px] border-[#e6d7c3] rounded-lg text-[#290806] text-xl font-semibold text-center focus:border-[#8b5e3c] focus:outline-hidden transition-colors";
+  "w-full min-w-0 h-12 bg-[#fff7ea] border-[1.5px] border-[#e6d7c3] rounded-[10px] text-[#290806] text-[22px] font-bold text-center focus:border-[#8b5e3c] focus:outline-hidden transition-colors";
 
 /**
  * "Do math" entry: one round total. Phone number pads have no minus key, so
@@ -63,13 +64,12 @@ function TotalInput({
     );
   };
   return (
-    <div className="flex-1">
+    <div className="min-w-0 flex-1">
       <label
         htmlFor={`${id}-total`}
-        className="block min-h-8 text-xs text-[#8b5e3c] font-medium mb-1"
+        className="sr-only"
       >
-        <span className="sr-only">{name} </span>
-        Round score
+        {name} Round score
       </label>
       <div className="flex gap-1.5">
         <button
@@ -80,7 +80,7 @@ function TotalInput({
             setNegative(!negative);
             apply(value === null ? null : Math.abs(value), !negative);
           }}
-          className={`press h-11 w-11 shrink-0 rounded-lg border-[1.5px] text-xl font-bold ${
+          className={`press h-12 w-11 shrink-0 rounded-[10px] border-[1.5px] text-xl font-bold ${
             negative
               ? "border-[#b91c1c] bg-[#fef2f2] text-[#b91c1c]"
               : "border-[#e6d7c3] bg-[#fff7ea] text-[#8b5e3c]"
@@ -112,6 +112,35 @@ function TotalInput({
   );
 }
 
+/** The entry fields' box; ScoreEntryColumns mirrors it so labels line up. */
+const ENTRY_FIELDS = "flex w-[128px] min-w-0 shrink gap-2";
+
+/**
+ * Column labels for a stack of ScoreEntryCards, shown once above them. Each
+ * field keeps its own screen-reader label, so this row is decoration.
+ */
+export function ScoreEntryColumns({ mode = "cards" }: { mode?: EntryMode }) {
+  return (
+    <div
+      aria-hidden="true"
+      className="flex items-end gap-3 px-[calc(0.75rem+1.5px)] text-xs font-semibold leading-tight text-[#8b5e3c]"
+    >
+      <span className="min-w-[calc(30px+0.75rem+4rem)] flex-1" />
+      <span className={`${ENTRY_FIELDS} text-center`}>
+        {mode === "total" ? (
+          <span className="flex-1">Round score</span>
+        ) : (
+          <>
+            <span className="min-w-0 flex-1">Blitz left</span>
+            <span className="min-w-0 flex-1">Cards</span>
+          </>
+        )}
+      </span>
+      <span className="w-7 shrink-0" />
+    </div>
+  );
+}
+
 export function ScoreEntryCard({
   name,
   color,
@@ -125,21 +154,21 @@ export function ScoreEntryCard({
   const id = useId();
   return (
     <div
-      className="relative bg-white border-[1.5px] border-[#e6d7c3] rounded-xl p-3 flex items-center gap-2.5"
-      style={{ borderLeftWidth: "5px", borderLeftColor: color }}
+      className="relative bg-white border-[1.5px] border-[#e6d7c3] rounded-2xl p-3 flex items-center gap-3"
     >
-      <div className="w-20 shrink-0">
-        <div className="wrap-break-word text-sm font-semibold text-[#290806]">
+      <PlayerMark name={name} color={color} />
+      <div className="min-w-16 flex-1">
+        <div className="wrap-break-word text-base font-bold leading-tight text-[#290806]">
           {name}
         </div>
         <div
-          className={`text-[11px] ${score < 0 ? "text-[#b91c1c]" : "text-[#8b5e3c]"}`}
+          className={`text-xs ${score < 0 ? "text-[#b91c1c]" : "text-[#8b5e3c]"}`}
         >
           {score} pts
         </div>
       </div>
 
-      <div className="flex min-w-0 gap-2 flex-1 max-w-[280px]">
+      <div className={ENTRY_FIELDS}>
         {mode === "total" ? (
           <TotalInput
             name={name}
@@ -148,13 +177,12 @@ export function ScoreEntryCard({
           />
         ) : (
           <>
-            <div className="flex-1">
+            <div className="min-w-0 flex-1">
               <label
                 htmlFor={`${id}-blitz`}
-                className="block min-h-8 text-xs text-[#8b5e3c] font-medium mb-1"
+                className="sr-only"
               >
-                <span className="sr-only">{name} </span>
-                Blitz left
+                {name} Blitz left
               </label>
               <input
                 id={`${id}-blitz`}
@@ -177,13 +205,12 @@ export function ScoreEntryCard({
                 placeholder="—"
               />
             </div>
-            <div className="flex-1">
+            <div className="min-w-0 flex-1">
               <label
                 htmlFor={`${id}-cards`}
-                className="block min-h-8 text-xs text-[#8b5e3c] font-medium mb-1"
+                className="sr-only"
               >
-                <span className="sr-only">{name} </span>
-                Cards played
+                {name} Cards played
               </label>
               <input
                 id={`${id}-cards`}
@@ -213,7 +240,7 @@ export function ScoreEntryCard({
       {/* Delta flash overlay */}
       {deltaFlash !== null && deltaFlash !== undefined && (
         <div
-          className="absolute inset-0 flex items-center justify-center rounded-xl animate-[deltaFlash_1.2s_ease-out_forwards] pointer-events-none"
+          className="absolute inset-0 flex items-center justify-center rounded-2xl animate-[deltaFlash_1.2s_ease-out_forwards] pointer-events-none"
           style={{ backgroundColor: deltaFlash >= 0 ? "#dcfce7" : "#fef2f2" }}
         >
           <span
