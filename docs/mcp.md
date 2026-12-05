@@ -20,6 +20,14 @@ Blitzer serves a [Model Context Protocol](https://modelcontextprotocol.io) endpo
 | `list_games` | Your recent games, newest first (up to 10) |
 | `record_round` | One round for every player: `blitz_pile_left` + `cards_played`, or `round_total`. Requires `round_number`, so a retried call is a no-op instead of a second round |
 | `correct_round` | Replaces a recorded round's scores. Takes the `round_revision` that `get_game` listed, so a stale or retried correction is refused instead of undoing a newer edit |
+| `get_game_situation` | Gap to the leader, pace and rounds to win at that pace, blitz runs, lead changes, who could finish next round, and Circle record watch |
+| `get_my_stats` | Form (last 10 games and 30 days against usual), wins against an even share for the table size, places, style, personal bests |
+| `get_head_to_head` | The caller against one person they've played, matched from a spoken first name: who finished ahead, wins, average margin, current run, last meeting |
+| `get_circle_summary` | A Circle's standings, record book, recent winners and who's hot |
+
+Game results (`get_game`, `record_round`, `correct_round`) also carry `commentary`: short lines about the round just played from `lib/stats/gameSituation.ts`.
+
+The stats tools read the shared engine in `src/lib/stats` through `server/queries/playerProfile.ts`, which loads the same latest 300 finished games that badges use. Add new stats there so the app and agents say the same thing.
 
 Players are named as the game lists them (case-insensitive) or by id. Rule failures (nobody blitzed, a missing player) come back as tool errors written to be read aloud.
 

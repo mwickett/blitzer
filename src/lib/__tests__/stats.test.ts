@@ -3,6 +3,7 @@ import { computePlayerProfile } from "../stats/playerProfile";
 import { computeHeadToHead, listOpponents, matchOpponents } from "../stats/headToHead";
 import { computeGameSituation } from "../stats/gameSituation";
 import { ordinal, toPlayerGameLines } from "../stats/playerGames";
+import { computeCircleForm, describeCircleRecord, recordWatch } from "../stats/circleSummary";
 
 const names: Record<string, string> = { a: "Alice", b: "Bob", c: "Cara", d: "Dani" };
 
@@ -221,4 +222,25 @@ it("ordinal", () => {
   expect([1, 2, 3, 4, 11, 12, 13, 21, 22].map(ordinal)).toEqual([
     "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd",
   ]);
+});
+
+describe("circle summary", () => {
+  it("names nobody hot on a tie for most wins", () => {
+    const games = [game({ a: [80], b: [0] }, "a"), game({ a: [0], b: [80] }, "b")];
+    const form = computeCircleForm(games);
+    expect(form.hottest).toBeNull();
+    expect(form.summary).toEqual(["Bob won the last game."]);
+  });
+
+  it("watches the record round only when a round reaches it", () => {
+    const record = { kind: "highestRound" as const, value: 30, gameId: "x", playerName: "Bob", roundNumber: 1, at: new Date() };
+    const players = [{ id: "a", name: "Alice" }, { id: "b", name: "Bob" }];
+    expect(recordWatch([record], players, { a: [30], b: [12] })).toEqual([
+      "Alice's 30 ties the Circle record round.",
+    ]);
+    expect(recordWatch([record], players, { a: [29], b: [] })).toEqual([]);
+    expect(describeCircleRecord({ ...record, kind: "biggestComeback", value: 22 })).toBe(
+      "Biggest comeback: Bob won from 22 points down.",
+    );
+  });
 });
