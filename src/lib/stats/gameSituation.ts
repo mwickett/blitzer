@@ -136,7 +136,7 @@ function summarizeSituation(s: Omit<GameSituation, "summary">): string[] {
       lines.push(
         `${closers.map((p) => p.name).join(" and ")} could finish it next round with a big one.`,
       );
-    } else if (leader?.roundsToWinAtPace) {
+    } else if (leader?.roundsToWinAtPace && s.roundsPlayed >= 2) {
       lines.push(
         `At this pace ${leader.name} gets there in about ${plural(leader.roundsToWinAtPace, "more round")}.`,
       );
