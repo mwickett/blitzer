@@ -24,6 +24,9 @@ Blitzer serves a [Model Context Protocol](https://modelcontextprotocol.io) endpo
 | `get_my_stats` | Form (last 10 games and 30 days against usual), wins against an even share for the table size, places, style, personal bests |
 | `get_head_to_head` | The caller against one person they've played, matched from a spoken first name: who finished ahead, wins, average margin, current run, last meeting |
 | `get_circle_summary` | A Circle's standings, record book, recent winners and who's hot |
+| `get_my_badges` | Badges earned and locked (with how to earn them), and how far each milestone's next tier is |
+| `get_game_story` | The shared story of a finished game, as on the game page (latest finished game by default). Only when `llm-features` is on for the caller, evaluated like an email recipient |
+| `get_year_in_blitz` | The caller's or a Circle's Year in Blitz (`scope: "circle"`), defaulting to the current recap year |
 
 Game results (`get_game`, `record_round`, `correct_round`) also carry `commentary`: short lines about the round just played from `lib/stats/gameSituation.ts`.
 

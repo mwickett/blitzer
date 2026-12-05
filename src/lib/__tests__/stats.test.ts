@@ -3,6 +3,14 @@ import { computePlayerProfile } from "../stats/playerProfile";
 import { computeHeadToHead, listOpponents, matchOpponents } from "../stats/headToHead";
 import { computeGameSituation } from "../stats/gameSituation";
 import { ordinal, toPlayerGameLines } from "../stats/playerGames";
+import { BADGES } from "../scoring/badges";
+import { summarizeCircleYear, summarizePlayerYear } from "../scoring/yearInBlitz";
+import {
+  milestoneProgress,
+  summarizeBadges,
+  summarizeCircleYearAloud,
+  summarizePlayerYearAloud,
+} from "../stats/spokenRecaps";
 import { computeCircleForm, describeCircleRecord, recordWatch } from "../stats/circleSummary";
 
 const names: Record<string, string> = { a: "Alice", b: "Bob", c: "Cara", d: "Dani" };
@@ -242,5 +250,36 @@ describe("circle summary", () => {
     expect(describeCircleRecord({ ...record, kind: "biggestComeback", value: 22 })).toBe(
       "Biggest comeback: Bob won from 22 points down.",
     );
+  });
+});
+
+describe("spoken recaps", () => {
+  const progress = BADGES.map((badge) => ({
+    badge,
+    count: badge.id === "winner" ? 1 : badge.id === "snipe" ? 2 : 0,
+    firstGameId: null,
+    firstAt: null,
+    tiers: [],
+    total: badge.id === "winner" ? 8 : badge.id === "regular" ? 3 : badge.id === "blitzer" ? 0 : null,
+  }));
+
+  it("finds the nearest milestone tier", () => {
+    const winner = milestoneProgress(progress).find((m) => m.name === "Winner");
+    expect(winner).toEqual({ name: "Winner", tier: "Bronze", next: { tier: "Silver", target: 10, remaining: 2 } });
+    const lines = summarizeBadges(progress);
+    expect(lines[0]).toBe(`You have 2 of ${BADGES.length} badges.`);
+    expect(lines[1]).toBe("Closest next step: 1 more blitz for bronze Blitzer.");
+  });
+
+  it("reads a quiet year and a busy one", () => {
+    const empty = summarizePlayerYear([], "a", 2026);
+    expect(summarizePlayerYearAloud(empty)).toEqual(["You didn't finish a game in 2026."]);
+    const games = [game({ a: [40, 40], b: [5, 5] }, "a", { day: 10 }), game({ a: [5], b: [80] }, "b", { day: 11 })];
+    const year = summarizePlayerYear(games, "a", 2026);
+    expect(summarizePlayerYearAloud(year)[0]).toBe(
+      "In 2026 you finished 2 games and won 1, with 0 blitzes along the way.",
+    );
+    const circle = summarizeCircleYear(games, 2026);
+    expect(summarizeCircleYearAloud(circle, "Family")[0]).toMatch(/^Family finished 2 games in 2026/);
   });
 });

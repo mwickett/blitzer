@@ -6,6 +6,8 @@ import {
   getGame,
   getGameSituation,
   getHeadToHead,
+  getGameStory,
+  getYearInBlitz,
   recordRound,
   startGame,
   type McpCaller,
@@ -21,12 +23,15 @@ import { getHeadToHeadForUser } from "../queries/playerProfile";
 import { getCircleRecordsForOrg } from "../queries/circleRecords";
 import { getCircleStandingsForOrg } from "../queries/circleStandings";
 import { loadBadgeGames } from "../queries/badges";
+import { getYearHistoryForUser } from "../queries/yearInBlitz";
+import { tellGameStory } from "../ai/gameStory";
+import { isFeatureEnabledForUser } from "@/featureFlags";
 
 jest.mock("@clerk/nextjs/server", () => ({ clerkClient: jest.fn() }));
 jest.mock("../db/db", () => ({
   __esModule: true,
   default: {
-    user: { findMany: jest.fn() },
+    user: { findMany: jest.fn(), findUnique: jest.fn() },
     game: { findFirst: jest.fn(), findMany: jest.fn() },
   },
 }));
@@ -50,7 +55,14 @@ jest.mock("../queries/circleStandings", () => ({ getCircleStandingsForOrg: jest.
 jest.mock("../queries/badges", () => ({
   BADGE_GAMES_WINDOW: 300,
   loadBadgeGames: jest.fn(),
+  getBadgesForUser: jest.fn(),
 }));
+jest.mock("../queries/yearInBlitz", () => ({
+  getCircleYearGames: jest.fn(),
+  getYearHistoryForUser: jest.fn(),
+}));
+jest.mock("../ai/gameStory", () => ({ tellGameStory: jest.fn() }));
+jest.mock("@/featureFlags", () => ({ isFeatureEnabledForUser: jest.fn() }));
 
 const posthog = { captureImmediate: jest.fn() };
 const caller: McpCaller = {
@@ -427,5 +439,47 @@ describe("getGame", () => {
   it("says when there is nothing in progress", async () => {
     jest.mocked(prisma.game.findFirst).mockResolvedValue(null);
     await expect(getGame(caller, {})).rejects.toThrow(/start_game/);
+  });
+});
+
+describe("getGameStory", () => {
+  it("refuses callers without game stories turned on", async () => {
+    jest.mocked(prisma.user.findUnique).mockResolvedValue({ email: "m@example.test" } as never);
+    jest.mocked(isFeatureEnabledForUser).mockResolvedValue(false);
+    await expect(getGameStory(caller, { game_id: "g1" })).rejects.toThrow(/aren't turned on/);
+    expect(isFeatureEnabledForUser).toHaveBeenCalledWith("llm-features", {
+      clerkUserId: "clerk_mike",
+      email: "m@example.test",
+      username: "mike",
+    });
+    expect(tellGameStory).not.toHaveBeenCalled();
+  });
+
+  it("tells the shared story of a finished game", async () => {
+    jest.mocked(prisma.user.findUnique).mockResolvedValue({ email: "m@example.test" } as never);
+    jest.mocked(isFeatureEnabledForUser).mockResolvedValue(true);
+    jest.mocked(getGameById).mockResolvedValue(game({ isFinished: true }));
+    jest.mocked(tellGameStory).mockResolvedValue({ story: "Gran snuck it.", createdAt: new Date() });
+    const result = await getGameStory(caller, { game_id: "g1" });
+    expect(result.story).toBe("Gran snuck it.");
+    expect(tellGameStory).toHaveBeenCalledWith(expect.objectContaining({ id: "g1" }), "clerk_mike", "game_story");
+  });
+
+  it("has no story for a game in progress", async () => {
+    jest.mocked(prisma.user.findUnique).mockResolvedValue({ email: "m@example.test" } as never);
+    jest.mocked(isFeatureEnabledForUser).mockResolvedValue(true);
+    await expect(getGameStory(caller, { game_id: "g1" })).rejects.toThrow(/isn't finished/);
+  });
+});
+
+describe("getYearInBlitz", () => {
+  it("defaults to the current recap year and refuses the future", async () => {
+    jest.mocked(getYearHistoryForUser).mockResolvedValue([]);
+    const result = await getYearInBlitz(caller, {}, new Date("2026-12-05T12:00:00Z"));
+    expect(getYearHistoryForUser).toHaveBeenCalledWith("u_mike", 2026);
+    expect(result.summary).toEqual(["You didn't finish a game in 2026."]);
+    await expect(
+      getYearInBlitz(caller, { year: 2027 }, new Date("2026-12-05T12:00:00Z")),
+    ).rejects.toThrow("2027 hasn't happened yet.");
   });
 });

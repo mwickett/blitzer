@@ -19,7 +19,28 @@ import {
   describeCircleRecord,
   recordWatch,
 } from "@/lib/stats/circleSummary";
-import { BADGE_GAMES_WINDOW, loadBadgeGames } from "@/server/queries/badges";
+import {
+  BADGE_GAMES_WINDOW,
+  getBadgesForUser,
+  loadBadgeGames,
+} from "@/server/queries/badges";
+import {
+  getCircleYearGames,
+  getYearHistoryForUser,
+} from "@/server/queries/yearInBlitz";
+import {
+  currentRecapYear,
+  summarizeCircleYear,
+  summarizePlayerYear,
+} from "@/lib/scoring/yearInBlitz";
+import {
+  milestoneProgress,
+  summarizeBadges,
+  summarizeCircleYearAloud,
+  summarizePlayerYearAloud,
+} from "@/lib/stats/spokenRecaps";
+import { tellGameStory } from "@/server/ai/gameStory";
+import { isFeatureEnabledForUser } from "@/featureFlags";
 import { getCircleRecordsForOrg } from "@/server/queries/circleRecords";
 import { getCircleStandingsForOrg } from "@/server/queries/circleStandings";
 import {
@@ -619,5 +640,97 @@ export async function getCircleSummary(
         : []),
       ...form.summary,
     ],
+  };
+}
+
+/** Badges earned and locked, with how far each milestone's next tier is. */
+export async function getMyBadges(caller: McpCaller) {
+  const progress = await getBadgesForUser(caller.user.id);
+  return {
+    earned: progress
+      .filter((p) => p.count > 0)
+      .map((p) => ({ name: p.badge.name, icon: p.badge.icon, times: p.count, first_game_id: p.firstGameId })),
+    locked: progress
+      .filter((p) => p.count === 0)
+      .map((p) => ({ name: p.badge.name, how_to_earn: p.badge.rule })),
+    milestones: milestoneProgress(progress).map((m) => ({
+      name: m.name,
+      tier: m.tier,
+      next_tier: m.next?.tier ?? null,
+      next_target: m.next?.target ?? null,
+      remaining: m.next?.remaining ?? null,
+    })),
+    summary: summarizeBadges(progress),
+  };
+}
+
+/**
+ * The shared story of a finished game, the one the game page shows. Behind
+ * the llm-features flag, evaluated for the caller as for email recipients.
+ */
+export async function getGameStory(caller: McpCaller, input: { game_id?: string }) {
+  const profile = await prisma.user.findUnique({
+    where: { id: caller.user.id },
+    select: { email: true },
+  });
+  const enabled = await isFeatureEnabledForUser("llm-features", {
+    clerkUserId: caller.clerkUserId,
+    email: profile?.email,
+    username: caller.user.username,
+  });
+  if (!enabled) throw new ToolError("Game stories aren't turned on for your account yet.");
+
+  let gameId = input.game_id;
+  if (!gameId) {
+    const latest = await prisma.game.findFirst({
+      where: {
+        isFinished: true,
+        kind: { in: ["CIRCLE", "PICKUP"] },
+        OR: [
+          { players: { some: { user: { clerk_user_id: caller.clerkUserId } } } },
+          { kind: "CIRCLE", organizationId: { in: caller.circles.map((circle) => circle.id) } },
+        ],
+      },
+      orderBy: [{ endedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
+      select: { id: true },
+    });
+    if (!latest) throw new ToolError("You haven't finished a game yet.");
+    gameId = latest.id;
+  }
+  const game = await loadGame(caller, gameId);
+  if (!game.isFinished) throw new ToolError("That game isn't finished yet, so it has no story.");
+  const result = await tellGameStory(game, caller.clerkUserId, "game_story");
+  if (!result) throw new ToolError("The story couldn't be written just now. Try again in a moment.");
+  return { game_id: game.id, url: `${appUrl()}/games/${game.id}`, story: result.story };
+}
+
+/** A player's or a Circle's Year in Blitz, as on the /year pages. */
+export async function getYearInBlitz(
+  caller: McpCaller,
+  input: { year?: number; scope?: "me" | "circle"; circle_id?: string },
+  now = new Date(),
+) {
+  const year = input.year ?? currentRecapYear(now);
+  if (year > now.getUTCFullYear()) throw new ToolError(`${year} hasn't happened yet.`);
+  if (input.scope === "circle") {
+    const circle = pickCircle(caller, input.circle_id);
+    const summary = summarizeCircleYear(await getCircleYearGames(circle.id, year), year);
+    return {
+      circle: circle.name,
+      url: `${appUrl()}/year/${year}/circle`,
+      ...summary,
+      summary: summarizeCircleYearAloud(summary, circle.name),
+    };
+  }
+  const summary = summarizePlayerYear(
+    await getYearHistoryForUser(caller.user.id, year),
+    caller.user.id,
+    year,
+  );
+  return {
+    url: `${appUrl()}/year/${year}`,
+    ...summary,
+    badges: summary.badges.map((b) => ({ name: b.badge.name, tier: b.tier, times: b.times })),
+    summary: summarizePlayerYearAloud(summary),
   };
 }
