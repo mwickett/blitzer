@@ -174,6 +174,16 @@ describe("getGameSituation", () => {
     expect(result.players[0]).toMatchObject({ name: "mike", points_to_win: 35, pace: 20 });
     expect(result.summary).toContain("mike's 30 beats the Circle record round of 28.");
   });
+
+  it("leaves out Circle records for a player no longer in the Circle", async () => {
+    jest.mocked(getGameById).mockResolvedValue(
+      game({ rounds: [scored(10, 5, 0, 1), scored(30, 2, 1, 2)] as never }),
+    );
+    const result = await getGameSituation({ ...caller, circles: [] }, { game_id: "g1" });
+    expect(getCircleRecordsForOrg).not.toHaveBeenCalled();
+    expect(result.summary.join(" ")).not.toMatch(/record/);
+    expect(result.leader).toBe("mike");
+  });
 });
 
 describe("getHeadToHead", () => {

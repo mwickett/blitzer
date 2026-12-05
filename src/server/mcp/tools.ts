@@ -453,10 +453,10 @@ export async function getGameSituation(
   const game = await loadGameAtTable(caller, input.game_id);
   const series = buildScoredGameSeries(game);
   const situation = computeGameSituation(series, game.winThreshold, game.isFinished);
-  const records =
-    game.kind === "CIRCLE" && game.organizationId
-      ? await getCircleRecordsForOrg(game.organizationId)
-      : [];
+  // Records span the whole Circle, so only current members get record watch;
+  // a former member keeps their own game's standings but not the record book.
+  const memberOrg = game.kind === "CIRCLE" ? callerOrgFor(caller, game) : undefined;
+  const records = memberOrg ? await getCircleRecordsForOrg(memberOrg) : [];
   const names = new Map(series.players.map((p) => [p.id, p.name]));
   return {
     game_id: game.id,
