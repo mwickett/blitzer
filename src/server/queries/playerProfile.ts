@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import prisma from "@/server/db/db";
+import { requireAuthContext } from "../mutations/common";
 import { getBadgeGamesForUser } from "./badges";
 import { computePlayerProfile, type PlayerProfile } from "@/lib/stats/playerProfile";
 import {
@@ -46,4 +47,16 @@ export async function getHeadToHeadForUser(
   }
   if (matches.length > 1) return { status: "ambiguous", candidates: matches };
   return { status: "not_found", opponents: opponents.slice(0, 10) };
+}
+
+/**
+ * The signed-in player against one opponent, by the opponent's user or guest
+ * id. Only people they have finished a game with can be found, so the id
+ * reveals nothing about anyone else.
+ */
+export async function getMyHeadToHead(opponentId: string): Promise<HeadToHead | null> {
+  const { prismaUserId } = await requireAuthContext("prismaId");
+  const games = await getBadgeGamesForUser(prismaUserId);
+  const opponent = listOpponents(games, prismaUserId).find((o) => o.id === opponentId);
+  return opponent ? computeHeadToHead(games, prismaUserId, opponent) : null;
 }

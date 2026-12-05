@@ -39,8 +39,12 @@ export interface HeadToHead {
   lastMeeting: Meeting | null;
   myBiggestWin: Meeting | null;
   theirBiggestWin: Meeting | null;
+  /** Newest first, at most RECENT_MEETINGS. */
+  recentMeetings: Meeting[];
   summary: string[];
 }
+
+export const RECENT_MEETINGS = 10;
 
 const total = (game: BadgeGame, id: string) => game.scoresByRound[id]?.at(-1) ?? 0;
 
@@ -141,6 +145,7 @@ export function computeHeadToHead(
     lastMeeting: meetings[0] ?? null,
     myBiggestWin: biggest(1),
     theirBiggestWin: biggest(-1),
+    recentMeetings: meetings.slice(0, RECENT_MEETINGS),
   };
   return { ...result, summary: summarizeHeadToHead(result) };
 }

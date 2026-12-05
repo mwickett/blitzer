@@ -6,6 +6,9 @@ import { defaultDashboardLayout } from "@/lib/dashboardLayout";
 import { EMPTY_GAME_STATS, EMPTY_ROUND_STATS } from "@/server/queries/playerStats";
 import type { DashboardStats } from "@/server/queries/stats";
 import { BADGES } from "@/lib/scoring/badges";
+import { computePlayerProfile } from "@/lib/stats/playerProfile";
+
+const emptyProfile = computePlayerProfile([], "me", new Date("2026-10-04T00:00:00Z"));
 
 jest.mock("@/server/mutations/dashboard", () => ({
   saveDashboardLayout: jest.fn(),
@@ -76,6 +79,23 @@ const stats: DashboardStats = {
         : [],
     total: badge.id === "winner" ? 12 : ["regular", "blitzer"].includes(badge.id) ? 0 : null,
   })),
+  profile: {
+    ...emptyProfile,
+    sampledGames: 12,
+    form: "hot",
+    overall: { ...emptyProfile.overall, games: 12, decided: 12, wins: 6, winRate: 0.5, fairShare: 0.375, winsAboveFair: 1.5, pointsPerRound: 11.2 },
+    recent: { ...emptyProfile.recent, games: 10, pointsPerRound: 14.6 },
+    style: {
+      ...emptyProfile.style,
+      rounds: 60,
+      shape: "closer",
+      openingAverage: 8,
+      finishAverage: 14.5,
+      consistency: 9.2,
+      negativeRoundRate: 0.1,
+      avgRoundsPerGame: 5,
+    },
+  },
 };
 
 const cardTitles = () =>
@@ -95,7 +115,7 @@ describe("DashboardGrid", () => {
 
     expect(cardTitles()).toEqual([
       "Win rate", "Recent form", "Batting average", "Recent scores", "Best and worst hand",
-      "Rivals", "Career totals", "Memorable moments", "Lucky deck", "Widest games", "Named moments", "Badges", "Lead changes", "Game length",
+      "Rivals", "Your style", "Career totals", "Memorable moments", "Lucky deck", "Widest games", "Named moments", "Badges", "Lead changes", "Game length",
     ]);
     expect(screen.getByText("75%")).toBeInTheDocument();
     expect(screen.getByText("3 wins, 1 loss")).toBeInTheDocument();
@@ -207,6 +227,7 @@ describe("DashboardGrid", () => {
         feed: [],
       },
       badges: BADGES.map((badge) => ({ badge, count: 0, firstGameId: null, firstAt: null, tiers: [], total: null })),
+      profile: emptyProfile,
     };
     render(<DashboardGrid stats={empty} initialLayout={defaultDashboardLayout()} />);
 
@@ -219,6 +240,20 @@ describe("DashboardGrid", () => {
     expect(screen.getByText(/No badges yet/)).toBeInTheDocument();
     const lead = screen.getByRole("region", { name: "Lead changes" });
     expect(within(lead).getByText("Finish a game to see this.")).toBeInTheDocument();
+  });
+
+  it("shows form against your usual, wins against an even share, style and head-to-head links", () => {
+    render(<DashboardGrid stats={stats} initialLayout={defaultDashboardLayout()} />);
+
+    const record = screen.getByRole("region", { name: "Win rate" });
+    expect(within(record).getByText("+1.5 wins")).toBeInTheDocument();
+    const form = screen.getByRole("region", { name: "Recent form" });
+    expect(within(form).getByText("On form lately")).toBeInTheDocument();
+    expect(within(form).getByText("14.6 a round (usually 11.2)")).toBeInTheDocument();
+    const style = screen.getByRole("region", { name: "Your style" });
+    expect(within(style).getByText("Strong finisher")).toBeInTheDocument();
+    expect(within(style).getByText("10%")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /4 games together/ })).toHaveAttribute("href", "/stats/vs/u2");
   });
 });
 

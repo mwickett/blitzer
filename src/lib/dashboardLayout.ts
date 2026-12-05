@@ -10,6 +10,7 @@ export const DASHBOARD_CARDS = [
   { id: "recentScores", title: "Recent scores", description: "Final scores from your latest games", defaultVisible: true },
   { id: "bestHand", title: "Best and worst hand", description: "Your highest and lowest single round", defaultVisible: true },
   { id: "rivals", title: "Rivals", description: "Head-to-head with the people you play most", defaultVisible: true },
+  { id: "style", title: "Your style", description: "Fast starter or strong finisher, and how steady your rounds are", defaultVisible: true },
   { id: "career", title: "Career totals", description: "Points, cards, and rounds all time", defaultVisible: true },
   { id: "moments", title: "Memorable moments", description: "Comebacks, photo finishes, and your nemesis", defaultVisible: true },
   { id: "decks", title: "Lucky deck", description: "Your win rate with each deck you tag", defaultVisible: true },

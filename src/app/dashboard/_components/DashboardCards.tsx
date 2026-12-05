@@ -55,6 +55,7 @@ function RecordCard({ stats }: { stats: DashboardStats }) {
       />
       <div className="mt-auto pt-3">
         <StatRow label="Games played" value={integer.format(gamesCount)} />
+        <EvenShareRow stats={stats} />
         {inProgressGames ? (
           <StatRow label="In progress" value={integer.format(inProgressGames)} />
         ) : null}
@@ -62,6 +63,33 @@ function RecordCard({ stats }: { stats: DashboardStats }) {
     </>
   );
 }
+
+/** Wins against what an average player would get at the same table sizes. */
+function EvenShareRow({ stats }: { stats: DashboardStats }) {
+  const { decided, winsAboveFair, fairShare } = stats.profile.overall;
+  if (!decided) return null;
+  const rounded = Math.round(winsAboveFair * 10) / 10;
+  return (
+    <StatRow
+      label={
+        <span title={`An even share at your tables is ${Math.round(fairShare * 100)}% of games`}>
+          Against an even share
+        </span>
+      }
+      value={
+        rounded === 0
+          ? "Right on it"
+          : `${rounded > 0 ? "+" : "−"}${oneDecimal.format(Math.abs(rounded))} ${Math.abs(rounded) === 1 ? "win" : "wins"}`
+      }
+    />
+  );
+}
+
+const FORM_LINES = {
+  hot: "On form lately",
+  cold: "A quiet stretch lately",
+  steady: "Playing to your usual",
+} as const;
 
 function streakText(stats: DashboardStats) {
   const { current } = stats.streaks;
@@ -104,6 +132,12 @@ function FormCard({ stats }: { stats: DashboardStats }) {
           <p className="mb-1 text-sm font-medium text-textBody">{streakText(stats)}</p>
         ) : null}
         <StatRow label="Best win streak" value={integer.format(stats.streaks.bestWin)} />
+        {stats.profile.form !== "too_early" ? (
+          <StatRow
+            label={FORM_LINES[stats.profile.form]}
+            value={`${oneDecimal.format(stats.profile.recent.pointsPerRound)} a round (usually ${oneDecimal.format(stats.profile.overall.pointsPerRound)})`}
+          />
+        ) : null}
         <StatRow
           label="Average finish"
           value={ordinal(
@@ -177,35 +211,72 @@ function RivalsCard({ stats }: { stats: DashboardStats }) {
               ? `${rival.name} leads`
               : "All square";
         return (
-          <li key={rival.playerId} className="flex items-center gap-3 py-2">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surfaceSubtle text-sm font-bold text-brandAccent">
-              {rival.avatarUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={rival.avatarUrl} alt="" className="h-full w-full object-cover" />
-              ) : (
-                rival.name.slice(0, 1).toUpperCase()
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-semibold text-brandAccent">
-                {rival.name}
-                {rival.kind === "guest" ? (
-                  <span className="ml-1 text-xs font-normal text-textMuted">guest</span>
-                ) : null}
+          <li key={rival.playerId}>
+            <Link
+              href={`/stats/vs/${rival.playerId}`}
+              className="flex items-center gap-3 py-2"
+            >
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surfaceSubtle text-sm font-bold text-brandAccent">
+                {rival.avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={rival.avatarUrl} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  rival.name.slice(0, 1).toUpperCase()
+                )}
               </div>
-              <div className="text-xs text-textMuted">
-                {plural(rival.gamesTogether, "game")} together · {verdict}
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-semibold text-brandAccent">
+                  {rival.name}
+                  {rival.kind === "guest" ? (
+                    <span className="ml-1 text-xs font-normal text-textMuted">guest</span>
+                  ) : null}
+                </div>
+                <div className="text-xs text-textMuted">
+                  {plural(rival.gamesTogether, "game")} together · {verdict}
+                </div>
               </div>
-            </div>
-            <div className="text-right font-display text-lg font-bold text-brandAccent">
-              {rival.myWins}
-              <span className="px-1 text-textMuted">–</span>
-              {rival.theirWins}
-            </div>
+              <div className="text-right font-display text-lg font-bold text-brandAccent">
+                {rival.myWins}
+                <span className="px-1 text-textMuted">–</span>
+                {rival.theirWins}
+              </div>
+            </Link>
           </li>
         );
       })}
     </ul>
+  );
+}
+
+const STYLE_HEADLINES = {
+  fast_starter: "Fast starter",
+  closer: "Strong finisher",
+  even: "Steady all game",
+} as const;
+
+/** Enough rounds for averages to settle. */
+const STYLE_MIN_ROUNDS = 10;
+
+function StyleCard({ stats }: { stats: DashboardStats }) {
+  const style = stats.profile.style;
+  if (style.rounds < STYLE_MIN_ROUNDS || !style.shape) {
+    return <EmptyNote>Play a few more rounds to see your style.</EmptyNote>;
+  }
+  return (
+    <>
+      <div className="font-display text-3xl font-bold leading-tight text-brandAccent">
+        {STYLE_HEADLINES[style.shape]}
+      </div>
+      <p className="mt-1 text-sm text-textBody">
+        {oneDecimal.format(style.openingAverage ?? 0)} a round in rounds 1 to 3,{" "}
+        {oneDecimal.format(style.finishAverage ?? 0)} after that.
+      </p>
+      <div className="mt-auto pt-3">
+        <StatRow label="Typical swing between rounds" value={`±${oneDecimal.format(style.consistency)}`} />
+        <StatRow label="Rounds below zero" value={`${Math.round(style.negativeRoundRate * 100)}%`} />
+        <StatRow label="Rounds per game" value={oneDecimal.format(style.avgRoundsPerGame)} />
+      </div>
+    </>
   );
 }
 
@@ -568,5 +639,7 @@ export function DashboardCardBody({
       return <LeadChangesCard stats={stats} />;
     case "averages":
       return <AveragesCard stats={stats} />;
+    case "style":
+      return <StyleCard stats={stats} />;
   }
 }
