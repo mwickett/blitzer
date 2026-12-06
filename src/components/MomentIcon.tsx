@@ -1,10 +1,16 @@
 import {
   Bomb,
   Camera,
+  CloudRain,
+  Flame,
+  Handshake,
   HeartCrack,
+  Rocket,
   Shuffle,
+  Smile,
   Spade,
   Sparkles,
+  Swords,
   Target,
   Tornado,
   TrainFront,
@@ -38,6 +44,14 @@ const ICONS: Record<string, LucideIcon> = {
   "🃏": Spade,
   "✨": Sparkles,
   "💔": HeartCrack,
+  "🔥": Flame,
+  "🌧️": CloudRain,
+  "🎢": TrendingUp,
+  "😈": Swords,
+  "😇": Smile,
+  "😅": Camera,
+  "🚀": Rocket,
+  "🤝": Handshake,
 };
 
 const SIZES = {

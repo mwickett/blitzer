@@ -312,6 +312,8 @@
   font-variation-settings:
     'SOFT' 40,
     'WONK' 1;
+  /* Fraunces sets old-style figures by default; scores read better lined up. */
+  font-variant-numeric: lining-nums;
 }
 
 @layer base {

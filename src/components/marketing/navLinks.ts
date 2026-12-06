@@ -42,6 +42,7 @@ const APP_SECTIONS = [
   "/year",
   "/stats",
   "/account",
+  "/join",
 ];
 
 const under = (path: string, section: string) =>
