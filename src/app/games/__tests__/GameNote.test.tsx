@@ -31,7 +31,7 @@ it("lets a player add a note and shows it once saved", async () => {
   render(<GameNote gameId="g1" note={null} canEdit />);
 
   fireEvent.click(screen.getByRole("button", { name: "Add a note" }));
-  fireEvent.change(screen.getByLabelText("Game note"), {
+  fireEvent.change(screen.getByRole("textbox", { name: "Game note" }), {
     target: { value: " Lucky pump deck " },
   });
   expect(screen.getByText("17/280")).toBeInTheDocument();
@@ -54,8 +54,8 @@ it("keeps the draft and shows the error when saving fails", async () => {
   render(<GameNote gameId="g1" note="Old" canEdit />);
 
   fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
-  expect(screen.getByLabelText("Game note")).toHaveValue("Old");
-  fireEvent.change(screen.getByLabelText("Game note"), {
+  expect(screen.getByRole("textbox", { name: "Game note" })).toHaveValue("Old");
+  fireEvent.change(screen.getByRole("textbox", { name: "Game note" }), {
     target: { value: "New" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save note" }));
@@ -63,5 +63,5 @@ it("keeps the draft and shows the error when saving fails", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Keep the note to 280 characters.",
   );
-  expect(screen.getByLabelText("Game note")).toHaveValue("New");
+  expect(screen.getByRole("textbox", { name: "Game note" })).toHaveValue("New");
 });

@@ -5,9 +5,10 @@ import { CircleRecordBook } from "@/components/CircleRecords";
 import {
   CircleHeadToHeadList,
   CircleStandingsTable,
+  circlePlayerCards,
 } from "@/components/CircleStandings";
 import Link from "next/link";
-import { Button } from "@/components/ui/button";
+import { Plus } from "lucide-react";
 import { requireCircle } from "@/server/pageAuth";
 import YearInBlitzBanner from "@/components/YearInBlitzBanner";
 
@@ -21,26 +22,36 @@ export default async function CircleStandingsPage() {
   ]);
 
   return (
-    <main className="container mx-auto px-4 py-8">
+    <div className="mx-auto w-full max-w-3xl px-4 pt-4 md:pt-8">
       <YearInBlitzBanner scope="circle" />
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 className="font-display text-3xl font-bold tracking-[-0.02em] text-brandAccent">Circle standings</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+      <div className="mb-5 flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="font-display text-[30px] font-bold leading-none tracking-[-0.02em] text-brandAccent">
+            Circle standings
+          </h1>
+          <p className="mt-2 text-sm leading-snug text-textMuted">
             All-time results for games in your active Circle. Pickup and legacy
             games stay on your personal dashboard.
           </p>
         </div>
-        <Button asChild>
-          <Link href="/games/new?type=circle">New Circle game</Link>
-        </Button>
+        {/* On a phone the tab bar's own button starts a game. */}
+        <Link
+          href="/games/new?type=circle"
+          className="ink-key hidden h-10 shrink-0 items-center gap-1.5 rounded-xl px-4 text-sm font-bold md:flex"
+        >
+          <Plus aria-hidden className="h-4 w-4" strokeWidth={2.5} />
+          New Circle game
+        </Link>
       </div>
 
       <div className="space-y-8">
         <CircleStandingsTable standings={standings} />
         <CircleRecordBook records={records} />
-        <CircleHeadToHeadList pairs={headToHead} />
+        <CircleHeadToHeadList
+          pairs={headToHead}
+          cards={circlePlayerCards(standings)}
+        />
       </div>
-    </main>
+    </div>
   );
 }

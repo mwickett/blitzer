@@ -1,4 +1,6 @@
+import { Zap } from "lucide-react";
 import { type PlayerWithScore } from "../types";
+import { ChartCard, ChartRowLabel, RoundColumns } from "./ChartCard";
 
 interface BlitzPileCardProps {
   players: PlayerWithScore[];
@@ -27,38 +29,17 @@ export function BlitzPileCard({ players, blitzByRound }: BlitzPileCardProps) {
     .sort((a, b) => b.count - a.count);
 
   return (
-    <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-xl p-4">
-      <div className="text-base md:text-sm font-bold text-[#290806] mb-0.5">
-        Blitz Pile
-      </div>
-      <div className="text-[13px] md:text-xs text-[#8b5e3c] mb-3">
-        Cards left in each Blitz pile. Gold means they blitzed.
-      </div>
-
-      <div className="flex items-center gap-1.5 mb-1.5">
-        <div className="w-14 md:w-10 shrink-0" aria-hidden="true" />
-        <div className="flex flex-1 gap-1">
-          {Array.from({ length: roundCount }, (_, i) => (
-            <div
-              key={i}
-              className="flex-1 text-center text-xs md:text-[11px] text-[#8b5e3c] font-medium"
-            >
-              R{i + 1}
-            </div>
-          ))}
-        </div>
-      </div>
+    <ChartCard
+      title="Blitz pile"
+      subtitle="Cards left in each Blitz pile. A bolt means they blitzed, red is 7 or more."
+    >
+      <RoundColumns count={roundCount} />
 
       <div className="space-y-1.5">
         {players.map((player) => (
-          <div key={player.id} className="flex items-center gap-1.5">
-            <div
-              className="w-14 md:w-10 text-[13px] md:text-[11px] font-semibold text-right shrink-0 truncate leading-tight"
-              style={{ color: player.color }}
-            >
-              {player.name}
-            </div>
-            <div className="flex gap-1 flex-1">
+          <div key={player.id} className="flex items-center gap-2">
+            <ChartRowLabel player={player} />
+            <div className="flex flex-1 gap-1">
               {(blitzByRound[player.id] ?? []).map((left, ri) => {
                 const blitzed = left === 0;
                 const heavy = left !== null && left >= HEAVY_BLITZ_PILE;
@@ -73,17 +54,23 @@ export function BlitzPileCard({ players, blitzByRound }: BlitzPileCardProps) {
                           ? `${player.name}, round ${ri + 1}: blitzed`
                           : `${player.name}, round ${ri + 1}: ${left} left`
                     }
-                    className="flex-1 h-10 md:h-9 rounded-md flex items-center justify-center text-[13px] md:text-[11px] font-bold tabular-nums leading-none"
+                    className="flex h-10 flex-1 items-center justify-center rounded-[7px] text-[13px] font-bold leading-none tabular-nums"
                     style={{
                       backgroundColor: blitzed
-                        ? "#d4a017"
+                        ? "#290806"
                         : heavy
-                          ? "#b91c1c"
-                          : "#f0e6d2",
-                      color: blitzed ? "#290806" : heavy ? "#fff" : "#8b5e3c",
+                          ? "#fbe4e1"
+                          : "#f5ead7",
+                      color: blitzed ? "#fff7ea" : heavy ? "#b91c1c" : "#8b5e3c",
                     }}
                   >
-                    {left === null ? "–" : blitzed ? "⚡" : left}
+                    {left === null ? (
+                      "–"
+                    ) : blitzed ? (
+                      <Zap className="h-4 w-4" fill="currentColor" strokeWidth={0} />
+                    ) : (
+                      left
+                    )}
                   </div>
                 );
               })}
@@ -93,12 +80,12 @@ export function BlitzPileCard({ players, blitzByRound }: BlitzPileCardProps) {
       </div>
 
       {blitzCounts.length > 0 && (
-        <div className="mt-3 text-[13px] md:text-xs text-[#8b5e3c]">
+        <div className="mt-auto pt-3 text-[13px] text-textMuted">
           Blitzes:{" "}
           {blitzCounts.map(({ player, count }, i) => (
             <span key={player.id}>
               {i > 0 && ", "}
-              <span className="font-semibold" style={{ color: player.color }}>
+              <span className="font-semibold text-brandAccent">
                 {player.name}
               </span>{" "}
               {count}
@@ -106,6 +93,6 @@ export function BlitzPileCard({ players, blitzByRound }: BlitzPileCardProps) {
           ))}
         </div>
       )}
-    </div>
+    </ChartCard>
   );
 }

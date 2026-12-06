@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Mic } from "lucide-react";
 
 type RecapState =
   | { status: "idle" }
@@ -59,19 +60,19 @@ export function RoundRecap({ gameId, roundsPlayed }: { gameId: string; roundsPla
   };
 
   return (
-    <section aria-label="Round recap" className="mx-4 mb-3 rounded-lg border-[1.5px] border-[#e6d7c3] bg-white px-3 py-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <div className="text-sm font-bold text-[#290806]">
-          <span aria-hidden="true" className="mr-1">🎙️</span>
+    <section aria-label="Round recap" className="mx-4 mt-3 rounded-2xl border-[1.5px] border-borderWarm bg-white px-3.5 py-2.5">
+      <div className="flex min-h-9 items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm font-bold text-brandAccent">
+          <Mic aria-hidden="true" className="h-4 w-4 text-textMuted" />
           Round {roundsPlayed} recap
         </div>
         {state.status === "ready" && state.speaking ? (
-          <button type="button" onClick={stop} className="text-sm font-semibold text-[#8b5e3c] underline-offset-2 hover:underline">
+          <button type="button" onClick={stop} className="press min-h-9 rounded-full px-3 text-sm font-semibold text-textMuted active:bg-well">
             Stop
           </button>
         ) : state.status === "ready" ? (
           speechAvailable() ? (
-            <button type="button" onClick={() => speak(state.text)} className="text-sm font-semibold text-[#8b5e3c] underline-offset-2 hover:underline">
+            <button type="button" onClick={() => speak(state.text)} className="press min-h-9 rounded-full px-3 text-sm font-semibold text-textMuted active:bg-well">
               Play again
             </button>
           ) : null
@@ -80,14 +81,14 @@ export function RoundRecap({ gameId, roundsPlayed }: { gameId: string; roundsPla
             type="button"
             onClick={fetchRecap}
             disabled={state.status === "loading"}
-            className="press rounded-md bg-[#290806] px-3 py-1 text-sm font-semibold text-white disabled:opacity-60"
+            className="paper-key min-h-9 rounded-full px-3.5 text-sm font-bold"
           >
             {state.status === "loading" ? "Writing…" : "Play recap"}
           </button>
         )}
       </div>
       {state.status === "ready" ? (
-        <p className="mt-1.5 text-[13px] text-[#8b5e3c]" aria-live="polite">{state.text}</p>
+        <p className="mt-1.5 text-[13px] leading-snug text-textBody" aria-live="polite">{state.text}</p>
       ) : null}
       {state.status === "error" ? (
         <p className="mt-1.5 text-[13px] text-red-700" role="alert">{state.message}</p>

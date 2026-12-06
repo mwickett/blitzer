@@ -7,6 +7,7 @@ import {
   describeNamedMoment,
   type NamedMoment,
 } from "@/lib/scoring/namedMoments";
+import { MomentIcon } from "@/components/MomentIcon";
 
 interface GameHighlightsProps {
   highlights: GameHighlight[];
@@ -35,26 +36,28 @@ export function GameHighlights({
   ];
 
   return (
-    <section aria-labelledby="game-highlights" className="mx-4 mb-3">
+    <section aria-labelledby="game-highlights" className="pt-6">
       <h3
         id="game-highlights"
-        className="text-[10px] font-bold uppercase tracking-widest text-[#8b5e3c] mb-1.5"
+        className="px-4 pb-2 font-display text-xl font-bold tracking-[-0.01em] text-brandAccent"
       >
         Highlights
       </h3>
-      <ul className="space-y-1.5">
+      <ul className="mx-4 rounded-2xl border-[1.5px] border-borderWarm bg-white">
         {items.map(({ key, icon, title, detail }) => {
           return (
             <li
               key={key}
-              className="flex items-start gap-2.5 bg-white border-[1.5px] border-[#e6d7c3] rounded-lg px-3 py-2.5"
+              className="flex items-center gap-3 border-t border-borderSoft px-3.5 py-3 first:border-t-0"
             >
-              <span aria-hidden="true" className="text-lg leading-none mt-0.5">
-                {icon}
-              </span>
-              <div>
-                <div className="text-sm font-bold text-[#290806]">{title}</div>
-                <div className="text-[13px] text-[#8b5e3c]">{detail}</div>
+              <MomentIcon icon={icon} />
+              <div className="min-w-0">
+                <div className="text-[15px] font-bold leading-tight text-brandAccent">
+                  {title}
+                </div>
+                <div className="mt-0.5 text-[13px] leading-snug text-textMuted">
+                  {detail}
+                </div>
               </div>
             </li>
           );

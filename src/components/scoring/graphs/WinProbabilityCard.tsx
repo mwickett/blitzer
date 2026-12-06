@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useRaceForecast } from "./useRaceForecast";
 import { type PlayerWithScore } from "../types";
+import { ChartCard } from "./ChartCard";
 import {
   type ForecastRange,
   type PlayerForecast,
@@ -47,21 +48,19 @@ export function WinProbabilityCard({
 
   if (!forecast) {
     return (
-      <div
+      <ChartCard
         ref={containerRef}
-        className="bg-white border-[1.5px] border-[#e6d7c3] rounded-xl p-4"
-      >
-        <div className="text-base md:text-sm font-bold text-[#290806] mb-0.5">
-          Win Probability
-        </div>
-        <div role="status" className="text-[13px] md:text-xs text-[#8b5e3c]">
-          {status === "insufficient"
-            ? "Available after 3 rounds"
-            : status === "loading"
-              ? "Calculating forecast…"
-              : "Forecast unavailable. You can keep scoring."}
-        </div>
-      </div>
+        title="Win Probability"
+        subtitle={
+          <span role="status">
+            {status === "insufficient"
+              ? "Available after 3 rounds"
+              : status === "loading"
+                ? "Calculating forecast…"
+                : "Forecast unavailable. You can keep scoring."}
+          </span>
+        }
+      />
     );
   }
 
@@ -71,56 +70,45 @@ export function WinProbabilityCard({
   const topSwingThreat = getTopSwingThreat(sorted, forecast);
 
   return (
-    <div
+    <ChartCard
       ref={containerRef}
-      className="bg-white border-[1.5px] border-[#e6d7c3] rounded-xl p-4"
+      title="Win Probability"
+      subtitle={getSubtitle(roundsPlayed, forecast)}
     >
-      <div className="text-base md:text-sm font-bold text-[#290806] mb-0.5">
-        Win Probability
-      </div>
-      <div className="text-[13px] md:text-xs text-[#8b5e3c] mb-3">
-        {getSubtitle(roundsPlayed, forecast)}
-      </div>
-
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         {sorted.map((player) => {
           const playerForecast = forecast.players[player.id];
           const pct = playerForecast?.winProbability ?? 0;
           return (
-            <div key={player.id} className="space-y-1">
-              <div className="flex items-center gap-2">
-                <div
-                  className="w-14 md:w-10 text-[13px] md:text-[11px] font-semibold text-right shrink-0 truncate leading-tight"
-                  style={{ color: player.color }}
-                >
+            <div key={player.id}>
+              <div className="flex items-baseline justify-between gap-2 text-[13px]">
+                <span className="min-w-0 truncate font-semibold text-brandAccent">
                   {player.name}
-                </div>
-                <div className="flex-1 h-7 md:h-6 bg-[#f0e6d2] rounded-full overflow-hidden">
-                  <div
-                    className="h-full rounded-full flex items-center justify-end pr-2 text-[13px] md:text-[11px] font-bold text-white min-w-[34px] md:min-w-[28px] tabular-nums"
-                    style={{
-                      width: `${Math.max(pct, 8)}%`,
-                      backgroundColor: player.color,
-                    }}
-                  >
-                    {pct}%
-                  </div>
-                </div>
+                </span>
+                <span className="shrink-0 truncate text-xs text-textMuted">
+                  {getPlayerLabel(playerForecast, player.id === topPlayerId)} ·{" "}
+                  {getWinningRoundText(playerForecast)}
+                </span>
               </div>
-              <div className="ml-16 md:ml-12 text-[12px] md:text-[11px] text-[#8b5e3c] truncate">
-                {getPlayerLabel(playerForecast, player.id === topPlayerId)} ·{" "}
-                {getWinningRoundText(playerForecast)}
+              <div className="mt-1 h-6 overflow-hidden rounded-[7px] bg-well">
+                <div
+                  className="flex h-full min-w-[38px] items-center justify-end rounded-[7px] pr-2 text-[13px] font-bold tabular-nums text-white"
+                  style={{
+                    width: `${Math.max(pct, 8)}%`,
+                    backgroundColor: player.color,
+                  }}
+                >
+                  {pct}%
+                </div>
               </div>
             </div>
           );
         })}
       </div>
 
-      <div className="mt-3 pt-3 border-t border-[#f0e6d2]">
-        <div className="text-xs md:text-[11px] font-semibold text-[#8b5e3c] mb-2">
-          Race Outlook
-        </div>
-        <div className="grid grid-cols-2 gap-2">
+      <div className="mt-4 border-t border-borderSoft pt-3">
+        <div className="eyebrow mb-2.5">Race Outlook</div>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
           <OutlookStat
             label="Likely ending"
             value={formatRoundRange(forecast.gameEndRound) ?? "Wide open"}
@@ -129,39 +117,36 @@ export function WinProbabilityCard({
             label="Next-round danger"
             value={topNextThreat ? `${topNextThreat.pct}%` : "None"}
             detail={topNextThreat?.player.name}
-            color={topNextThreat?.player.color}
           />
           <OutlookStat
             label="Blitz-out path"
             value={topBlitzThreat ? `${topBlitzThreat.pct}%` : "None"}
             detail={topBlitzThreat?.player.name}
-            color={topBlitzThreat?.player.color}
           />
           <OutlookStat
             label="20+ pt swing"
             value={topSwingThreat ? `${topSwingThreat.pct}%` : "Quiet"}
             detail={topSwingThreat?.player.name}
-            color={topSwingThreat?.player.color}
           />
         </div>
         {forecast.unresolvedProbability > 0 && (
-          <div className="mt-2 text-[12px] md:text-[11px] text-[#8b5e3c]">
+          <div className="mt-2.5 text-xs text-textMuted">
             {forecast.unresolvedProbability}% still open after the forecast
             window
           </div>
         )}
         {forecast.usesHistoricalData && (
-          <div className="mt-2 text-[12px] md:text-[11px] text-[#8b5e3c]">
+          <div className="mt-2.5 text-xs text-textMuted">
             History-backed from {forecast.historicalSampleCount} prior player
             scores
           </div>
         )}
       </div>
 
-      <div className="text-xs md:text-[11px] text-[#8b5e3c] text-center mt-2 italic">
+      <div className="mt-auto pt-3 text-center text-[11px] text-textMuted">
         Monte Carlo simulation · {getModelNote(forecast)}
       </div>
-    </div>
+    </ChartCard>
   );
 }
 
@@ -278,26 +263,19 @@ function OutlookStat({
   label,
   value,
   detail,
-  color,
 }: {
   label: string;
   value: string;
   detail?: string;
-  color?: string;
 }) {
   return (
     <div className="min-w-0">
-      <div className="text-[12px] md:text-[11px] text-[#8b5e3c] truncate">
-        {label}
-      </div>
-      <div
-        className="text-lg md:text-base font-extrabold tabular-nums truncate"
-        style={{ color: color ?? "#290806" }}
-      >
+      <div className="truncate text-xs text-textMuted">{label}</div>
+      <div className="figure mt-1 truncate text-xl text-brandAccent">
         {value}
       </div>
       {detail && (
-        <div className="text-[12px] md:text-[11px] text-[#8b5e3c] truncate">
+        <div className="mt-0.5 truncate text-xs font-semibold text-textBody">
           {detail}
         </div>
       )}

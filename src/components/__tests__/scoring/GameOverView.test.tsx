@@ -8,11 +8,6 @@ jest.mock("posthog-js/react", () => ({
   usePostHog: () => ({ capture: mockCapture }),
 }));
 
-jest.mock("../../scoring/RaceTrack", () => ({
-  RaceTrack: ({ winThreshold }: { winThreshold: number }) => (
-    <div data-testid="race-track">track@{winThreshold}</div>
-  ),
-}));
 jest.mock("../../scoring/GraphCarousel", () => ({
   GraphCarousel: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="graph-carousel">{children}</div>
@@ -88,9 +83,36 @@ describe("GameOverView spectator mode", () => {
     expect(screen.getByText("Alice won in just 1 round.")).toBeInTheDocument();
   });
 
-  it("keeps race track and retrospective graphs on the finished screen", () => {
+  it("leads with the result and the page's own sections", () => {
+    render(
+      <GameOverView
+        {...baseProps}
+        spotlight={<p>Circle record</p>}
+        extras={<p>Game note</p>}
+      />,
+    );
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Alice wins" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("80 points, 40 clear")).toBeInTheDocument();
+    expect(screen.getByText("Circle record")).toBeInTheDocument();
+    expect(screen.getByText("Game note")).toBeInTheDocument();
+  });
+
+  it("ranks the final standings with each player's round wins and blitzes", () => {
     render(<GameOverView {...baseProps} />);
-    expect(screen.getByTestId("race-track")).toHaveTextContent("track@75");
+    const rows = document.querySelectorAll("[data-standing]");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("Alice");
+    expect(rows[0]).toHaveTextContent("Winner");
+    expect(rows[0]).toHaveTextContent("2 round wins · 2 blitzes");
+    expect(rows[1]).toHaveTextContent("Bob");
+    expect(rows[1]).toHaveTextContent("40 back");
+    expect(rows[1]).toHaveTextContent("1 round win · 0 blitzes");
+  });
+
+  it("keeps the retrospective graphs on the finished screen", () => {
+    render(<GameOverView {...baseProps} />);
     expect(screen.getByTestId("graph-carousel")).toBeInTheDocument();
     expect(screen.getByTestId("score-progression")).toBeInTheDocument();
     expect(screen.getByTestId("hot-cold")).toBeInTheDocument();
@@ -99,9 +121,9 @@ describe("GameOverView spectator mode", () => {
   it("shows the widest round and final spread", () => {
     render(<GameOverView {...baseProps} />);
     expect(screen.getByText("+22.5")).toBeInTheDocument();
-    expect(screen.getByText("Widest Round")).toBeInTheDocument();
+    expect(screen.getByText("Widest round")).toBeInTheDocument();
     expect(screen.getByText("+15")).toBeInTheDocument();
-    expect(screen.getByText("Final Spread")).toBeInTheDocument();
+    expect(screen.getByText("Final spread")).toBeInTheDocument();
   });
 
   it("hides graphs when there are no rounds to plot", () => {
@@ -117,7 +139,7 @@ describe("GameOverView spectator mode", () => {
     const onRematch = jest.fn().mockResolvedValue(undefined);
     render(<GameOverView {...baseProps} onRematch={onRematch} />);
     fireEvent.click(
-      screen.getByRole("button", { name: "New Game with Same Players" }),
+      screen.getByRole("button", { name: "Play again" }),
     );
     await waitFor(() => expect(onRematch).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -129,7 +151,7 @@ describe("GameOverView spectator mode", () => {
     });
     const onBackToGames = jest.fn();
     render(<GameOverView {...baseProps} onBackToGames={onBackToGames} />);
-    fireEvent.click(screen.getByRole("button", { name: "Back to Games" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to games" }));
     expect(onBackToGames).toHaveBeenCalledTimes(1);
   });
 
@@ -137,28 +159,28 @@ describe("GameOverView spectator mode", () => {
     render(<GameOverView {...baseProps} />);
     // Winner name appears in both the winner card and the standings row
     expect(screen.getAllByText("Alice").length).toBeGreaterThan(0);
-    expect(screen.getByText("New Game with Same Players")).toBeInTheDocument();
-    expect(screen.getByText("Back to Games")).toBeInTheDocument();
+    expect(screen.getByText("Play again")).toBeInTheDocument();
+    expect(screen.getByText("Back to games")).toBeInTheDocument();
   });
 
   it("hides member actions when read-only (canEdit=false)", () => {
     render(<GameOverView {...baseProps} canEdit={false} />);
     // Result is still shown to spectators
     expect(screen.getAllByText("Alice").length).toBeGreaterThan(0);
-    expect(screen.getByText("Game Complete")).toBeInTheDocument();
+    expect(screen.getByText(/^Game over/)).toBeInTheDocument();
     // ...but no mutating actions
     expect(
-      screen.queryByText("New Game with Same Players"),
+      screen.queryByText("Play again"),
     ).not.toBeInTheDocument();
-    expect(screen.queryByText("Back to Games")).not.toBeInTheDocument();
+    expect(screen.queryByText("Back to games")).not.toBeInTheDocument();
   });
 
   it("keeps navigation but hides rematch when the game cannot be cloned", () => {
     render(<GameOverView {...baseProps} canRematch={false} />);
     expect(
-      screen.queryByText("New Game with Same Players"),
+      screen.queryByText("Play again"),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("Back to Games")).toBeInTheDocument();
+    expect(screen.getByText("Back to games")).toBeInTheDocument();
   });
 
   it("creates one rematch and stays disabled while the new game opens", async () => {
@@ -171,7 +193,7 @@ describe("GameOverView spectator mode", () => {
     );
     render(<GameOverView {...baseProps} onRematch={onRematch} />);
     const button = screen.getByRole("button", {
-      name: "New Game with Same Players",
+      name: "Play again",
     });
     fireEvent.click(button);
     fireEvent.click(button);
@@ -181,7 +203,7 @@ describe("GameOverView spectator mode", () => {
       finish();
     });
     expect(button).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Back to Games" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Back to games" })).toBeDisabled();
   });
 
   it("surfaces a failed rematch and allows retry", async () => {
@@ -191,13 +213,13 @@ describe("GameOverView spectator mode", () => {
       .mockResolvedValue(undefined);
     render(<GameOverView {...baseProps} onRematch={onRematch} />);
     fireEvent.click(
-      screen.getByRole("button", { name: "New Game with Same Players" }),
+      screen.getByRole("button", { name: "Play again" }),
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Please try again",
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "New Game with Same Players" }),
+      screen.getByRole("button", { name: "Play again" }),
     );
     await waitFor(() => expect(onRematch).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

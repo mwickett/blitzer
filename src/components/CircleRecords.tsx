@@ -70,38 +70,38 @@ export function CircleRecordBook({ records }: { records: CircleRecord[] }) {
   if (records.length === 0) return null;
 
   return (
-    <div className="space-y-3">
-      <h2 className="font-display text-xl font-bold text-brandAccent">Record book</h2>
-      <p className="text-sm text-muted-foreground">
+    <section>
+      <h2 className="font-display text-xl font-bold tracking-[-0.01em] text-brandAccent">
+        Record book
+      </h2>
+      <p className="mt-1 text-sm leading-snug text-textMuted">
         All-time bests and worsts from your Circle games. The first game to set
         a record keeps it until someone beats it.
       </p>
-      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <ul className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border-[1.5px] border-borderWarm bg-borderSoft lg:grid-cols-3">
         {records.map((record) => (
-          <li key={record.kind}>
+          <li key={record.kind} className="bg-white">
             <Link
               href={`/games/${record.gameId}`}
-              className="flex h-full items-start justify-between gap-3 rounded-lg border p-4 transition-colors hover:bg-muted/40"
+              className="flex h-full flex-col px-3.5 py-3.5 active:bg-well hover:bg-surfaceSubtle"
             >
-              <div className="min-w-0">
-                <div className="text-sm font-medium">
-                  {recordLabel(record.kind)}
-                </div>
-                <div className="mt-1 text-xs text-muted-foreground">
-                  {recordDetail(record)}
-                </div>
-                <div className="mt-1 text-xs text-muted-foreground">
-                  {formatDate(record.at)}
-                </div>
-              </div>
-              <div className="font-display shrink-0 text-2xl font-bold tabular-nums">
+              <span className="eyebrow leading-tight">
+                {recordLabel(record.kind)}
+              </span>
+              <span className="figure mt-2 text-[26px] text-brandAccent">
                 {recordValue(record)}
-              </div>
+              </span>
+              <span className="mt-1.5 text-xs leading-snug text-textMuted">
+                {recordDetail(record)}
+              </span>
+              <span className="mt-0.5 text-xs leading-snug text-textMuted">
+                {formatDate(record.at)}
+              </span>
             </Link>
           </li>
         ))}
       </ul>
-    </div>
+    </section>
   );
 }
 
@@ -112,20 +112,17 @@ export function GameRecordsHeld({ records }: { records: CircleRecord[] }) {
   return (
     <section
       aria-labelledby="game-records-heading"
-      className="mx-auto mt-6 max-w-2xl rounded-lg border-2 border-dashed border-destructive/60 bg-card p-4"
+      className="mx-4 mt-6 rounded-2xl border-[1.5px] border-dashed border-brandAccent bg-white p-4"
     >
-      <h2
-        id="game-records-heading"
-        className="text-xs font-bold uppercase tracking-widest text-destructive"
-      >
+      <h2 id="game-records-heading" className="eyebrow text-brandAccent">
         {records.length === 1 ? "Circle record" : "Circle records"}
       </h2>
-      <ul className="mt-2 space-y-1 text-sm">
+      <ul className="mt-2.5 space-y-1.5 text-sm text-brandAccent">
         {records.map((record) => (
           <li key={record.kind}>
-            <span className="font-medium">{recordLabel(record.kind)}:</span>{" "}
+            <span className="font-bold">{recordLabel(record.kind)}:</span>{" "}
             <span className="tabular-nums">{recordValue(record)}</span>
-            <span className="text-muted-foreground">
+            <span className="text-textMuted">
               {" "}
               · {recordDetail(record)}
             </span>
@@ -134,7 +131,7 @@ export function GameRecordsHeld({ records }: { records: CircleRecord[] }) {
       </ul>
       <Link
         href="/circles"
-        className="mt-3 inline-block text-xs font-medium underline"
+        className="mt-3 inline-block text-xs font-semibold text-textMuted underline underline-offset-4"
       >
         See the record book
       </Link>

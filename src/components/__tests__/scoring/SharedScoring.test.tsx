@@ -112,7 +112,7 @@ afterEach(() => jest.useRealTimers());
 it("labels every entry input and updates the remaining player count", () => {
   render(<ScoringShell {...emptyProps} />);
   expect(
-    screen.getByRole("button", { name: "Submit Round (2 remaining)" }),
+    screen.getByRole("button", { name: "Save round · 4 boxes to go" }),
   ).toBeDisabled();
   fireEvent.change(screen.getByRole("textbox", { name: "Alice Blitz left" }), {
     target: { value: "0" },
@@ -122,7 +122,7 @@ it("labels every entry input and updates the remaining player count", () => {
     { target: { value: "30" } },
   );
   expect(
-    screen.getByRole("button", { name: "Submit Round (1 remaining)" }),
+    screen.getByRole("button", { name: "Save round · 2 boxes to go" }),
   ).toBeDisabled();
   for (const input of screen.getAllByRole("textbox"))
     expect(input).toHaveAccessibleName();
@@ -138,7 +138,7 @@ it("submits once and blocks next-round entry until the saved snapshot arrives", 
   );
   const { rerender } = render(<ScoringShell {...emptyProps} />);
   fillScores();
-  const submit = screen.getByRole("button", { name: "Submit Round" });
+  const submit = screen.getByRole("button", { name: "Save round" });
   await act(async () => {
     fireEvent.click(submit);
     fireEvent.click(submit);
@@ -156,15 +156,17 @@ it("submits once and blocks next-round entry until the saved snapshot arrives", 
   // The save response carries the refreshed page; no second request.
   expect(mockRouter.refresh).not.toHaveBeenCalled();
   expect(
-    screen.getByRole("button", { name: "Enter Round 2 Scores" }),
+    screen.getByRole("button", { name: "Enter round 2" }),
   ).toBeDisabled();
   expect(screen.getByRole("button", { name: "Edit round 1" })).toBeDisabled();
   rerender(<ScoringShell {...props} />);
-  fireEvent.click(screen.getByRole("button", { name: "Enter Round 2 Scores" }));
-  expect(screen.getByText("Round 2")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Enter round 2" }));
+  expect(
+    screen.getByRole("heading", { name: "Round 2" }),
+  ).toBeInTheDocument();
   fillScores();
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Submit Round" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save round" }));
   });
   expect(mockCreate.mock.calls[1][1]).toBe(2);
 });
@@ -176,7 +178,7 @@ it("asks for the page again when the saved snapshot is slow to arrive", async ()
     render(<ScoringShell {...emptyProps} />);
     fillScores();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Submit Round" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save round" }));
     });
     expect(mockRouter.refresh).not.toHaveBeenCalled();
     act(() => {
@@ -192,14 +194,14 @@ it("retains the entire draft on request failure and lets the user retry", async 
   mockCreate.mockRejectedValueOnce(new Error("Connection interrupted"));
   render(<ScoringShell {...emptyProps} />);
   fillScores();
-  fireEvent.click(screen.getByRole("button", { name: "Submit Round" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save round" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Connection interrupted",
   );
   expect(
     screen.getByRole("textbox", { name: "Alice Cards played" }),
   ).toHaveValue("30");
-  fireEvent.click(screen.getByRole("button", { name: "Submit Round" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save round" }));
   await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(2));
   expect(mockCreate.mock.calls[1]).toEqual(mockCreate.mock.calls[0]);
 });
@@ -212,9 +214,9 @@ it("requires explicit reconciliation before a conflicting create becomes an edit
   });
   const { rerender } = render(<ScoringShell {...emptyProps} />);
   fillScores();
-  fireEvent.click(screen.getByRole("button", { name: "Submit Round" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save round" }));
   await screen.findByRole("alert");
-  expect(screen.getByRole("button", { name: /Submit Round/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /Save round/ })).toBeDisabled();
   fireEvent.click(
     screen.getByRole("button", { name: "Refresh current scores" }),
   );
@@ -239,7 +241,7 @@ it("requires explicit reconciliation before a conflicting create becomes an edit
     screen.getByRole("button", { name: "Edit saved round using my draft" }),
   );
   expect(mockEdit).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() =>
     expect(mockEdit).toHaveBeenCalledWith("game", "r1", firstRound.scores, 3),
   );
@@ -261,7 +263,7 @@ it("keeps the captured revision after refresh and another tap on the open round"
     <ScoringShell {...props} rounds={[{ ...firstRound, revision: 1 }]} />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit round 1" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await screen.findByRole("alert");
   expect(mockEdit.mock.calls[0][3]).toBe(0);
   expect(
@@ -285,7 +287,7 @@ it("prevents editor selection, cancellation and repeated saves while a write is 
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit round 1" }));
-  const save = screen.getByRole("button", { name: "Save Changes" });
+  const save = screen.getByRole("button", { name: "Save changes" });
   await act(async () => {
     fireEvent.click(save);
     fireEvent.click(save);
@@ -359,15 +361,16 @@ it("does not replay celebrations for old completed games", () => {
 it("opens and cancels a round using the keyboard and restores focus", async () => {
   const user = userEvent.setup();
   render(<ScoringShell {...props} />);
+  screen.getByRole("button", { name: "Show the math" }).focus();
   await user.tab();
   expect(screen.getByRole("region", { name: "Round scores" })).toHaveFocus();
   await user.tab();
   expect(screen.getByRole("button", { name: "Edit round 1" })).toHaveFocus();
   await user.keyboard("{Enter}");
-  expect(
-    screen.getByRole("textbox", { name: "Alice Blitz left" }),
-  ).toHaveFocus();
-  for (let index = 0; index < 4; index++) await user.tab();
+  // The pad covers the page, so the focus moves into it; no box is
+  // selected on a saved round until the player picks one.
+  expect(screen.getByRole("form", { name: "Editing Round 1" })).toHaveFocus();
+  await user.tab();
   expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
   await user.keyboard("{Enter}");
   expect(screen.getByRole("button", { name: "Edit round 1" })).toHaveFocus();
@@ -382,9 +385,13 @@ it("keeps eight long player names in readable, scrollable history columns", () =
   }));
   render(<ScoringShell {...props} players={roster} />);
   expect(screen.getAllByRole("columnheader")).toHaveLength(9);
-  expect(screen.getByRole("table")).toHaveStyle({ minWidth: "864px" });
+  // Eight cards fit a phone as they are; only the math needs to scroll.
+  expect(screen.getByRole("table")).not.toHaveStyle({ minWidth: "532px" });
+  fireEvent.click(screen.getByRole("button", { name: "Show the math" }));
+  expect(screen.getByRole("table")).toHaveStyle({ minWidth: "532px" });
   expect(screen.getByRole("region", { name: "Round scores" })).toHaveAttribute(
     "tabindex",
     "0",
   );
+  fireEvent.click(screen.getByRole("button", { name: "Hide the math" }));
 });

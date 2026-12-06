@@ -14,7 +14,11 @@ export function DeckPicker({
   playerName: string;
 }) {
   return (
-    <div role="group" aria-label={`Deck for ${playerName} (optional)`} className="flex flex-wrap gap-1.5">
+    <div
+      role="group"
+      aria-label={`Deck for ${playerName} (optional)`}
+      className="grid max-w-[400px] grid-cols-4 gap-1.5"
+    >
       {DECKS.map((deck) => {
         const selected = value === deck.id;
         return (
@@ -23,13 +27,13 @@ export function DeckPicker({
             type="button"
             aria-pressed={selected}
             onClick={() => onChange(selected ? null : deck.id)}
-            className={`flex min-h-9 items-center gap-1 rounded-full border-[1.5px] px-2.5 py-1 text-xs font-medium press ${
+            className={`press flex min-h-10 items-center justify-center gap-1 rounded-lg border-[1.5px] px-1 text-xs font-semibold ${
               selected
-                ? "border-[#290806] bg-[#290806] text-[#fff7ea]"
-                : "border-[#e6d7c3] text-[#5a341f] hover:border-[#d1bfa8]"
+                ? "border-brandAccent bg-brandAccent text-brand"
+                : "border-borderWarm bg-white text-textBody"
             }`}
           >
-            <DeckIcon deck={deck.id} className="h-4 w-4" />
+            <DeckIcon deck={deck.id} className="h-4 w-4 shrink-0" />
             {deck.label}
           </button>
         );

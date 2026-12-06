@@ -6,6 +6,7 @@ import { playerMarkLabels } from "@/lib/scoring/playerMarks";
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import prisma from "@/server/db/db";
 import { isLobbyExpired, LOBBY_MAX_AGE_MS } from "@/lib/lobbies";
+import { calculateRoundScore } from "@/lib/validation/gameRules";
 import {
   GAME_LIST_PAGE_SIZE,
   GAME_PLAYER_OPTION_LIMIT,
@@ -14,6 +15,7 @@ import {
   type GameListItem,
   type GameListPage,
   type GameListSearchParams,
+  type HomeTable,
 } from "@/lib/gameList";
 
 type Viewer = { userId: string; orgId?: string | null };
@@ -313,4 +315,89 @@ export async function getGameListPageForViewer(
     hasMorePlayerOptions: options.length > GAME_PLAYER_OPTION_LIMIT,
     legacyCount,
   };
+}
+
+/** A game left mid-way this long ago is history, not something to resume. */
+const RESUME_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+
+/**
+ * The table Home leads with: the game the viewer is in the middle of, with
+ * its running totals, or else their Circle's latest finished game, whose
+ * players a rematch seats again.
+ */
+export async function getHomeTableForViewer(
+  viewer: Viewer,
+  db: Pick<PrismaClient, "game"> = prisma,
+  now = new Date(),
+): Promise<HomeTable> {
+  if (!viewer.userId) throw new Error("Unauthorized");
+  const [active, last] = await Promise.all([
+    db.game.findFirst({
+      where: {
+        AND: [
+          gameScope(viewer, "current"),
+          statusWhere("active", now),
+          { createdAt: { gte: new Date(now.getTime() - RESUME_WINDOW_MS) } },
+        ],
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: {
+        ...gameListSelect,
+        winThreshold: true,
+        rounds: {
+          select: {
+            scores: {
+              select: {
+                userId: true,
+                guestId: true,
+                blitzPileRemaining: true,
+                totalCardsPlayed: true,
+                typedScore: true,
+              },
+            },
+          },
+        },
+      },
+    }),
+    viewer.orgId
+      ? db.game.findFirst({
+          where: {
+            kind: "CIRCLE",
+            organizationId: viewer.orgId,
+            isFinished: true,
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: gameListSelect,
+        })
+      : null,
+  ]);
+
+  if (active) {
+    const totals = new Map<string, number>();
+    for (const round of active.rounds) {
+      for (const score of round.scores) {
+        const key = score.userId
+          ? `user:${score.userId}`
+          : `guest:${score.guestId}`;
+        totals.set(key, (totals.get(key) ?? 0) + calculateRoundScore(score));
+      }
+    }
+    const game = toListItem(active, now);
+    return {
+      kind: "active",
+      game,
+      winThreshold: active.winThreshold,
+      standings: game.players
+        .map((player) => ({ ...player, score: totals.get(player.key) ?? 0 }))
+        .sort((a, b) => b.score - a.score),
+    };
+  }
+  if (last) {
+    return {
+      kind: "last",
+      game: toListItem(last, now),
+      endedAt: last.endedAt?.toISOString() ?? null,
+    };
+  }
+  return null;
 }

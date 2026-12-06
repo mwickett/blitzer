@@ -3,7 +3,10 @@ import { after, test } from "node:test";
 import { readFile } from "node:fs/promises";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../../src/generated/prisma/client";
-import { getGameListPageForViewer } from "../../src/server/queries/gameList";
+import {
+  getGameListPageForViewer,
+  getHomeTableForViewer,
+} from "../../src/server/queries/gameList";
 import {
   GAME_LIST_PAGE_SIZE,
   GAME_PLAYER_OPTION_LIMIT,
@@ -363,4 +366,197 @@ test("the tag filter matches case-insensitively within the viewer's games", asyn
     [[tagged.id, "Stoned"]],
   );
   assert.equal(page.filters.tag, "STONED");
+});
+
+test("Home leads with the viewer's game in progress, else their Circle's last finished table", async () => {
+  const [viewer, friend] = await Promise.all(
+    ["home-viewer", "home-friend"].map((name) =>
+      prisma.user.create({
+        data: {
+          clerk_user_id: name,
+          username: name,
+          email: `private-${name}@example.invalid`,
+        },
+      }),
+    ),
+  );
+  const guest = await prisma.guestUser.create({
+    data: { name: "Home guest", createdById: viewer.id },
+  });
+  const now = new Date("2026-12-06T12:00:00Z");
+  const daysAgo = (days: number) =>
+    new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+  const roster = [
+    { userId: viewer.id },
+    { userId: friend.id },
+    { guestId: guest.id },
+  ];
+  const who = { userId: "home-viewer", orgId: "home-circle" };
+
+  // Nothing played yet.
+  assert.equal(await getHomeTableForViewer(who, prisma, now), null);
+
+  const finished = await prisma.game.create({
+    data: {
+      kind: "CIRCLE",
+      organizationId: "home-circle",
+      createdAt: daysAgo(3),
+      startedAt: daysAgo(3),
+      endedAt: daysAgo(3),
+      isFinished: true,
+      winnerId: friend.id,
+      players: { create: roster },
+    },
+  });
+  // Not the viewer's to resume or replay: another Circle's games, a
+  // stranger's pickup game, a game left mid-way a month ago, a lobby that
+  // has not started, and a game that was ended early.
+  await prisma.game.create({
+    data: {
+      kind: "CIRCLE",
+      organizationId: "another-home-circle",
+      createdAt: daysAgo(1),
+      startedAt: daysAgo(1),
+      players: { create: [{ userId: viewer.id }] },
+    },
+  });
+  await prisma.game.create({
+    data: {
+      kind: "CIRCLE",
+      organizationId: "another-home-circle",
+      createdAt: daysAgo(1),
+      isFinished: true,
+      players: { create: [{ userId: viewer.id }] },
+    },
+  });
+  await prisma.game.create({
+    data: {
+      kind: "PICKUP",
+      createdAt: daysAgo(1),
+      startedAt: daysAgo(1),
+      players: { create: [{ userId: friend.id }] },
+    },
+  });
+  await prisma.game.create({
+    data: {
+      kind: "CIRCLE",
+      organizationId: "home-circle",
+      createdAt: daysAgo(30),
+      startedAt: daysAgo(30),
+      players: { create: roster },
+    },
+  });
+  await prisma.game.create({
+    data: {
+      kind: "PICKUP",
+      createdAt: now,
+      startedAt: null,
+      players: { create: [{ userId: viewer.id }] },
+    },
+  });
+  await prisma.game.create({
+    data: {
+      kind: "CIRCLE",
+      organizationId: "home-circle",
+      createdAt: daysAgo(2),
+      startedAt: daysAgo(2),
+      endedAt: daysAgo(2),
+      players: { create: roster },
+    },
+  });
+
+  const last = await getHomeTableForViewer(who, prisma, now);
+  assert.equal(last?.kind, "last");
+  assert.equal(last.game.id, finished.id);
+  assert.equal(last.game.winnerName, "home-friend");
+  assert.equal(last.endedAt, daysAgo(3).toISOString());
+  assert.deepEqual(
+    last.game.players.map((player) => player.name).sort(),
+    ["Home guest", "home-friend", "home-viewer"],
+  );
+  // Without a Circle there is no table to seat again.
+  assert.equal(
+    await getHomeTableForViewer({ userId: "home-viewer" }, prisma, now),
+    null,
+  );
+
+  const active = await prisma.game.create({
+    data: {
+      kind: "CIRCLE",
+      organizationId: "home-circle",
+      winThreshold: 100,
+      createdAt: daysAgo(0.1),
+      startedAt: daysAgo(0.1),
+      players: { create: roster },
+    },
+  });
+  const waiting = await getHomeTableForViewer(who, prisma, now);
+  assert.equal(waiting?.kind, "active");
+  assert.equal(waiting.game.id, active.id);
+  assert.equal(waiting.game.roundCount, 0);
+  assert.deepEqual(
+    waiting.standings.map((player) => player.score),
+    [0, 0, 0],
+  );
+
+  // Round 1 by cards, round 2 by typed totals: both count.
+  await prisma.round.create({
+    data: {
+      gameId: active.id,
+      round: 1,
+      scores: {
+        create: [
+          { userId: viewer.id, totalCardsPlayed: 12, blitzPileRemaining: 4 },
+          { userId: friend.id, totalCardsPlayed: 20, blitzPileRemaining: 0 },
+          { guestId: guest.id, totalCardsPlayed: 3, blitzPileRemaining: 9 },
+        ],
+      },
+    },
+  });
+  await prisma.round.create({
+    data: {
+      gameId: active.id,
+      round: 2,
+      scores: {
+        create: [
+          { userId: viewer.id, typedScore: 25 },
+          { userId: friend.id, typedScore: -2 },
+          { guestId: guest.id, typedScore: 4 },
+        ],
+      },
+    },
+  });
+  const table = await getHomeTableForViewer(who, prisma, now);
+  assert.equal(table?.kind, "active");
+  assert.equal(table.winThreshold, 100);
+  assert.equal(table.game.roundCount, 2);
+  assert.deepEqual(
+    table.standings.map((player) => [player.name, player.score]),
+    [
+      ["home-viewer", 29],
+      ["home-friend", 18],
+      ["Home guest", -11],
+    ],
+  );
+  assert.equal(new Set(table.standings.map((player) => player.color)).size, 3);
+  const serialized = JSON.stringify(table);
+  assert.doesNotMatch(serialized, /private-|clerk_user_id|email|joinToken/);
+  assert.deepEqual(JSON.parse(serialized), table);
+
+  // A pickup game the viewer started later is the one to go back to.
+  const pickup = await prisma.game.create({
+    data: {
+      kind: "PICKUP",
+      createdAt: now,
+      startedAt: now,
+      players: { create: [{ userId: viewer.id }, { guestId: guest.id }] },
+    },
+  });
+  const resumed = await getHomeTableForViewer(
+    { userId: "home-viewer" },
+    prisma,
+    now,
+  );
+  assert.equal(resumed?.kind, "active");
+  assert.equal(resumed.game.id, pickup.id);
 });

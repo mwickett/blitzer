@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import dynamic from "next/dynamic";
 import { type PlayerWithScore } from "../types";
+import { ChartCard } from "./ChartCard";
 
 // The chart library loads after the page is usable; the box keeps its size
 // meanwhile, and the chart only ever draws in the browser.
@@ -33,20 +34,19 @@ export function ScoreProgressionCard({
   }, [players, scoresByRound]);
 
   return (
-    <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-xl p-4">
-      <div className="text-base md:text-sm font-bold text-[#290806] mb-0.5">
-        Score Progression
+    <ChartCard
+      title="Score progression"
+      subtitle="Running totals after each round"
+    >
+      <div className="relative min-h-[180px] flex-1">
+        <div className="absolute inset-0">
+          <ScoreProgressionChart
+            data={data}
+            players={players}
+            winThreshold={winThreshold}
+          />
+        </div>
       </div>
-      <div className="text-[13px] md:text-xs text-[#8b5e3c] mb-3">
-        Cumulative scores across all rounds
-      </div>
-      <div className="h-[160px]">
-        <ScoreProgressionChart
-          data={data}
-          players={players}
-          winThreshold={winThreshold}
-        />
-      </div>
-    </div>
+    </ChartCard>
   );
 }

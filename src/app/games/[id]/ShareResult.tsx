@@ -80,16 +80,17 @@ export default function ShareResult({
   };
 
   return (
-    <div className="mx-auto mt-6 flex max-w-2xl flex-col items-center gap-1">
+    <>
       <button
         type="button"
         onClick={share}
-        className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#290806] px-4 py-2 text-sm font-bold text-white press hover:bg-[#3d1a0a]"
+        title="Sends a picture of the final scores to your group chat"
+        className="paper-key flex min-h-14 shrink-0 items-center justify-center gap-2 rounded-[14px] px-5 text-[17px] font-bold"
       >
         {state === "shared" || state === "copied" ? (
-          <Check className="h-4 w-4" aria-hidden />
+          <Check className="h-[18px] w-[18px]" aria-hidden />
         ) : (
-          <Share2 className="h-4 w-4" aria-hidden />
+          <Share2 className="h-[18px] w-[18px]" aria-hidden />
         )}
         {state === "copied"
           ? "Link copied"
@@ -97,15 +98,14 @@ export default function ShareResult({
             ? "Shared"
             : "Share result"}
       </button>
-      {state === "failed" ? (
-        <p role="status" className="text-xs text-destructive">
+      {state === "failed" && (
+        <p
+          role="status"
+          className="fixed inset-x-4 bottom-[calc(6.5rem+env(safe-area-inset-bottom))] z-50 mx-auto max-w-sm rounded-xl bg-brandAccent px-4 py-3 text-center text-sm font-medium text-brand"
+        >
           Couldn&apos;t share. Copy the address from your browser instead.
         </p>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          Sends a picture of the final scores to your group chat.
-        </p>
       )}
-    </div>
+    </>
   );
 }

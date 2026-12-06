@@ -41,14 +41,20 @@ jest.mock("@/components/scoring/ScoringShell", () => ({
     canEdit: boolean;
     rounds: unknown[];
     recapEnabled?: boolean;
+    spotlight?: React.ReactNode;
+    extras?: React.ReactNode;
   }) => (
+    // The page's own sections ride inside the shell, above its pinned action.
     <div
       data-testid="scoring"
       data-recap={String(!!props.recapEnabled)}
       data-finished={props.isFinished}
       data-editable={props.canEdit}
       data-rounds={props.rounds.length}
-    />
+    >
+      <div data-testid="spotlight">{props.spotlight}</div>
+      <div data-testid="extras">{props.extras}</div>
+    </div>
   ),
 }));
 

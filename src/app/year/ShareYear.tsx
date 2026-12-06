@@ -117,7 +117,7 @@ export default function ShareYear({
         : label;
 
   return (
-    <div className="flex flex-col items-center gap-3 rounded-xl border-[1.5px] border-borderWarm bg-surfaceRaised p-5 text-center">
+    <div className="flex flex-col items-center gap-3 rounded-2xl border-[1.5px] border-borderWarm bg-white p-5 text-center">
       {picture ? (
         // eslint-disable-next-line @next/next/no-img-element -- local object URL of the drawn picture
         <img
@@ -137,12 +137,12 @@ export default function ShareYear({
         type="button"
         onClick={share}
         disabled={!picture}
-        className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-brandAccent px-4 py-2.5 text-sm font-bold text-brand press hover:bg-brandAccent/90 disabled:cursor-default disabled:opacity-60"
+        className="ink-key inline-flex h-12 cursor-pointer items-center gap-2 rounded-xl px-5 text-sm font-bold disabled:cursor-default"
       >
         <Icon className="h-4 w-4" aria-hidden />
         {buttonLabel}
       </button>
-      <p role="status" className="max-w-xs text-xs text-muted-foreground">
+      <p role="status" className="max-w-xs text-xs text-textMuted">
         {state === "loading"
           ? "Drawing your picture…"
           : state === "unavailable"

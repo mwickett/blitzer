@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { HighlightGame, HighlightRival, PlayerHighlights as Highlights } from "@/server/queries/playerHighlights";
+import { MomentIcon } from "@/components/MomentIcon";
 
 type Moment = {
   key: string;
@@ -57,26 +58,33 @@ export default function PlayerHighlights({ highlights }: { highlights: Highlight
 
   if (!highlights.sampledGames) {
     return (
-      <div className="rounded-lg border bg-muted/30 p-6 text-center text-muted-foreground">
+      <div className="rounded-2xl border-[1.5px] border-dashed border-borderWarm p-6 text-center text-sm text-textMuted">
         Finish a game to start collecting highlights.
       </div>
     );
   }
 
   return (
-    <section aria-labelledby="highlights-heading" className="space-y-4">
+    <section aria-labelledby="highlights-heading">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <h2 id="highlights-heading" className="font-display text-2xl font-bold text-brandAccent">Highlights</h2>
+        <h2
+          id="highlights-heading"
+          className="font-display text-xl font-bold tracking-[-0.01em] text-brandAccent"
+        >
+          Highlights
+        </h2>
         {highlights.recentResults.length ? (
           <div className="flex items-center gap-1" aria-label="Recent results, oldest to newest">
-            <span className="mr-1 text-sm text-muted-foreground">Recent form</span>
+            <span className="eyebrow mr-1.5">Recent form</span>
             {/* Oldest to newest, the same direction as the dashboard. */}
             {[...highlights.recentResults].reverse().map((result, index) => (
               <span
                 key={index}
                 title={result === "W" ? "Win" : "Loss"}
-                className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
-                  result === "W" ? "bg-[#290806] text-[#fff7ea]" : "bg-muted text-muted-foreground"
+                className={`flex h-6 w-6 items-center justify-center rounded-md text-xs font-bold ${
+                  result === "W"
+                    ? "bg-brandAccent text-brand"
+                    : "border-[1.5px] border-borderWarm bg-white text-textMuted"
                 }`}
               >
                 {result}
@@ -86,33 +94,44 @@ export default function PlayerHighlights({ highlights }: { highlights: Highlight
         ) : null}
       </div>
       {moments.length ? (
-        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <ul className="mt-3 grid gap-px overflow-hidden rounded-2xl border-[1.5px] border-borderWarm bg-borderSoft sm:grid-cols-2">
           {moments.map((moment) => {
             const body = (
-              <>
-                <div className="text-sm text-muted-foreground">
-                  <span aria-hidden="true" className="mr-1">{moment.emoji}</span>
-                  {moment.title}
-                </div>
-                <div className="mt-1 text-lg font-semibold leading-tight">{moment.headline}</div>
-                <div className="mt-1 text-sm text-muted-foreground">{moment.detail}</div>
-              </>
+              <span className="flex items-center gap-3">
+                <MomentIcon icon={moment.emoji} />
+                <span className="min-w-0">
+                  <span className="block text-xs font-medium text-textMuted">
+                    {moment.title}
+                  </span>
+                  <span className="block text-base font-bold leading-tight text-brandAccent">
+                    {moment.headline}
+                  </span>
+                  <span className="mt-0.5 block text-[13px] leading-snug text-textMuted">
+                    {moment.detail}
+                  </span>
+                </span>
+              </span>
             );
             return (
-              <li key={moment.key} className="rounded-lg border bg-card">
+              <li key={moment.key} className="bg-white">
                 {moment.gameId ? (
-                  <Link href={`/games/${moment.gameId}`} className="block h-full p-4 hover:bg-muted/50">
+                  <Link
+                    href={`/games/${moment.gameId}`}
+                    className="block h-full px-3.5 py-3 active:bg-well hover:bg-surfaceSubtle"
+                  >
                     {body}
                   </Link>
                 ) : (
-                  <div className="p-4">{body}</div>
+                  <div className="px-3.5 py-3">{body}</div>
                 )}
               </li>
             );
           })}
         </ul>
       ) : (
-        <p className="text-sm text-muted-foreground">Play a few more games and the stories will start showing up here.</p>
+        <p className="mt-3 text-sm text-textMuted">
+          Play a few more games and the stories will start showing up here.
+        </p>
       )}
     </section>
   );

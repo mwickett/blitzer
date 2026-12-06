@@ -6,6 +6,7 @@ import type { DashboardCardId } from "@/lib/dashboardLayout";
 import type { DashboardStats } from "@/server/queries/stats";
 import type { RecentGame, SpreadGame } from "@/server/queries/playerStats";
 import { BigNumber, EmptyNote, StatRow } from "./StatCard";
+import { MomentIcon } from "@/components/MomentIcon";
 import { cn } from "@/lib/utils";
 import { DeckIcon } from "@/components/scoring/DeckIcon";
 import { deckLabel } from "@/lib/scoring/decks";
@@ -120,8 +121,8 @@ function FormCard({ stats }: { stats: DashboardStats }) {
               title={`${ordinal(game.place)} of ${game.playerCount}, ${game.score} points`}
               className={cn(
                 "flex aspect-square max-w-8 items-center justify-center rounded-md text-xs font-bold",
-                game.won === true && "bg-[#dcfce7] text-[#2a6517]",
-                game.won === false && "bg-[#fef2f2] text-[#b91c1c]",
+                game.won === true && "bg-brandAccent text-brand",
+                game.won === false && "border-[1.5px] border-borderWarm bg-white text-textMuted",
                 game.won === null && "bg-surfaceSubtle text-textMuted",
               )}
             >
@@ -295,14 +296,14 @@ function BestHandCard({ stats }: { stats: DashboardStats }) {
     <div className="grid grid-cols-2 gap-3">
       <div>
         <div className="text-xs font-medium text-textMuted">Best</div>
-        <div className="font-display text-4xl font-bold text-[#2a6517]">{highest.score}</div>
+        <div className="font-display text-4xl font-bold text-gain">{highest.score}</div>
         <div className="text-xs text-textBody">
           {describeExtreme(highest)}
         </div>
       </div>
       <div>
         <div className="text-xs font-medium text-textMuted">Worst</div>
-        <div className="font-display text-4xl font-bold text-[#b91c1c]">
+        <div className="font-display text-4xl font-bold text-loss">
           {lowest ? lowest.score : "—"}
         </div>
         {lowest ? (
@@ -377,12 +378,14 @@ function MomentsCard({ stats }: { stats: DashboardStats }) {
       {stats.moments.slice(0, 4).map((moment) => {
         const body = (
           <>
-            <div className="text-xs font-medium text-textMuted">
-              <span aria-hidden="true" className="mr-1">{moment.emoji}</span>
-              {moment.title}
+            <div className="flex items-center gap-2.5">
+              <MomentIcon icon={moment.emoji} size="sm" tone="cream" />
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-textMuted">{moment.title}</div>
+                <div className="text-sm font-bold leading-tight text-brandAccent">{moment.headline}</div>
+                <div className="text-xs text-textBody">{moment.detail}</div>
+              </div>
             </div>
-            <div className="text-sm font-semibold leading-tight text-brandAccent">{moment.headline}</div>
-            <div className="text-xs text-textBody">{moment.detail}</div>
           </>
         );
         return (
@@ -540,8 +543,8 @@ function NamedMomentsCard({ stats }: { stats: DashboardStats }) {
             <li key={item.key} className="rounded-lg bg-surfaceSubtle">
               <Link href={`/games/${item.gameId}`} className="block h-full p-2.5 hover:bg-borderWarm/40">
                 <div className="flex items-center justify-between gap-2 text-xs font-medium text-textMuted">
-                  <span>
-                    <span aria-hidden="true" className="mr-1">{item.icon}</span>
+                  <span className="flex items-center gap-1.5">
+                    <MomentIcon icon={item.icon} size="sm" tone="cream" className="h-6 w-6" />
                     {item.title}
                     {item.starring ? <span className="ml-1 font-semibold text-brandAccent">· you</span> : null}
                   </span>

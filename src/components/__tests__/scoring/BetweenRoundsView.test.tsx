@@ -3,10 +3,8 @@ import { BetweenRoundsView } from "../../scoring/BetweenRoundsView";
 import { type PlayerWithScore } from "../../scoring/types";
 
 // Stub the heavy visual children — they pull in recharts and aren't part of
-// the behavior under test (CTA + edit affordance gating). FloatingCTA and
-// RoundHistoryTable stay real because they're the gated elements.
-jest.mock("../../scoring/RaceTrack", () => ({ RaceTrack: () => <div /> }));
-jest.mock("../../scoring/Standings", () => ({ Standings: () => <div /> }));
+// the behavior under test (CTA + edit affordance gating). The pinned action
+// and RoundHistoryTable stay real because they're the gated elements.
 jest.mock("../../scoring/GraphCarousel", () => ({
   GraphCarousel: () => <div />,
 }));
@@ -63,6 +61,48 @@ const baseProps = {
   onEditRound: jest.fn(),
 };
 
+describe("BetweenRoundsView standings", () => {
+  it("leads with who is ahead, then the ranked table and the page's sections", () => {
+    render(<BetweenRoundsView {...baseProps} extras={<p>Game note</p>} />);
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Alice leads by 20" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("After round 1 · First to 75")).toBeInTheDocument();
+    const rows = document.querySelectorAll("[data-standing]");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("Alice");
+    expect(rows[0]).toHaveTextContent("45 to go");
+    expect(rows[1]).toHaveTextContent("Bob");
+    expect(rows[1]).toHaveTextContent("20 back");
+    expect(screen.getByText("Game note")).toBeInTheDocument();
+  });
+
+  it("says when the leaders are level", () => {
+    render(
+      <BetweenRoundsView
+        {...baseProps}
+        players={players.map((player) => ({ ...player, score: 30 }))}
+        rounds={[
+          {
+            ...rounds[0],
+            scores: rounds[0].scores.map((score) => ({
+              ...score,
+              blitzPileRemaining: 0,
+              totalCardsPlayed: 30,
+            })),
+          },
+        ]}
+      />,
+    );
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Alice and Bob are level on 30",
+      }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("BetweenRoundsView spectator mode", () => {
   beforeEach(() => mockCapture.mockReset());
 
@@ -70,13 +110,13 @@ describe("BetweenRoundsView spectator mode", () => {
     mockCapture.mockImplementation(() => { throw new Error("Analytics unavailable"); });
     const onEnterScores = jest.fn();
     render(<BetweenRoundsView {...baseProps} onEnterScores={onEnterScores} />);
-    fireEvent.click(screen.getByRole("button", { name: "Enter Round 2 Scores" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enter round 2" }));
     expect(onEnterScores).toHaveBeenCalledTimes(1);
   });
 
   it("shows the enter-scores CTA and edit affordance by default", () => {
     render(<BetweenRoundsView {...baseProps} />);
-    expect(screen.getByText(/Enter Round 2 Scores/)).toBeInTheDocument();
+    expect(screen.getByText(/Enter round 2/)).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Edit round 1" }),
     ).toBeInTheDocument();
@@ -85,7 +125,7 @@ describe("BetweenRoundsView spectator mode", () => {
   it("hides the CTA and edit affordance when read-only (canEdit=false)", () => {
     render(<BetweenRoundsView {...baseProps} canEdit={false} />);
     // Standings/history still render (read-only), but no way to act
-    expect(screen.queryByText(/Enter Round 2 Scores/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Enter round 2/)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Edit round 1" }),
     ).not.toBeInTheDocument();

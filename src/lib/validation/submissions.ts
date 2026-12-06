@@ -93,6 +93,9 @@ const playerSchema = z
     id: z.string().min(1),
     username: z.string().optional(),
     isGuest: z.boolean().optional(),
+    // A guest who has played in this Circle before: `id` is their guest id
+    // and they keep it, so their games stay together. No name is needed.
+    returningGuest: z.boolean().optional(),
     accentColor: z
       .string()
       .regex(/^#[0-9a-fA-F]{6}$/)
@@ -101,7 +104,14 @@ const playerSchema = z
     deck: deckSchema.nullable().optional(),
   })
   .superRefine((player, ctx) => {
-    if (player.isGuest && !guestNameSchema.safeParse(player.username).success) {
+    if (player.returningGuest && !player.isGuest) {
+      ctx.addIssue({ code: "custom", message: "Only guests can return as guests." });
+    }
+    if (
+      player.isGuest &&
+      !player.returningGuest &&
+      !guestNameSchema.safeParse(player.username).success
+    ) {
       ctx.addIssue({
         code: "custom",
         message: "Guest names must contain 1–50 characters.",

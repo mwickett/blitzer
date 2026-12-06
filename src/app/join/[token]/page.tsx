@@ -1,24 +1,27 @@
 import { auth } from "@clerk/nextjs/server";
 import { SignInButton, SignUpButton } from "@clerk/nextjs";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getPickupLobbyByToken } from "@/server/queries/lobbies";
 import { MAX_PICKUP_PLAYERS, isLobbyExpired, isLobbyOpen } from "@/lib/lobbies";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { JoinLobbyButton } from "./JoinLobbyButton";
 
 function LobbyUnavailable({ reason }: { reason: string }) {
   return (
-    <main className="container mx-auto p-4">
-      <Card className="mx-auto my-10 max-w-sm">
-        <CardHeader>
-          <CardTitle>Lobby unavailable</CardTitle>
-        </CardHeader>
-        <CardContent className="text-sm text-muted-foreground">
-          {reason}
-        </CardContent>
-      </Card>
-    </main>
+    <div className="mx-auto w-full max-w-[420px] px-4 pt-8 pb-10">
+      <p className="eyebrow">Pickup game</p>
+      <h1 className="mt-1 font-display text-[28px] font-bold leading-tight text-brandAccent">
+        Lobby unavailable
+      </h1>
+      <p className="mt-2 text-sm leading-relaxed text-textBody">{reason}</p>
+      <Link
+        href="/join"
+        className="paper-key mt-5 flex h-11 items-center justify-center rounded-xl text-sm font-bold"
+      >
+        Enter a different code
+      </Link>
+    </div>
   );
 }
 
@@ -61,41 +64,38 @@ export default async function JoinLobbyPage({
 
   const returnUrl = `/join/${token}`;
   return (
-    <main className="container mx-auto p-4">
-      <Card className="mx-auto my-10 max-w-sm">
-        <CardHeader>
-          <CardTitle>
-            {game.host?.username
-              ? `Join ${game.host.username}'s game`
-              : "Join this pickup game"}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <p className="text-sm text-muted-foreground">
-            {game.players.length}{" "}
-            {game.players.length === 1 ? "player is" : "players are"} waiting.
-            Joining does not add you to a Circle.
-          </p>
-          {userId ? (
-            <JoinLobbyButton token={token} />
-          ) : (
-            <div className="space-y-3">
-              <p className="text-sm">
-                Sign in or create a Blitzer account, then confirm that you want
-                to join.
-              </p>
-              <SignInButton forceRedirectUrl={returnUrl}>
-                <Button className="w-full">Sign in</Button>
-              </SignInButton>
-              <SignUpButton forceRedirectUrl={returnUrl}>
-                <Button className="w-full" variant="outline">
-                  Create account
-                </Button>
-              </SignUpButton>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    </main>
+    <div className="mx-auto w-full max-w-[420px] px-4 pt-8 pb-10">
+      <p className="eyebrow">Pickup game · First to {game.winThreshold}</p>
+      <h1 className="mt-1 font-display text-[28px] font-bold leading-tight text-brandAccent">
+        {game.host?.username
+          ? `Join ${game.host.username}'s game`
+          : "Join this pickup game"}
+      </h1>
+      <p className="mt-2 text-sm leading-relaxed text-textBody">
+        {game.players.length}{" "}
+        {game.players.length === 1 ? "player is" : "players are"} waiting.
+        Joining does not add you to a Circle.
+      </p>
+      <div className="mt-5">
+        {userId ? (
+          <JoinLobbyButton token={token} />
+        ) : (
+          <div className="space-y-3">
+            <p className="text-sm text-textBody">
+              Sign in or create a Blitzer account, then confirm that you want to
+              join.
+            </p>
+            <SignInButton forceRedirectUrl={returnUrl}>
+              <Button className="h-[52px] w-full text-base">Sign in</Button>
+            </SignInButton>
+            <SignUpButton forceRedirectUrl={returnUrl}>
+              <Button className="h-[52px] w-full text-base" variant="outline">
+                Create account
+              </Button>
+            </SignUpButton>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
