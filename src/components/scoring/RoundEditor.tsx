@@ -34,8 +34,9 @@ export function RoundEditor({
   return (
     <ScorePad
       draft={draft}
-      title={`Edit round ${draft.roundNumber}`}
-      subtitle={`Totals from round ${draft.roundNumber} on are worked out again`}
+      kicker="Editing"
+      title={`Round ${draft.roundNumber}`}
+      subtitle="Later totals update when you save"
       saveLabel="Save changes"
       savingLabel="Saving changes…"
       isSaving={isSaving}

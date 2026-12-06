@@ -1,6 +1,6 @@
 import Link from "next/link";
 import Form from "next/form";
-import { ChevronRight, NotebookPen, Plus, SlidersHorizontal, Tag } from "lucide-react";
+import { ChevronRight, NotebookPen, Plus, SlidersHorizontal, Tag, QrCode } from "lucide-react";
 import { PlayerMark } from "@/components/scoring/PlayerMark";
 import { cn } from "@/lib/utils";
 import {
@@ -73,9 +73,14 @@ function GameRow({ game }: { game: GameListItem }) {
               </span>
             </time>
           ) : (
-            <span className="text-[10px] font-bold uppercase leading-tight tracking-[0.08em] text-textMuted">
-              Not started
-            </span>
+            <>
+              <QrCode
+                aria-hidden="true"
+                className="mx-auto h-6 w-6 text-[#b39c7d]"
+                strokeWidth={1.75}
+              />
+              <span className="sr-only">Not started</span>
+            </>
           )}
         </span>
         <span className="min-w-0 flex-1">
@@ -196,7 +201,7 @@ export default function GameList({
 
       <nav
         aria-label="Game status"
-        className="scrollbar-hide -mx-4 mt-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]"
+        className="scrollbar-hide relative -mx-4 mt-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]"
       >
         {STATUS_CHIPS.filter(
           ({ status }) =>

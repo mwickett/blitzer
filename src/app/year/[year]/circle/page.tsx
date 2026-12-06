@@ -56,7 +56,7 @@ function Standings({ players }: { players: CircleYear["players"] }) {
       role="group"
       aria-label="Standings table"
       tabIndex={0}
-      className="overflow-x-auto rounded-2xl border-[1.5px] border-borderWarm bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brandAccent"
+      className="relative overflow-x-auto rounded-2xl border-[1.5px] border-borderWarm bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brandAccent"
     >
       <table className="w-full text-sm">
         <thead>

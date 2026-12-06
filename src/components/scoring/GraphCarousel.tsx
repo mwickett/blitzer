@@ -84,7 +84,7 @@ export function GraphCarousel({
         <div
           role="group"
           aria-label="Charts"
-          className="scrollbar-hide flex gap-1.5 overflow-x-auto px-4 pb-2.5"
+          className="scrollbar-hide relative flex gap-1.5 overflow-x-auto px-4 pb-2.5"
           style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
         >
           {children.map((_, i) => (

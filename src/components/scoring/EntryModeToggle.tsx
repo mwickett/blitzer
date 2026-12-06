@@ -2,9 +2,10 @@
 
 import { type EntryMode } from "./types";
 
-const OPTIONS: { mode: EntryMode; label: string }[] = [
-  { mode: "cards", label: "Cards + Blitz" },
-  { mode: "total", label: "Round totals" },
+// The short label stands in on phones too narrow for the full one.
+const OPTIONS: { mode: EntryMode; label: string; short: string }[] = [
+  { mode: "cards", label: "Cards + Blitz", short: "Cards" },
+  { mode: "total", label: "Round totals", short: "Totals" },
 ];
 
 /** Switches between entering the card breakdown and "Do math" totals. */
@@ -35,7 +36,10 @@ export function EntryModeToggle({
               : "text-textMuted"
           }`}
         >
-          {option.label}
+          <span className="max-[369px]:sr-only">{option.label}</span>
+          <span aria-hidden="true" className="min-[370px]:hidden">
+            {option.short}
+          </span>
         </button>
       ))}
     </div>

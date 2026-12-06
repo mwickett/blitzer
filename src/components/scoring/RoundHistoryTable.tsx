@@ -113,7 +113,7 @@ export function RoundHistoryTable({
         role="region"
         aria-label="Round scores"
         tabIndex={0}
-        className="overflow-x-auto rounded-2xl border-[1.5px] border-borderWarm bg-white focus-visible:outline-2 focus-visible:outline-textMuted"
+        className="relative overflow-x-auto rounded-2xl border-[1.5px] border-borderWarm bg-white focus-visible:outline-2 focus-visible:outline-textMuted"
       >
         <table
           className="w-full table-fixed border-collapse text-sm"

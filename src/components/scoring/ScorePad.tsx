@@ -42,6 +42,8 @@ import { type ScoringDraft } from "./useScoringDraft";
 interface ScorePadProps {
   draft: ScoringDraft;
   title: string;
+  /** A small label over the title, such as "Editing". */
+  kicker?: string;
   subtitle?: string;
   /** With a target, each row previews the total this round would give. */
   winThreshold?: number;
@@ -102,6 +104,7 @@ const KEY =
 export function ScorePad({
   draft,
   title,
+  kicker,
   subtitle,
   winThreshold,
   saveLabel,
@@ -227,7 +230,9 @@ export function ScorePad({
       ? "py-2.5"
       : players.length === 5
         ? "py-[7px] [@media(min-height:740px)]:py-2.5"
-        : "py-[7px]";
+        : players.length === 6
+          ? "py-[7px]"
+          : "py-1";
 
   return (
     <form
@@ -259,7 +264,12 @@ export function ScorePad({
           </Link>
         )}
         <div className="min-w-0 flex-1">
-          <h2 className="font-display text-[26px] font-bold leading-[1.1] tracking-[-0.02em] text-brandAccent">
+          <h2 className="whitespace-nowrap font-display text-[22px] font-bold leading-[1.1] tracking-[-0.02em] text-brandAccent min-[370px]:text-[26px]">
+            {kicker && (
+              <span className="eyebrow mb-0.5 block font-sans tracking-[0.08em] text-loss">
+                {kicker}{" "}
+              </span>
+            )}
             {title}
           </h2>
           {subtitle && (
