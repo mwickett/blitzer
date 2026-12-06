@@ -74,7 +74,7 @@ export default function NavBar({ children }: { children: React.ReactNode[] }) {
                     className="flex items-center"
                     onClick={() => setIsMenuOpen(false)}
                   >
-                    <span className="text-xl font-bold">Blitzer</span>
+                    <span className="font-display text-xl font-bold">Blitzer</span>
                   </Link>
                   <nav className="flex flex-col gap-4 mt-4">
                     {appLinks.map((navItem) => (
@@ -100,7 +100,7 @@ export default function NavBar({ children }: { children: React.ReactNode[] }) {
             </div>
           </Show>
           <Link href="/" className="flex shrink-0 items-center md:mr-4 lg:mr-6">
-            <span className="text-xl font-bold">Blitzer</span>
+            <span className="font-display text-xl font-bold">Blitzer</span>
           </Link>
           <nav className="flex items-center gap-6">
             <Show when="signed-in">

@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { Section, SectionEyebrow } from "./Section";
 import { DEMO_PLAYERS } from "./fixtures";
+import { PlayerMark } from "@/components/scoring/PlayerMark";
 import { MAX_PICKUP_PLAYERS } from "@/lib/lobbies";
 
 const OPEN_SEATS = MAX_PICKUP_PLAYERS - DEMO_PLAYERS.length;
@@ -39,7 +40,7 @@ export function GatherSection() {
               <div className="text-[11px] font-semibold uppercase tracking-[0.09em] text-textMuted">
                 or enter code
               </div>
-              <div className="font-display text-3xl font-bold tracking-[0.16em] text-brandAccent">
+              <div className="font-display text-2xl font-bold tracking-[0.16em] min-[360px]:text-3xl text-brandAccent">
                 4KTQR8
               </div>
             </div>
@@ -51,10 +52,7 @@ export function GatherSection() {
                 key={player.id}
                 className="flex items-center gap-2.5 rounded-lg border-[1.5px] border-borderWarm bg-surfaceRaised px-3 py-2 text-sm font-semibold text-brandAccent"
               >
-                <span
-                  className="h-5 w-5 flex-none rounded-full"
-                  style={{ backgroundColor: player.color }}
-                />
+                <PlayerMark name={player.name} color={player.color} size="sm" />
                 {player.name}
                 {player.isGuest && (
                   <span className="ml-auto rounded-full border border-borderWarm bg-surfaceSubtle px-2 py-0.5 text-[10px] font-semibold text-textMuted">

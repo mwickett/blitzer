@@ -6,7 +6,7 @@ export function GameTypeChooser({ hasCircle }: { hasCircle: boolean }) {
   return (
     <div className="mx-auto max-w-2xl py-6">
       <div className="mb-6 text-center">
-        <h1 className="text-2xl font-bold text-[#2a0e02]">Start a game</h1>
+        <h1 className="font-display text-3xl font-bold tracking-[-0.02em] text-brandAccent">Start a game</h1>
         <p className="mt-2 text-muted-foreground">
           How are today&apos;s players getting together?
         </p>

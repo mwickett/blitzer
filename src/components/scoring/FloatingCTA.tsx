@@ -31,12 +31,10 @@ export function FloatingCTA({
           type="button"
           onClick={onAction}
           disabled={isDisabled}
-          className={`w-full py-3.5 rounded-xl text-[15px] font-bold press ${
+          className={`w-full min-h-14 py-3.5 rounded-2xl text-[17px] font-bold press ${
             isDisabled
-              ? "bg-[#f0e6d2] text-[#d1bfa8] cursor-not-allowed"
-              : isSubmit
-                ? "bg-[#2a6517] text-white hover:bg-[#1d4a10] cursor-pointer"
-                : "bg-[#290806] text-white hover:bg-[#3d1a0a] cursor-pointer"
+              ? "bg-[#f0e6d2] text-[#a08a6f] cursor-not-allowed"
+              : "bg-[#290806] text-[#fff7ea] hover:bg-[#3d1a0a] cursor-pointer"
           }`}
         >
           {label}

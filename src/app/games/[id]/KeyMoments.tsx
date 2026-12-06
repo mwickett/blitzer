@@ -19,7 +19,7 @@ export default async function KeyMoments({
   return (
     <section aria-labelledby="key-moments-heading" className="mx-auto mt-6 max-w-2xl rounded-lg border bg-card p-4">
       <div className="flex items-center justify-between gap-2">
-        <h2 id="key-moments-heading" className="text-lg font-semibold">
+        <h2 id="key-moments-heading" className="font-display text-xl font-bold text-brandAccent">
           <span aria-hidden="true" className="mr-1">📸</span>
           Key moments
         </h2>

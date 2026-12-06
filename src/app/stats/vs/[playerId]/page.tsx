@@ -26,14 +26,14 @@ function MeetingRow({ meeting, name }: { meeting: Meeting; name: string }) {
         href={`/games/${meeting.gameId}`}
         className="flex items-center justify-between gap-3 py-2 text-sm"
       >
-        <span className="text-textMuted">{day(meeting.at)}</span>
-        <span className="flex-1 truncate text-textBody">
+        <span className="shrink-0 text-textMuted">{day(meeting.at)}</span>
+        <span className="min-w-0 flex-1 truncate text-textBody">
           You {meeting.myTotal}, {name} {meeting.theirTotal}
           {meeting.winnerIsMe === true ? " · you won" : meeting.winnerIsMe === false ? ` · ${name} won` : ""}
         </span>
         <span
           className={cn(
-            "font-semibold",
+            "shrink-0 font-semibold",
             margin > 0 && "text-[#2a6517]",
             margin < 0 && "text-[#b91c1c]",
             margin === 0 && "text-textMuted",
@@ -58,7 +58,7 @@ export default async function HeadToHeadPage({
   const name = h.opponent.name;
 
   return (
-    <section className="mx-auto max-w-2xl p-5">
+    <section className="mx-auto w-full max-w-2xl p-5">
       <p className="text-sm">
         <Link
           href="/dashboard"
@@ -123,7 +123,7 @@ export default async function HeadToHeadPage({
 
       {h.recentMeetings.length ? (
         <div className="mt-6">
-          <h2 className="text-sm font-bold text-brandAccent">Recent games together</h2>
+          <h2 className="font-display text-lg font-bold text-brandAccent">Recent games together</h2>
           <ol className="mt-1 divide-y divide-borderWarm/60">
             {h.recentMeetings.map((meeting) => (
               <MeetingRow key={meeting.gameId} meeting={meeting} name={name} />

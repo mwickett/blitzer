@@ -56,7 +56,7 @@ export default function GameTag({
   if (draft !== null) {
     return (
       <form
-        className="mx-auto mt-4 flex max-w-2xl flex-wrap items-center gap-2 px-4 text-sm"
+        className="mt-4 flex flex-wrap items-center gap-2 px-4 text-sm"
         onSubmit={(event) => {
           event.preventDefault();
           void save(draft);
@@ -87,7 +87,7 @@ export default function GameTag({
         <button
           type="submit"
           disabled={saving}
-          className="min-h-11 rounded-md bg-[#2a6517] px-4 font-bold text-white disabled:opacity-50"
+          className="min-h-11 rounded-md bg-[#290806] px-4 font-bold text-white disabled:opacity-50"
         >
           {saving ? "Saving…" : "Save tag"}
         </button>
@@ -122,7 +122,7 @@ export default function GameTag({
   }
 
   return (
-    <div className="mx-auto mt-4 flex max-w-2xl flex-wrap items-center gap-2 px-4 text-sm">
+    <div className="mt-4 flex flex-wrap items-center gap-2 px-4 text-sm">
       {saved ? (
         <Link
           href={`/games?tag=${encodeURIComponent(saved)}`}

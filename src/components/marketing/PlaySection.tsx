@@ -6,10 +6,10 @@ export function PlaySection() {
   return (
     <Section ground="cream">
       <div className="grid items-center gap-10 md:grid-cols-2 md:gap-14">
-        <div className="order-2 rounded-xl border-[1.5px] border-borderWarm bg-surfaceRaised p-4 md:order-1">
+        <div className="order-2 -mx-4 md:order-1 md:mx-0">
           {/* The hero's phone shows round 4 being keyed in; this is the
               table right after it is saved. */}
-          <div className="mb-2 flex justify-between px-4 text-xs font-medium text-textMuted">
+          <div className="mb-2 flex justify-between px-5 text-xs font-semibold text-textMuted">
             <span>Standings</span>
             <span>after R4</span>
           </div>

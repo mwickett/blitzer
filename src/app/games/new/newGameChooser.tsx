@@ -245,7 +245,7 @@ export default function NewGameChooser({
   if (step === "colors" && validDraft) {
     return (
       <Card className="mx-auto shadow-md border-[#e6d7c3] max-w-md my-6">
-        <CardHeader className="bg-linear-to-r from-[#5a341f] to-[#8b5e3c] text-white rounded-t-lg">
+        <CardHeader className="bg-[#290806] text-[#fff7ea] rounded-t-lg">
           <CardTitle className="text-xl flex items-center gap-2">
             <PlayCircle className="h-5 w-5" />
             Choose Colors
@@ -264,7 +264,7 @@ export default function NewGameChooser({
 
   return (
     <Card className="mx-auto shadow-md border-[#e6d7c3] max-w-md my-6">
-      <CardHeader className="bg-linear-to-r from-[#5a341f] to-[#8b5e3c] text-white rounded-t-lg">
+      <CardHeader className="bg-[#290806] text-[#fff7ea] rounded-t-lg">
         <CardTitle className="text-xl flex items-center gap-2">
           <PlayCircle className="h-5 w-5" />
           Create New Game
@@ -535,7 +535,7 @@ export default function NewGameChooser({
       </CardContent>
       <CardFooter className="bg-[#f7f2e9] border-t border-[#e6d7c3] p-4 flex justify-end">
         <Button
-          className="bg-[#2a6517] hover:bg-[#1d4a10] text-white font-medium px-6 h-10"
+          className="bg-[#290806] hover:bg-[#3d1a0a] text-[#fff7ea] font-medium px-6 h-10"
           // `type` has to stay on the URL: the page routes on it, and without
           // it the step lands back on the game-type chooser instead of colors.
           onClick={() => router.push("/games/new?type=circle&step=colors")}

@@ -25,7 +25,7 @@ export default async function CircleStandingsPage() {
       <YearInBlitzBanner scope="circle" />
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Circle standings</h1>
+          <h1 className="font-display text-3xl font-bold tracking-[-0.02em] text-brandAccent">Circle standings</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             All-time results for games in your active Circle. Pickup and legacy
             games stay on your personal dashboard.

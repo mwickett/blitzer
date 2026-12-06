@@ -16,11 +16,16 @@ export const FACTS = [
 
 export function FactsRow({ className }: { className?: string }) {
   return (
-    <ul className={cn("flex flex-wrap gap-2", className)}>
+    <ul
+      className={cn(
+        "flex flex-wrap gap-x-2 gap-y-1 text-sm font-semibold text-textMuted",
+        className,
+      )}
+    >
       {FACTS.map((fact) => (
         <li
           key={fact}
-          className="rounded-full border-[1.5px] border-borderWarm bg-surfaceRaised px-3 py-1 text-[13px] font-semibold text-brandAccent"
+          className="after:ml-2 after:content-['·'] last:after:content-none"
         >
           {fact}
         </li>

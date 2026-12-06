@@ -30,7 +30,7 @@ export function StoryPromptForm({ initialPrompt }: { initialPrompt: string | nul
 
   return (
     <section aria-labelledby="story-style-heading" className="space-y-3">
-      <h2 id="story-style-heading" className="text-xl font-semibold">Your game story style</h2>
+      <h2 id="story-style-heading" className="font-display text-2xl font-bold text-brandAccent">Your game story style</h2>
       <p className="text-muted-foreground">
         When a game ends, your email tells its story. Describe how you&apos;d like yours told and
         you&apos;ll get your own version. Leave it blank for the standard story.

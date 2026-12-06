@@ -1,6 +1,9 @@
 "use client";
 
-import { ScoreEntryCard } from "@/components/scoring/ScoreEntryCard";
+import {
+  ScoreEntryCard,
+  ScoreEntryColumns,
+} from "@/components/scoring/ScoreEntryCard";
 import {
   DEMO_PLAYERS,
   DEMO_SCORES_BY_ROUND,
@@ -34,7 +37,11 @@ export function ScoreEntryPreview() {
     // for nothing, so the whole preview is pulled out of the tab order and
     // the accessibility tree.
     <div inert>
+      <div className="mb-2 px-1 font-display text-2xl font-bold tracking-[-0.02em] text-brandAccent">
+        Round {DEMO_ROUNDS_PLAYED}
+      </div>
       <div className="space-y-2">
+        <ScoreEntryColumns />
         {shown.map((player) => {
           const cumulative = DEMO_SCORES_BY_ROUND[player.id];
           const scoreBeforeRound = cumulative[DEMO_ROUNDS_PLAYED - 2];

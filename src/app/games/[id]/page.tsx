@@ -171,7 +171,7 @@ export default async function GameView(props: GameViewProps) {
   const showStory = isFinished && llmEnabled;
 
   return (
-    <section className="py-6">
+    <section className="mx-auto w-full max-w-3xl py-6">
       {game.winThreshold !== 75 && (
         <p className="text-center text-sm text-muted-foreground mb-2">
           Playing to {game.winThreshold} points

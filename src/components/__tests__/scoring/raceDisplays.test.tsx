@@ -49,9 +49,9 @@ describe("Standings", () => {
         players={[player("a", "Ana", 20), player("b", "Ben", 50), player("c", "Cy", 20), player("d", "Dee", -4)]}
       />,
     );
-    const rows = screen.getAllByText(/away$/).map((away) => away.closest(".flex.items-center.justify-between") as HTMLElement);
+    const rows = screen.getAllByText(/away$/).map((away) => away.closest("[data-standing]") as HTMLElement);
     const summary = rows.map((row) => row.textContent);
-    expect(summary).toEqual(["1Ben5025 away", "2Ana2055 away", "2Cy2055 away", "4Dee-479 away"]);
+    expect(summary).toEqual(["1BBen5025 away", "2AAna2055 away", "2CCy2055 away", "4DDee-479 away"]);
   });
 });
 

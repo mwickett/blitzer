@@ -71,7 +71,7 @@ export function CircleRecordBook({ records }: { records: CircleRecord[] }) {
 
   return (
     <div className="space-y-3">
-      <h2 className="text-lg font-semibold">Record book</h2>
+      <h2 className="font-display text-xl font-bold text-brandAccent">Record book</h2>
       <p className="text-sm text-muted-foreground">
         All-time bests and worsts from your Circle games. The first game to set
         a record keeps it until someone beats it.
