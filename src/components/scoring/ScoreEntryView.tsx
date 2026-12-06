@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { ScoreEntryCard } from "./ScoreEntryCard";
+import { ScoreEntryCard, ScoreEntryColumns } from "./ScoreEntryCard";
 import { FloatingCTA } from "./FloatingCTA";
 import { RoundHeader } from "./RoundHeader";
 import { RaceTrack } from "./RaceTrack";
@@ -63,9 +63,10 @@ export function ScoreEntryView({
       </div>
       <fieldset
         disabled={isSaving}
-        className="px-4 pt-2 pb-2 space-y-2.5 max-w-[540px]"
+        className="mx-auto min-w-0 max-w-[540px] space-y-2.5 px-4 pt-2 pb-2"
       >
         <legend className="sr-only">Round {draft.roundNumber} scores</legend>
+        <ScoreEntryColumns mode={draft.mode} />
         {draft.players.map((player) => (
           <ScoreEntryCard
             key={player.id}
@@ -89,7 +90,7 @@ export function ScoreEntryView({
           type="button"
           disabled={isSaving}
           onClick={onCancel}
-          className="mx-4 my-2 underline"
+          className="press mx-4 my-2 min-h-11 rounded-xl px-3 text-sm font-semibold text-[#8b5e3c] underline underline-offset-4"
         >
           Discard draft
         </button>

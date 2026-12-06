@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Check, Send } from "lucide-react";
 import { usePostHog } from "posthog-js/react";
+import { PlayerMark } from "./PlayerMark";
 import { type PlayerWithScore } from "./types";
 
 interface GuestInvitesProps {
@@ -87,17 +88,17 @@ export function GuestInvites({ gameId, guests, winnerId }: GuestInvitesProps) {
           return (
             <li
               key={guest.id}
-              className="flex items-center justify-between gap-2 py-2 px-3 bg-white border-[1.5px] border-[#e6d7c3] rounded-lg"
-              style={{ borderLeftWidth: "5px", borderLeftColor: guest.color }}
+              className="flex items-center gap-3 py-2 px-3 bg-white border-[1.5px] border-[#e6d7c3] rounded-xl"
             >
-              <span className="text-sm font-semibold text-[#290806] truncate">
+              <PlayerMark name={guest.name} color={guest.color} size="sm" />
+              <span className="min-w-0 flex-1 text-sm font-semibold text-[#290806] truncate">
                 {guest.name}
               </span>
               <button
                 type="button"
                 onClick={() => invite(guest)}
                 aria-label={`Invite ${guest.name} to Blitzer`}
-                className="shrink-0 inline-flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-bold bg-[#290806] text-white hover:bg-[#3d1a0a] transition-colors cursor-pointer"
+                className="press shrink-0 inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-xl text-sm font-bold bg-[#290806] text-[#fff7ea] hover:bg-[#3d1a0a] transition-colors cursor-pointer"
               >
                 {state === "sent" || state === "copied" ? (
                   <Check className="h-3.5 w-3.5" aria-hidden />

@@ -96,7 +96,7 @@ export function CircleHeadToHeadList({
 
   return (
     <div className="space-y-3">
-      <h2 className="text-lg font-semibold">Head-to-head</h2>
+      <h2 className="font-display text-xl font-bold text-brandAccent">Head-to-head</h2>
       <p className="text-sm text-muted-foreground">
         Completed Circle games where both players were in the roster. Ranked by
         shared games played.
