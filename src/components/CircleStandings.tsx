@@ -64,7 +64,7 @@ export function CircleStandingsTable({
             </th>
           </tr>
         </thead>
-        <tbody className="tabular-nums text-[#290806]">
+        <tbody className="whitespace-nowrap tabular-nums text-[#290806]">
           {standings.map((row, index) => (
             <tr key={row.playerId} className="border-t border-[#efe3d0]">
               <td className="py-3 pl-3.5 pr-1 font-display text-base font-semibold text-[#8b5e3c]">
@@ -79,7 +79,7 @@ export function CircleStandingsTable({
                     size="sm"
                   />
                   <div className="min-w-0">
-                    <div className="font-bold [overflow-wrap:anywhere]">
+                    <div className="whitespace-normal font-bold [overflow-wrap:anywhere]">
                       {row.displayName}
                       {row.playerKind === "guest" && (
                         <span className="ml-1.5 text-xs font-normal text-[#8b5e3c]">
@@ -87,7 +87,7 @@ export function CircleStandingsTable({
                         </span>
                       )}
                     </div>
-                    <div className="text-xs text-[#8b5e3c]">
+                    <div className="whitespace-normal text-xs text-[#8b5e3c]">
                       {row.totalRounds}{" "}
                       {row.totalRounds === 1 ? "round" : "rounds"} ·{" "}
                       {row.totalBlitzes} blitz
