@@ -17,6 +17,9 @@ if (typeof window !== "undefined") {
     save_campaign_params: false,
     save_referrer: false,
     loaded: (client) => {
+      // Previews share the production project; tag events so insights can
+      // filter to production. Vercel exposes NEXT_PUBLIC_VERCEL_ENV.
+      client.register({ environment: process.env.NEXT_PUBLIC_VERCEL_ENV ?? "development" });
       for (const key of ["$initial_person_info", "$initial_referrer_info", "$initial_campaign_params"]) {
         client.unregister(key);
       }

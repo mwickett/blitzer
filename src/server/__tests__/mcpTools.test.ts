@@ -265,11 +265,20 @@ describe("getCircleSummary", () => {
 
 describe("recordRound", () => {
   it("maps spoken names to the roster and saves through writeRound", async () => {
-    jest.mocked(writeRound).mockResolvedValue({
-      ok: true,
+    const saved = {
+      ok: true as const,
       round: {} as never,
+      write: {
+        kind: "created" as const,
+        gameId: "g1",
+        gameKind: "CIRCLE",
+        roundNumber: 1,
+        playerCount: 3,
+        entryMode: "cards" as const,
+      },
       transition: null,
-    });
+    };
+    jest.mocked(writeRound).mockResolvedValue(saved);
     await recordRound(caller, { game_id: "g1", round_number: 1, scores: roundOne });
 
     expect(writeRound).toHaveBeenCalledWith(
@@ -286,9 +295,10 @@ describe("recordRound", () => {
         ],
       },
     );
-    expect(followUpRoundWrite).toHaveBeenCalledWith(null, {
+    expect(followUpRoundWrite).toHaveBeenCalledWith(saved, {
       clerkUserId: "clerk_mike",
       posthog,
+      source: "mcp",
     });
   });
 
@@ -357,7 +367,19 @@ describe("correctRound", () => {
     jest.mocked(getGameById).mockResolvedValue(
       game({ rounds: [{ id: "r1", round: 1, revision: 2, scores: [] }] as never }),
     );
-    jest.mocked(writeRound).mockResolvedValue({ ok: true, round: {} as never, transition: null });
+    jest.mocked(writeRound).mockResolvedValue({
+      ok: true,
+      round: {} as never,
+      write: {
+        kind: "corrected",
+        gameId: "g1",
+        gameKind: "CIRCLE",
+        roundNumber: 1,
+        playerCount: 3,
+        entryMode: "cards",
+      },
+      transition: null,
+    });
     await correctRound(caller, {
       game_id: "g1",
       round_number: 1,

@@ -6,30 +6,66 @@ import { sendGameCompleteEmail, EMAIL_INTER_SEND_DELAY_MS } from "../email";
 import { isFeatureEnabledForUser } from "@/featureFlags";
 import { tellGameStory, tellPersonalGameStory } from "../ai/gameStory";
 import { getGameById } from "../queries/games";
-import type { RoundTransition } from "./writeRound";
+import type { RoundTransition, RoundWrite } from "./writeRound";
 
 const PERSONAL_STORY_TIMEOUT_MS = 15_000;
 
+/** Where a round write came from: the scoring screen or an agent over MCP. */
+export type RoundWriteSource = "app" | "mcp";
+
 /**
  * What follows a committed round write, wherever it came from (the scoring
- * screen or the MCP server): completion analytics, and on a finish the
- * completion emails and stories, all after the response.
+ * screen or the MCP server): round and completion analytics, and on a finish
+ * the completion emails and stories, all after the response.
  */
 export function followUpRoundWrite(
-  transition: RoundTransition | null,
+  { write, transition }: { write: RoundWrite; transition: RoundTransition | null },
   {
     clerkUserId: userId,
     posthog,
-  }: { clerkUserId: string; posthog: Pick<PostHog, "captureImmediate"> },
+    source,
+  }: {
+    clerkUserId: string;
+    posthog: Pick<PostHog, "captureImmediate">;
+    source: RoundWriteSource;
+  },
 ) {
-  if (transition) {
+  // Retries that change nothing aren't new rounds or corrections.
+  if (write.kind !== "unchanged") {
     captureServerEvent(posthog, {
       distinctId: userId,
-      event:
-        transition.kind === "finished"
-          ? "update_game_as_finished"
-          : "game_reopened_after_edit",
-      properties: { game_id: transition.gameId },
+      event: write.kind === "created" ? "round_recorded" : "round_corrected",
+      properties: {
+        game_id: write.gameId,
+        game_kind: write.gameKind.toLowerCase(),
+        round_number: write.roundNumber,
+        player_count: write.playerCount,
+        entry_mode: write.entryMode,
+        source,
+      },
+    });
+  }
+  if (transition) {
+    const finished = transition.kind === "finished";
+    captureServerEvent(posthog, {
+      distinctId: userId,
+      event: finished ? "update_game_as_finished" : "game_reopened_after_edit",
+      properties: {
+        game_id: transition.gameId,
+        game_kind: transition.gameKind.toLowerCase(),
+        source,
+        round_count: transition.roundCount,
+        ...(finished
+          ? {
+              player_count: transition.players.length,
+              guest_count: transition.players.filter((player) => player.guestId)
+                .length,
+              duration_minutes: Math.round(
+                (Date.now() - transition.startedAt.getTime()) / 60_000,
+              ),
+            }
+          : {}),
+      },
     });
   }
   if (transition?.kind === "finished") {

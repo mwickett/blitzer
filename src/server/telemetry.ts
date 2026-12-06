@@ -1,6 +1,14 @@
 import { after } from "next/server";
 import type { PostHog } from "posthog-node";
 
+/**
+ * Previews and local servers share the production PostHog project; every
+ * server event says where it came from so insights can filter to production.
+ */
+export function analyticsEnvironment() {
+  return process.env.VERCEL_ENV ?? "development";
+}
+
 /** Delivery belongs to Next's background task, never the score transaction. */
 export function captureServerEvent(
   client: Pick<PostHog, "captureImmediate">,
@@ -9,7 +17,10 @@ export function captureServerEvent(
   try {
     after(async () => {
       try {
-        await client.captureImmediate(event);
+        await client.captureImmediate({
+          ...event,
+          properties: { ...event.properties, environment: analyticsEnvironment() },
+        });
       } catch {
         console.warn("Analytics delivery failed", { event: event.event });
       }
