@@ -1,15 +1,16 @@
 // src/components/scoring/GameColorStep.tsx
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ColorPicker } from "./ColorPicker";
 import { DeckPicker } from "./DeckPicker";
 import type { DeckId } from "@/lib/scoring/decks";
 import { useGameColors, type ColorStepPlayer } from "./useGameColors";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { PlayerMark } from "./PlayerMark";
 import { Button } from "@/components/ui/button";
 import { PlayCircle, ArrowLeft } from "lucide-react";
 import { ACCENT_COLORS } from "@/lib/scoring/colors";
+import { playerMarkLabels } from "@/lib/scoring/playerMarks";
 
 interface GameColorStepProps {
   players: ColorStepPlayer[];
@@ -30,9 +31,12 @@ export function GameColorStep({ players, onConfirm, onBack }: GameColorStepProps
   const [isPending, setIsPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
-  const allowDuplicateColors = players.length > ACCENT_COLORS.length;
+  const marks = useMemo(() => {
+    const labels = playerMarkLabels(players.map((p) => p.name));
+    return Object.fromEntries(players.map((p, i) => [p.id, labels[i]]));
+  }, [players]);
+  const allowTakenColors = players.length >= ACCENT_COLORS.length;
 
-  const getInitials = (name: string) => name.substring(0, 2).toUpperCase();
   const handleConfirm = async () => {
     if (submitting.current) return;
     submitting.current = true;
@@ -69,15 +73,12 @@ export function GameColorStep({ players, onConfirm, onBack }: GameColorStepProps
               className="bg-white border-[1.5px] border-[#e6d7c3] rounded-xl p-3"
             >
               <div className="flex items-center gap-2 mb-2">
-                <Avatar className="h-7 w-7">
-                  {player.avatarUrl ? (
-                    <AvatarImage src={player.avatarUrl} alt={player.name} />
-                  ) : (
-                    <AvatarFallback className="bg-[#f0e6d2] text-[#2a0e02] text-xs">
-                      {getInitials(player.name)}
-                    </AvatarFallback>
-                  )}
-                </Avatar>
+                <PlayerMark
+                  name={player.name}
+                  color={colors[player.id] ?? ACCENT_COLORS[0].value}
+                  label={marks[player.id]}
+                  size="sm"
+                />
                 <span className="text-sm font-semibold text-[#290806]">
                   {player.name}
                 </span>
@@ -97,7 +98,7 @@ export function GameColorStep({ players, onConfirm, onBack }: GameColorStepProps
                 value={colors[player.id] ?? null}
                 onChange={(color) => updateColor(player.id, color)}
                 usedColors={usedByOthers}
-                allowDuplicateColors={allowDuplicateColors}
+                allowTakenColors={allowTakenColors}
               />
 
               <div className="mt-2">

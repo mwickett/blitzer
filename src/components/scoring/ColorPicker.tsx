@@ -6,18 +6,19 @@ export function ColorPicker({
   value,
   onChange,
   usedColors = [],
-  allowDuplicateColors = false,
+  allowTakenColors = false,
 }: {
   value: string | null;
   onChange: (color: string) => void;
   usedColors?: string[];
-  allowDuplicateColors?: boolean;
+  /** A full table has no free colour, so a taken one is picked by swapping. */
+  allowTakenColors?: boolean;
 }) {
   return (
     <div className="flex gap-2 flex-wrap">
       {ACCENT_COLORS.map((c) => {
         const isUsed =
-          !allowDuplicateColors &&
+          !allowTakenColors &&
           usedColors.includes(c.value) &&
           c.value !== value;
         const isSelected = value === c.value;

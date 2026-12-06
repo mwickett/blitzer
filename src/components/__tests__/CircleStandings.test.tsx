@@ -10,6 +10,7 @@ const standing = (
 ): CircleStandingRow => ({
   playerKind: "user",
   avatarUrl: null,
+  accentColor: null,
   gamesPlayed: 2,
   winCount: 1,
   lossCount: 1,
@@ -54,7 +55,7 @@ describe("CircleStandingsTable", () => {
 
     expect(screen.getByText("alice")).toBeInTheDocument();
     expect(screen.getByText("Patio Guest")).toBeInTheDocument();
-    expect(screen.getByText("Guest")).toBeInTheDocument();
+    expect(screen.getByText("guest")).toBeInTheDocument();
     expect(screen.getByText("100%")).toBeInTheDocument();
     expect(screen.getAllByText("0.250")).toHaveLength(2);
   });

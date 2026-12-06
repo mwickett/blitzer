@@ -1,3 +1,8 @@
+import {
+  assignColorsToPlayers,
+  resolvePlayerColor,
+} from "@/lib/scoring/colors";
+import { playerMarkLabels } from "@/lib/scoring/playerMarks";
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import prisma from "@/server/db/db";
 import { isLobbyExpired, LOBBY_MAX_AGE_MS } from "@/lib/lobbies";
@@ -28,9 +33,11 @@ const gameListSelect = {
   _count: { select: { rounds: true } },
   players: {
     select: {
+      id: true,
       userId: true,
       guestId: true,
-      user: { select: { username: true } },
+      accentColor: true,
+      user: { select: { username: true, accentColor: true } },
       guestUser: { select: { name: true } },
     },
     orderBy: { id: "asc" },
@@ -115,9 +122,25 @@ function readCursor(value?: string): { id: string; createdAt: Date } | null {
 }
 
 function toListItem(game: Row, now: Date): GameListItem {
-  const players = game.players.map((player) => ({
+  const colors = assignColorsToPlayers(
+    game.players.map((player) => ({
+      id: player.id,
+      resolvedColor: resolvePlayerColor({
+        gameColor: player.accentColor,
+        userDefault: player.user?.accentColor ?? null,
+      }),
+    })),
+  );
+  const names = game.players.map(
+    (player) =>
+      player.user?.username ?? player.guestUser?.name ?? "Unknown player",
+  );
+  const marks = playerMarkLabels(names);
+  const players = game.players.map((player, index) => ({
     key: player.userId ? `user:${player.userId}` : `guest:${player.guestId}`,
-    name: player.user?.username ?? player.guestUser?.name ?? "Unknown player",
+    name: names[index],
+    color: colors[player.id],
+    mark: marks[index],
   }));
   const winner = game.players.find(
     (player) =>

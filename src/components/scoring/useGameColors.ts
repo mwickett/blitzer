@@ -2,7 +2,7 @@
 "use client";
 
 import { useState, useCallback } from "react";
-import { ACCENT_COLORS, assignColorsToPlayers } from "@/lib/scoring/colors";
+import { assignColorsToPlayers } from "@/lib/scoring/colors";
 import { resolveColorCascade } from "@/lib/scoring/colorCascade";
 import type { DeckId } from "@/lib/scoring/decks";
 
@@ -17,7 +17,6 @@ export interface ColorStepPlayer {
 }
 
 export function useGameColors(players: ColorStepPlayer[]) {
-  const allowDuplicateColors = players.length > ACCENT_COLORS.length;
   const [colors, setColors] = useState<Record<string, string>>(() => {
     const inputs = players.map((p) => ({
       id: p.id,
@@ -27,12 +26,8 @@ export function useGameColors(players: ColorStepPlayer[]) {
   });
 
   const updateColor = useCallback((playerId: string, newColor: string) => {
-    setColors((prev) =>
-      allowDuplicateColors
-        ? { ...prev, [playerId]: newColor }
-        : resolveColorCascade(prev, playerId, newColor)
-    );
-  }, [allowDuplicateColors]);
+    setColors((prev) => resolveColorCascade(prev, playerId, newColor));
+  }, []);
 
   return { colors, updateColor };
 }

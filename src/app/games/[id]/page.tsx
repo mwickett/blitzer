@@ -15,6 +15,7 @@ import {
   resolvePlayerColor,
   assignColorsToPlayers,
 } from "@/lib/scoring/colors";
+import { playerMarkLabels } from "@/lib/scoring/playerMarks";
 import { auth } from "@clerk/nextjs/server";
 import type { Metadata } from "next";
 import { cache, Suspense } from "react";
@@ -121,7 +122,8 @@ export default async function GameView(props: GameViewProps) {
 
   // Build PlayerWithScore array for the new scoring shell
   // DisplayScores.id is the participant's userId or guestId (stable ID from gameLogic.ts)
-  const scoringPlayers = displayScores.map((ds) => {
+  const marks = playerMarkLabels(displayScores.map((ds) => ds.username));
+  const scoringPlayers = displayScores.map((ds, index) => {
     const gamePlayer = game.players.find(
       (p) => p.userId === ds.id || p.guestId === ds.id,
     );
@@ -130,6 +132,7 @@ export default async function GameView(props: GameViewProps) {
       name: ds.username,
       color:
         colorAssignments[gamePlayer?.id ?? ds.id] ?? ACCENT_COLORS[0].value,
+      mark: marks[index],
       isGuest: ds.isGuest,
       userId: gamePlayer?.userId ?? undefined,
       guestId: gamePlayer?.guestId ?? undefined,

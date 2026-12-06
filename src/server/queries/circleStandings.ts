@@ -10,6 +10,8 @@ export type CircleStandingRow = {
   playerKind: "user" | "guest";
   displayName: string;
   avatarUrl: string | null;
+  /** The player's saved colour (a guest's latest game colour), if any. */
+  accentColor: string | null;
   gamesPlayed: number;
   winCount: number;
   lossCount: number;
@@ -42,6 +44,7 @@ type GameAggRow = {
   playerKind: string;
   displayName: string | null;
   avatarUrl: string | null;
+  accentColor?: string | null;
   gamesPlayed: bigint | number;
   winCount: bigint | number;
   lossCount: bigint | number;
@@ -97,6 +100,11 @@ export async function getCircleStandingsForOrg(
         CASE WHEN p."userId" IS NOT NULL THEN 'user' ELSE 'guest' END AS "playerKind",
         COALESCE(u.username, gu.name) AS "displayName",
         u."avatarUrl" AS "avatarUrl",
+        COALESCE(
+          MAX(u.accent_color),
+          (ARRAY_AGG(p.accent_color ORDER BY g.created_at DESC)
+            FILTER (WHERE p.accent_color IS NOT NULL))[1]
+        ) AS "accentColor",
         COUNT(*) FILTER (WHERE g.started_at IS NOT NULL) AS "gamesPlayed",
         COUNT(*) FILTER (
           WHERE g.started_at IS NOT NULL
@@ -219,6 +227,7 @@ export async function getCircleStandingsForOrg(
         playerKind: row.playerKind === "guest" ? "guest" : "user",
         displayName: row.displayName ?? "Unknown player",
         avatarUrl: row.avatarUrl,
+        accentColor: row.accentColor ?? null,
         gamesPlayed,
         winCount,
         lossCount,

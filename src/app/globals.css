@@ -111,7 +111,7 @@
   ::before,
   ::backdrop,
   ::file-selector-button {
-    border-color: var(--color-gray-200, currentcolor);
+    border-color: var(--color-borderWarm, currentcolor);
   }
 
   /* Tailwind CSS v3 preflight defaults that v4 changed */
@@ -260,24 +260,26 @@
     --popover: 0 0% 100%;
     --popover-foreground: 240 10% 3.9%;
 
-    --primary: 240 5.9% 10%;
-    --primary-foreground: 0 0% 98%;
+    /* Shared UI tokens in the deck-card palette: maroon ink, cream fills,
+       warm rules (the same hexes the scoring UI uses). */
+    --primary: 3 75% 9%;
+    --primary-foreground: 37 100% 96%;
 
-    --secondary: 240 4.8% 95.9%;
-    --secondary-foreground: 240 5.9% 10%;
+    --secondary: 38 52% 93%;
+    --secondary-foreground: 3 75% 9%;
 
-    --muted: 240 4.8% 95.9%;
-    --muted-foreground: 240 3.8% 46.1%;
+    --muted: 38 52% 93%;
+    --muted-foreground: 26 40% 39%;
 
-    --accent: 240 4.8% 95.9%;
-    --accent-foreground: 240 5.9% 10%;
+    --accent: 38 52% 93%;
+    --accent-foreground: 3 75% 9%;
 
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 0 0% 98%;
 
-    --border: 240 5.9% 90%;
-    --input: 240 5.9% 90%;
-    --ring: 240 10% 3.9%;
+    --border: 34 41% 83%;
+    --input: 34 41% 83%;
+    --ring: 3 75% 9%;
 
     --radius: 0.5rem;
 

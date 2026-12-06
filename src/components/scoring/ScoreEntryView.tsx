@@ -72,6 +72,7 @@ export function ScoreEntryView({
             key={player.id}
             name={player.name}
             color={player.color}
+            mark={player.mark}
             score={player.score}
             entry={draft.entries[player.id]}
             status={getEntryStatus(draft.entries[player.id], draft.mode)}

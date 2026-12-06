@@ -113,7 +113,12 @@ export function GameOverView({
 
       {/* Winner card */}
       <div className="mx-4 mt-4 mb-3 flex flex-col items-center rounded-2xl border-[1.5px] border-[#e6d7c3] bg-white p-5 text-center">
-        <PlayerMark name={winner.name} color={winner.color} size="lg" />
+        <PlayerMark
+          name={winner.name}
+          color={winner.color}
+          label={winner.mark}
+          size="lg"
+        />
         <div className="mt-3 text-xs font-bold uppercase tracking-[0.08em] text-[#8b5e3c]">
           Winner
         </div>
@@ -172,7 +177,11 @@ export function GameOverView({
             <span className="w-3.5 shrink-0 font-display text-base font-semibold text-[#8b5e3c]">
               {i + 1}
             </span>
-            <PlayerMark name={player.name} color={player.color} />
+            <PlayerMark
+              name={player.name}
+              color={player.color}
+              label={player.mark}
+            />
             <div className="min-w-0 flex-1">
               <div className="[overflow-wrap:anywhere] text-base font-bold leading-tight text-[#290806]">
                 {player.name}

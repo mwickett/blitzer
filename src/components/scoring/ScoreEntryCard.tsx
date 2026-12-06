@@ -9,6 +9,8 @@ import { GAME_RULES } from "@/lib/validation/gameRules";
 interface ScoreEntryCardProps {
   name: string;
   color: string;
+  /** Deck-card letters when the game needs two to tell players apart. */
+  mark?: string;
   score: number;
   entry: PlayerEntry;
   status: EntryStatus;
@@ -148,6 +150,7 @@ export function ScoreEntryColumns({ mode = "cards" }: { mode?: EntryMode }) {
 export function ScoreEntryCard({
   name,
   color,
+  mark,
   score,
   entry,
   status,
@@ -160,7 +163,7 @@ export function ScoreEntryCard({
     <div
       className="relative bg-white border-[1.5px] border-[#e6d7c3] rounded-2xl p-3 flex items-center gap-3"
     >
-      <PlayerMark name={name} color={color} />
+      <PlayerMark name={name} color={color} label={mark} />
       <div className="min-w-16 flex-1">
         <div className="text-base font-bold leading-tight text-[#290806] [overflow-wrap:anywhere]">
           {name}

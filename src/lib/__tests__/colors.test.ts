@@ -5,12 +5,14 @@ import {
   resolvePlayerColor,
   assignColorsToPlayers,
 } from "../scoring/colors";
+import { GAME_RULES } from "../validation/gameRules";
 
-const [blue, red, yellow, green, copper, rosewood] = ACCENT_COLORS;
+const [blue, red, yellow, green, copper, rosewood, plum, charcoal] =
+  ACCENT_COLORS;
 
 describe("ACCENT_COLORS", () => {
-  it("defines exactly 6 colors", () => {
-    expect(ACCENT_COLORS).toHaveLength(6);
+  it("has a colour for every seat in the largest game", () => {
+    expect(ACCENT_COLORS).toHaveLength(GAME_RULES.MAX_PLAYERS);
   });
 
   it("each color has a lowercase hex value and label", () => {
@@ -29,8 +31,13 @@ describe("ACCENT_COLORS", () => {
     ]);
   });
 
-  it("keeps two brand-warm extras beyond the deck colours", () => {
-    expect([copper.label, rosewood.label]).toEqual(["Copper", "Rosewood"]);
+  it("keeps brand-warm extras beyond the deck colours", () => {
+    expect([copper, rosewood, plum, charcoal].map((c) => c.label)).toEqual([
+      "Copper",
+      "Rosewood",
+      "Plum",
+      "Charcoal",
+    ]);
   });
 
   it("meets WCAG AA contrast as score text on brand cream", () => {
@@ -111,14 +118,25 @@ describe("assignColorsToPlayers", () => {
     expect(result["2"]).toBe(blue.value);
   });
 
-  it("wraps after the six-colour palette for 7+ players", () => {
-    const players = Array.from({ length: 7 }, (_, i) => ({
+  it("gives every player in an 8-player game a different colour", () => {
+    const players = Array.from({ length: 8 }, (_, i) => ({
       id: String(i + 1),
       resolvedColor: null,
     }));
     const result = assignColorsToPlayers(players);
     expect(result["1"]).toBe(blue.value);
-    expect(result["4"]).toBe(green.value);
-    expect(result["7"]).toBe(blue.value);
+    expect(result["8"]).toBe(charcoal.value);
+    expect(new Set(Object.values(result)).size).toBe(8);
+  });
+
+  it("moves a colour repeated by an older 7-player game to a free one", () => {
+    const stored = [blue, red, yellow, green, copper, rosewood, blue];
+    const players = stored.map((c, i) => ({
+      id: String(i + 1),
+      resolvedColor: c.value,
+    }));
+    const result = assignColorsToPlayers(players);
+    expect(result["1"]).toBe(blue.value);
+    expect(result["7"]).toBe(plum.value);
   });
 });

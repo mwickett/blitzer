@@ -177,7 +177,7 @@ describe("Queries", () => {
       const args = (prisma.game.findMany as jest.Mock).mock.calls[0][0];
       expect(args.include).toBeUndefined();
       expect(args.select.players.select.user).toEqual({
-        select: { username: true },
+        select: { username: true, accentColor: true },
       });
       expect(result.games).toEqual([]);
     });
