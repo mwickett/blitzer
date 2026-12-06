@@ -40,7 +40,7 @@ The following metrics are captured for each LLM interaction:
 - **$ai_input** - The input prompt sent to the model
 - **$ai_input_tokens** - Number of tokens in the input
 - **$ai_latency** - Time taken for the model to respond
-- **$ai_model** - Model name (e.g., "gpt-3.5-turbo")
+- **$ai_model** - Model name (e.g., "gpt-6-luna")
 - **$ai_model_parameters** - Any parameters used (temperature, etc.)
 - **$ai_output_choices** - The generated responses
 - **$ai_output_tokens** - Number of tokens in the output

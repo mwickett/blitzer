@@ -27,7 +27,7 @@ flowchart LR
   Clerk["Clerk<br/>users · Circles (orgs)"]
   PostHog["PostHog<br/>analytics · flags · LLM traces"]
   Resend["Resend<br/>email"]
-  OpenAI["OpenAI<br/>gpt-3.5-turbo"]
+  OpenAI["OpenAI<br/>gpt-6-luna"]
   Sentry["Sentry<br/>errors"]
 
   Pages --> Proxy --> Queries --> DB
