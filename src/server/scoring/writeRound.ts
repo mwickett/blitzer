@@ -85,6 +85,7 @@ export async function writeRound(
       return {
         ok: true as const,
         round: existing,
+        write: describeWrite("unchanged", game, existing, command.scores),
         transition: await reconcileCompletion(tx, game),
       };
     }
@@ -165,9 +166,37 @@ export async function writeRound(
       ? game.rounds.map((saved) => (saved.id === round.id ? round : saved))
       : [...game.rounds, round];
     const transition = await reconcileCompletion(tx, { ...game, rounds });
-    return { ok: true as const, round, transition };
+    const write = describeWrite(
+      command.kind === "create" ? "created" : "corrected",
+      game,
+      round,
+      command.scores,
+    );
+    return { ok: true as const, round, write, transition };
   });
 }
+
+/** Counts and categories about a committed write, for analytics only. */
+function describeWrite(
+  kind: "created" | "corrected" | "unchanged",
+  game: { id: string; kind: string },
+  round: { round: number },
+  scores: { typedScore?: number | null }[],
+) {
+  return {
+    kind,
+    gameId: game.id,
+    gameKind: game.kind,
+    roundNumber: round.round,
+    playerCount: scores.length,
+    entryMode: scores.some((score) => score.typedScore != null)
+      ? ("total" as const)
+      : ("cards" as const),
+  };
+}
+
+/** What a successful round write did, for the follow-up layer. */
+export type RoundWrite = ReturnType<typeof describeWrite>;
 
 async function reconcileCompletion(
   tx: Prisma.TransactionClient,
@@ -193,8 +222,11 @@ async function reconcileCompletion(
     ? {
         kind: isFinished ? ("finished" as const) : ("reopened" as const),
         gameId: game.id,
+        gameKind: game.kind,
         winnerId: completion.winnerId,
         players: game.players,
+        roundCount: game.rounds.length,
+        startedAt: game.startedAt ?? game.createdAt,
       }
     : null;
   return transition;

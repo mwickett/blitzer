@@ -20,7 +20,7 @@ async function submit(input: unknown) {
   // Send the updated game page back with this response, so the scorer's
   // screen catches up without a second request.
   refresh();
-  followUpRoundWrite(result.transition, { clerkUserId: userId, posthog });
+  followUpRoundWrite(result, { clerkUserId: userId, posthog, source: "app" });
   return { ok: true as const, round: result.round };
 }
 

@@ -421,9 +421,10 @@ async function saveRound(
     command,
   );
   if (!result.ok) throw new ToolError(roundRefusal(result.reason, result.message, command.kind));
-  followUpRoundWrite(result.transition, {
+  followUpRoundWrite(result, {
     clerkUserId: caller.clerkUserId,
     posthog: caller.posthog,
+    source: "mcp",
   });
   const updated = await getGameById(game.id);
   if (!updated) throw new ToolError("The round was saved but the game could not be loaded.");

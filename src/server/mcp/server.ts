@@ -4,6 +4,7 @@ import { isClerkAuthInfo } from "@clerk/mcp-tools/next";
 import type { McpServer } from "@modelcontextprotocol/server";
 import posthogClient from "@/app/posthog";
 import { captureServerEvent } from "@/server/telemetry";
+import { describeMcpClient, describeMcpTarget } from "./analytics";
 import { AccountDeactivatedError } from "@/server/users/deactivate";
 import { GAME_RULES } from "@/lib/validation/gameRules";
 import {
@@ -35,7 +36,10 @@ export const MCP_INSTRUCTIONS = `Blitzer keeps score for Dutch Blitz. You act as
 - get_my_badges says what's earned and what's close; get_game_story tells a finished game's story; get_year_in_blitz recaps a year for you or your Circle.`;
 
 type ToolContext = {
-  http?: { authInfo?: Parameters<typeof isClerkAuthInfo>[0] };
+  http?: {
+    authInfo?: Parameters<typeof isClerkAuthInfo>[0];
+    req?: Request;
+  };
 };
 
 function textResult(value: unknown, isError = false) {
@@ -49,9 +53,10 @@ function textResult(value: unknown, isError = false) {
  * Runs a tool as the token's player. Refusals come back as readable tool
  * errors; anything unexpected is reported and answered generically.
  */
-function asPlayer<I>(
+function asPlayerWith<I>(
   name: string,
   run: (caller: McpCaller, input: I) => Promise<unknown>,
+  clientInfoName: () => string | undefined = () => undefined,
 ) {
   return async (input: I, ctx: ToolContext) => {
     const authInfo = ctx.http?.authInfo;
@@ -59,15 +64,21 @@ function asPlayer<I>(
       return textResult({ error: "Sign in to Blitzer first." }, true);
     const posthog = posthogClient();
     const clerkUserId = authInfo.extra.userId;
+    const startedAt = Date.now();
     let ok = false;
+    let errorKind: "refused" | "failed" | undefined;
+    let result: unknown;
     try {
       const caller = await resolveMcpCaller(clerkUserId, posthog);
-      const result = await run(caller, input);
+      result = await run(caller, input);
       ok = true;
       return textResult(result);
     } catch (error) {
-      if (error instanceof ToolError || error instanceof AccountDeactivatedError)
+      if (error instanceof ToolError || error instanceof AccountDeactivatedError) {
+        errorKind = "refused";
         return textResult({ error: error.message }, true);
+      }
+      errorKind = "failed";
       console.error(`MCP tool ${name} failed`, error);
       Sentry.captureException(error, { tags: { mcp_tool: name } });
       return textResult(
@@ -78,7 +89,18 @@ function asPlayer<I>(
       captureServerEvent(posthog, {
         distinctId: clerkUserId,
         event: "mcp_tool_called",
-        properties: { tool: name, ok },
+        properties: {
+          tool: name,
+          ok,
+          ...(errorKind ? { error_kind: errorKind } : {}),
+          duration_ms: Date.now() - startedAt,
+          ...describeMcpClient({
+            clientInfoName: clientInfoName(),
+            userAgent: ctx.http?.req?.headers.get("user-agent"),
+          }),
+          ...(authInfo.clientId ? { oauth_client_id: authInfo.clientId } : {}),
+          ...describeMcpTarget(input, result),
+        },
       });
     }
   };
@@ -141,6 +163,14 @@ const correctionInput = roundInput.extend({
 });
 
 export function registerBlitzerTools(server: McpServer) {
+  // The client's own name from the initialize handshake, when this server
+  // instance saw it; the User-Agent covers stateless requests.
+  const clientInfoName = () => server.server.getClientVersion()?.name;
+  const asPlayer = <I>(
+    name: string,
+    run: (caller: McpCaller, input: I) => Promise<unknown>,
+  ) => asPlayerWith(name, run, clientInfoName);
+
   server.registerTool(
     "list_circles",
     {
