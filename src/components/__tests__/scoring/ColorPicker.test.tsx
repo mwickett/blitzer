@@ -17,7 +17,7 @@ describe("ColorPicker", () => {
     ).toBeDisabled();
   });
 
-  it("allows selecting an already-used color when duplicates are allowed", () => {
+  it("allows picking a taken color when the table is full", () => {
     const onChange = jest.fn();
 
     render(
@@ -25,7 +25,7 @@ describe("ColorPicker", () => {
         value={null}
         onChange={onChange}
         usedColors={[ACCENT_COLORS[0].value]}
-        allowDuplicateColors
+        allowTakenColors
       />
     );
 

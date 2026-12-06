@@ -90,7 +90,12 @@ export function GuestInvites({ gameId, guests, winnerId }: GuestInvitesProps) {
               key={guest.id}
               className="flex items-center gap-3 py-2 px-3 bg-white border-[1.5px] border-[#e6d7c3] rounded-xl"
             >
-              <PlayerMark name={guest.name} color={guest.color} size="sm" />
+              <PlayerMark
+                name={guest.name}
+                color={guest.color}
+                label={guest.mark}
+                size="sm"
+              />
               <span className="min-w-0 flex-1 text-sm font-semibold text-[#290806] truncate">
                 {guest.name}
               </span>

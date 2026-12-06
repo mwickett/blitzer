@@ -14,6 +14,8 @@ export interface ScoringPlayer {
   id: string;
   name: string;
   color: string;
+  /** Deck-card letters, unique within the game (playerMarkLabels). */
+  mark?: string;
   isGuest: boolean;
   userId?: string;
   guestId?: string;

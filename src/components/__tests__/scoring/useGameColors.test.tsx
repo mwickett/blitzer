@@ -51,14 +51,19 @@ describe("useGameColors", () => {
     expect(screen.getByTestId("p4")).toHaveTextContent(ACCENT_COLORS[0].value);
   });
 
-  it("allows duplicate colors for eight-player expansion games", () => {
+  it("gives all eight players their own colour, swapping on conflict", () => {
     render(<GameColorsHarness players={buildPlayers(8)} />);
+
+    const shown = () =>
+      buildPlayers(8).map((p) => screen.getByTestId(p.id).textContent);
+    expect(new Set(shown()).size).toBe(8);
 
     fireEvent.click(
       screen.getByRole("button", { name: "Set last player blue" })
     );
 
-    expect(screen.getByTestId("p1")).toHaveTextContent(ACCENT_COLORS[0].value);
     expect(screen.getByTestId("p8")).toHaveTextContent(ACCENT_COLORS[0].value);
+    expect(screen.getByTestId("p1")).toHaveTextContent(ACCENT_COLORS[7].value);
+    expect(new Set(shown()).size).toBe(8);
   });
 });

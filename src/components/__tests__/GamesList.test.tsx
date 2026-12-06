@@ -25,7 +25,7 @@ const page: GameListPage = {
       status: "active",
       startedAt: "2026-01-02T12:00:00Z",
       roundCount: 5,
-      players: [player],
+      players: [{ ...player, color: "#356f9f", mark: "P" }],
       winnerName: null,
       note: "Grandma blitzed three rounds in a row",
       tag: "Cottage",

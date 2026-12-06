@@ -1,7 +1,8 @@
 import { ACCENT_COLORS } from "../scoring/colors";
 import { resolveColorCascade } from "../scoring/colorCascade";
 
-const [blue, red, yellow, green, copper, rosewood] = ACCENT_COLORS;
+const [blue, red, yellow, green, copper, rosewood, plum, charcoal] =
+  ACCENT_COLORS;
 
 describe("resolveColorCascade", () => {
   it("sets the chosen color for the target player", () => {
@@ -47,7 +48,7 @@ describe("resolveColorCascade", () => {
     expect(result.c).toBe(yellow.value);
   });
 
-  it("falls back to freed color when palette is exhausted (7+ players)", () => {
+  it("swaps with the freed color when every palette color is taken", () => {
     const colors = {
       a: blue.value,
       b: red.value,
@@ -55,7 +56,8 @@ describe("resolveColorCascade", () => {
       d: green.value,
       e: copper.value,
       f: rosewood.value,
-      g: blue.value, // wrapped — already a duplicate
+      g: plum.value,
+      h: charcoal.value,
     };
     // a takes red from b — no free palette slot, b gets a's old color (blue)
     const result = resolveColorCascade(colors, "a", red.value);

@@ -1,3 +1,4 @@
+import { PlayerMark } from "../PlayerMark";
 import { type PlayerWithScore } from "../types";
 
 interface RoundMvpsCardProps {
@@ -88,17 +89,20 @@ export function RoundMvpsCard({
               <span className="text-[11px] text-[#8b5e3c] font-medium">
                 R{round + 1}
               </span>
-              <span className="flex h-7 items-center -space-x-1.5">
-                {ids.map((id) => (
-                  <span
-                    key={id}
-                    className="h-6 w-6 rounded-full border-2 border-white flex items-center justify-center text-[11px] font-bold text-white"
-                    style={{ backgroundColor: byId.get(id)?.color }}
-                    aria-hidden="true"
-                  >
-                    {byId.get(id)?.name.charAt(0).toUpperCase()}
-                  </span>
-                ))}
+              <span className="flex h-8 items-center -space-x-2">
+                {ids.map((id) => {
+                  const player = byId.get(id);
+                  return player ? (
+                    <PlayerMark
+                      key={id}
+                      name={player.name}
+                      color={player.color}
+                      label={player.mark}
+                      size="sm"
+                      className="ring-2 ring-white"
+                    />
+                  ) : null;
+                })}
               </span>
             </li>
           );
