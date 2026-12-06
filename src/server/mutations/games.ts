@@ -19,6 +19,7 @@ export async function createGame(
     id: string;
     username?: string;
     isGuest?: boolean;
+    returningGuest?: boolean;
     accentColor?: string;
     deck?: DeckId | null;
   }[],

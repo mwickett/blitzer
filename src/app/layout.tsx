@@ -25,8 +25,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   interactiveWidget: "resizes-content",
-  // The app has no dark theme; match the white header bar.
-  themeColor: "#ffffff",
+  // The app has no dark theme; match the cream header bar.
+  themeColor: "#fff7ea",
   colorScheme: "light",
 };
 
@@ -36,6 +36,8 @@ export const metadata: Metadata = {
     : new URL(`http://localhost:3000`),
   title: "Blitzer",
   description: "Scores and statistics for Dutch Blitz",
+  // Added to an iPhone's home screen, Blitzer opens without Safari's bars.
+  appleWebApp: { capable: true, title: "Blitzer", statusBarStyle: "default" },
   openGraph: {
     type: "website",
     locale: "en_US",
@@ -91,9 +93,8 @@ export default async function RootLayout({
                 <PostHogPageView />
               </ClerkProvider>
             </Suspense>
-            <NavBar>
+            <NavBar footer={<Footer />}>
               {children}
-              <Footer />
               <Analytics />
             </NavBar>
           </body>
