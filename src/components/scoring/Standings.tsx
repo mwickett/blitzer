@@ -37,7 +37,11 @@ export function Standings({ players, winThreshold }: StandingsProps) {
               <span className="w-3.5 shrink-0 font-display text-base font-semibold text-[#8b5e3c]">
                 {ranks[i]}
               </span>
-              <PlayerMark name={player.name} color={player.color} />
+              <PlayerMark
+                name={player.name}
+                color={player.color}
+                label={player.mark}
+              />
               <div className="min-w-0 flex-1">
                 <div className="[overflow-wrap:anywhere] text-base font-bold leading-tight text-[#290806]">
                   {player.name}

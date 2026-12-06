@@ -10,6 +10,9 @@ import { cn } from "@/lib/utils";
 import { DeckIcon } from "@/components/scoring/DeckIcon";
 import { deckLabel } from "@/lib/scoring/decks";
 import { BadgeShelf } from "@/components/BadgeShelf";
+import { PlayerMark } from "@/components/scoring/PlayerMark";
+import { assignColorsToPlayers } from "@/lib/scoring/colors";
+import { playerMarkLabels } from "@/lib/scoring/playerMarks";
 
 // The chart library loads after the page is usable; its box keeps the size.
 const RecentScoresChart = dynamic(() => import("./RecentScoresChart"), {
@@ -201,9 +204,16 @@ function RivalsCard({ stats }: { stats: DashboardStats }) {
   if (!stats.rivals.length) {
     return <EmptyNote>Finish a game with friends or family to start a rivalry.</EmptyNote>;
   }
+  const colors = assignColorsToPlayers(
+    stats.rivals.map((rival) => ({
+      id: rival.playerId,
+      resolvedColor: rival.accentColor,
+    })),
+  );
+  const marks = playerMarkLabels(stats.rivals.map((rival) => rival.name));
   return (
     <ul className="divide-y divide-borderWarm/60">
-      {stats.rivals.map((rival) => {
+      {stats.rivals.map((rival, index) => {
         const verdict =
           rival.myWins > rival.theirWins
             ? "You lead"
@@ -216,14 +226,12 @@ function RivalsCard({ stats }: { stats: DashboardStats }) {
               href={`/stats/vs/${rival.playerId}`}
               className="flex items-center gap-3 py-2"
             >
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surfaceSubtle text-sm font-bold text-brandAccent">
-                {rival.avatarUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={rival.avatarUrl} alt="" className="h-full w-full object-cover" />
-                ) : (
-                  rival.name.slice(0, 1).toUpperCase()
-                )}
-              </div>
+              <PlayerMark
+                name={rival.name}
+                color={colors[rival.playerId]}
+                label={marks[index]}
+                imageUrl={rival.avatarUrl}
+              />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-semibold text-brandAccent">
                   {rival.name}

@@ -1,8 +1,12 @@
 import Link from "next/link";
 import Form from "next/form";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { PlayerMark } from "@/components/scoring/PlayerMark";
 import { gameListHref, type GameListPage } from "@/lib/gameList";
+
+/** Small square-cornered label for a game's status, kind and tag. */
+const TAG =
+  "inline-flex items-center rounded-md border border-[#e6d7c3] px-2 py-0.5 text-xs font-semibold text-[#290806]";
 
 const statusLabels = {
   lobby: "Waiting in lobby",
@@ -56,7 +60,7 @@ export default function GameList({
       <Form
         action={basePath}
         key={JSON.stringify(filters)}
-        className="mb-6 space-y-4 rounded-lg border p-4"
+        className="mb-6 space-y-4 rounded-2xl border-[1.5px] border-[#e6d7c3] bg-[#fffdf8] p-4"
       >
         <div className="flex flex-wrap items-end gap-3">
           <label
@@ -68,7 +72,7 @@ export default function GameList({
               id="game-status"
               name="status"
               defaultValue={filters.status}
-              className="h-10 rounded-md border bg-background px-3 text-base font-normal sm:text-sm"
+              className="h-10 rounded-md border border-[#e6d7c3] bg-white px-3 text-base font-normal sm:text-sm"
             >
               <option value="all">All games</option>
               {Object.entries(statusLabels)
@@ -92,7 +96,7 @@ export default function GameList({
               defaultValue={filters.tag}
               maxLength={24}
               placeholder="Any tag"
-              className="h-10 w-36 rounded-md border bg-background px-3 text-base font-normal sm:text-sm"
+              className="h-10 w-36 rounded-md border border-[#e6d7c3] bg-white px-3 text-base font-normal sm:text-sm"
             />
           </label>
           <Button type="submit">Apply filters</Button>
@@ -121,7 +125,7 @@ export default function GameList({
                   defaultValue={filters.search}
                   maxLength={100}
                   placeholder="Player name"
-                  className="h-10 rounded-md border bg-background px-3 text-base sm:text-sm"
+                  className="h-10 rounded-md border border-[#e6d7c3] bg-white px-3 text-base sm:text-sm"
                 />
               </label>
               <Button type="submit" variant="outline">
@@ -182,41 +186,49 @@ export default function GameList({
           {games.map((game) => (
             <li
               key={game.id}
-              className="grid gap-4 rounded-lg border p-4 md:grid-cols-[1fr_2fr_1fr_auto] md:items-center"
+              className="grid gap-4 rounded-2xl border-[1.5px] border-[#e6d7c3] bg-white p-4 md:grid-cols-[1fr_2fr_1fr_auto] md:items-center"
             >
-              <div className="flex flex-wrap gap-1">
-                <Badge
-                  variant={
+              <div className="flex flex-wrap gap-1.5">
+                <span
+                  className={`${TAG} ${
                     game.status === "completed"
-                      ? "success"
+                      ? "border-transparent bg-[#290806] text-[#fff7ea]"
                       : game.status === "expired"
-                        ? "outline"
-                        : "secondary"
-                  }
+                        ? "text-[#8b5e3c]"
+                        : "bg-[#f1e6d4]"
+                  }`}
                 >
                   {statusLabels[game.status]}
-                </Badge>
+                </span>
                 {game.kind === "PICKUP" && game.startedAt && (
-                  <Badge variant="outline">Pickup</Badge>
+                  <span className={TAG}>Pickup</span>
                 )}
                 {game.tag && (
-                  <Badge variant="outline" className="max-w-full">
+                  <span className={`${TAG} max-w-full`}>
                     <span aria-hidden="true">🏷️&nbsp;</span>
                     <span className="sr-only">Tag: </span>
                     <span className="wrap-break-word">{game.tag}</span>
-                  </Badge>
+                  </span>
                 )}
               </div>
               <div className="min-w-0 space-y-2">
-                <div className="flex flex-wrap gap-1" aria-label="Players">
+                <div
+                  className="flex flex-wrap gap-x-3 gap-y-2"
+                  aria-label="Players"
+                >
                   {game.players.map((player) => (
-                    <Badge
+                    <span
                       key={player.key}
-                      variant="outline"
-                      className="max-w-full wrap-break-word"
+                      className="flex min-w-0 max-w-full items-center gap-1.5 text-sm font-semibold text-[#290806]"
                     >
-                      {player.name}
-                    </Badge>
+                      <PlayerMark
+                        name={player.name}
+                        color={player.color}
+                        label={player.mark}
+                        size="sm"
+                      />
+                      <span className="wrap-break-word">{player.name}</span>
+                    </span>
                   ))}
                 </div>
                 {game.winnerName && (

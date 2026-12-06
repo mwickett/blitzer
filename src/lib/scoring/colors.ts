@@ -9,9 +9,10 @@
  * photo sample under neutral light (#273); they intentionally replace the
  * cool Tailwind 500s that clashed with the warm brand palette.
  *
- * Copper and Rosewood are brand-warm extras so 5–6 player games still get
- * distinct colours before the palette wraps at 7+ (MAX_PLAYERS is 8).
- * Historical games keep whatever hex was stored at creation time.
+ * Copper, Rosewood, Plum and Charcoal are brand-warm extras so every seat
+ * in an 8-player game (MAX_PLAYERS) gets its own colour. Historical games
+ * keep whatever hex was stored at creation time; the game page re-runs
+ * assignColorsToPlayers, which moves a repeated stored colour to a free one.
  */
 export const ACCENT_COLORS = [
   { value: "#356f9f", label: "Blue" },
@@ -20,6 +21,8 @@ export const ACCENT_COLORS = [
   { value: "#2f7a45", label: "Green" },
   { value: "#b85320", label: "Copper" },
   { value: "#9b4d5a", label: "Rosewood" },
+  { value: "#6b4f8f", label: "Plum" },
+  { value: "#4f4640", label: "Charcoal" },
 ] as const;
 
 /** Brand cream background behind score text (Standings, score cards). */
@@ -64,7 +67,7 @@ export function assignColorsToPlayers(
         assigned[player.id] = availableColors[colorIndex];
         usedColors.add(availableColors[colorIndex]);
       } else {
-        // Palette exhausted (7+ players) — wrap around to reuse colors
+        // Palette exhausted (more players than colours) — wrap around
         assigned[player.id] = allColors[colorIndex % allColors.length];
       }
       colorIndex++;

@@ -14,6 +14,8 @@ export type GameListSearchParams = Record<
   string | string[] | undefined
 >;
 export type GamePlayerOption = { key: string; name: string };
+/** A seat in a listed game, with its deck card colour and letters. */
+export type GameListPlayer = GamePlayerOption & { color: string; mark: string };
 export type GameListFilters = {
   status: GameStatusFilter;
   players: string[];
@@ -28,7 +30,7 @@ export type GameListItem = {
   status: Exclude<GameStatusFilter, "all">;
   startedAt: string | null;
   roundCount: number;
-  players: GamePlayerOption[];
+  players: GameListPlayer[];
   winnerName: string | null;
   note: string | null;
   tag: string | null;

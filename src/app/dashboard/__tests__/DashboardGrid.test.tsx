@@ -39,7 +39,7 @@ const stats: DashboardStats = {
   ],
   streaks: { current: { kind: "win", length: 3 }, bestWin: 3 },
   rivals: [
-    { playerId: "u2", kind: "user", name: "Dad", avatarUrl: null, gamesTogether: 4, myWins: 3, theirWins: 1 },
+    { playerId: "u2", kind: "user", name: "Dad", avatarUrl: null, accentColor: null, gamesTogether: 4, myWins: 3, theirWins: 1 },
   ],
   moments: [
     { key: "comeback", emoji: "🎢", title: "Biggest comeback", headline: "Down 31, still won", detail: "Oct 2, 2026", gameId: "g3" },

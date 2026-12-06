@@ -139,6 +139,8 @@ export type Rival = {
   kind: "user" | "guest";
   name: string;
   avatarUrl: string | null;
+  /** Their saved colour (a guest's latest game colour), if any. */
+  accentColor: string | null;
   gamesTogether: number;
   myWins: number;
   theirWins: number;
@@ -259,6 +261,7 @@ export async function getRivalsForUser(
     kind: string;
     name: string | null;
     avatarUrl: string | null;
+    accentColor?: string | null;
     gamesTogether: number | bigint;
     myWins: number | bigint;
     theirWins: number | bigint;
@@ -274,6 +277,11 @@ export async function getRivalsForUser(
       CASE WHEN p."userId" IS NOT NULL THEN 'user' ELSE 'guest' END AS kind,
       MAX(COALESCE(u.username, gu.name)) AS name,
       MAX(u."avatarUrl") AS "avatarUrl",
+      COALESCE(
+        MAX(u.accent_color),
+        (ARRAY_AGG(p.accent_color ORDER BY decided.id DESC)
+          FILTER (WHERE p.accent_color IS NOT NULL))[1]
+      ) AS "accentColor",
       COUNT(*) AS "gamesTogether",
       COUNT(*) FILTER (WHERE decided."winnerId" = ${userId}) AS "myWins",
       COUNT(*) FILTER (WHERE decided."winnerId" = COALESCE(p."userId", p."guestId")) AS "theirWins"
@@ -292,6 +300,7 @@ export async function getRivalsForUser(
     kind: row.kind === "guest" ? "guest" : "user",
     name: row.name ?? "Unknown player",
     avatarUrl: row.avatarUrl,
+    accentColor: row.accentColor ?? null,
     gamesTogether: Number(row.gamesTogether),
     myWins: Number(row.myWins),
     theirWins: Number(row.theirWins),

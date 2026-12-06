@@ -76,7 +76,7 @@ export default function PlayerHighlights({ highlights }: { highlights: Highlight
                 key={index}
                 title={result === "W" ? "Win" : "Loss"}
                 className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
-                  result === "W" ? "bg-green-600 text-white" : "bg-muted text-muted-foreground"
+                  result === "W" ? "bg-[#290806] text-[#fff7ea]" : "bg-muted text-muted-foreground"
                 }`}
               >
                 {result}
