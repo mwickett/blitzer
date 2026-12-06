@@ -47,7 +47,8 @@ const page: GameListPage = {
 
 it("renders each game once, with the actual start date and filter-preserving pagination", () => {
   render(<GameList page={page} />);
-  const list = screen.getByRole("list", { name: "Games" });
+  // Games sit under the month they started in.
+  const list = screen.getByRole("list", { name: "Games, January 2026" });
   expect(within(list).getAllByRole("listitem")).toHaveLength(1);
   expect(within(list).getAllByRole("link")).toHaveLength(1);
   expect(within(list).getByText("Jan 2, 2026")).toBeInTheDocument();
@@ -65,6 +66,34 @@ it("renders each game once, with the actual start date and filter-preserving pag
   );
 });
 
+it("groups games by month, newest group first, and names who won", () => {
+  render(
+    <GameList
+      page={{
+        ...page,
+        games: [
+          {
+            ...page.games[0],
+            id: "game-3",
+            status: "completed",
+            startedAt: "2026-02-10T12:00:00Z",
+            winnerName: "Player One",
+          },
+          { ...page.games[0], id: "game-2", startedAt: "2026-01-20T12:00:00Z" },
+          page.games[0],
+        ],
+      }}
+    />,
+  );
+  const lists = screen.getAllByRole("list", { name: /^Games, / });
+  expect(lists.map((list) => list.getAttribute("aria-label"))).toEqual([
+    "Games, February 2026",
+    "Games, January 2026",
+  ]);
+  expect(within(lists[0]).getByText("Player One won")).toBeInTheDocument();
+  expect(within(lists[1]).getAllByRole("listitem")).toHaveLength(2);
+});
+
 it("submits status and every selected player while clearing the old cursor", () => {
   const { container } = render(<GameList page={page} />);
   expect(screen.getByRole("combobox", { name: "Game status" })).toHaveValue(
@@ -80,7 +109,7 @@ it("submits status and every selected player while clearing the old cursor", () 
 
 it("shows each game's tag and keeps the tag filter in links", () => {
   render(<GameList page={page} />);
-  const list = screen.getByRole("list", { name: "Games" });
+  const list = screen.getByRole("list", { name: "Games, January 2026" });
   expect(within(list).getByText("Cottage")).toBeInTheDocument();
   expect(gameListHref("/games", page.filters)).toContain("tag=cottage");
   expect(parseGameListFilters({ tag: "  stoned   again " }).tag).toBe(
@@ -98,7 +127,7 @@ it("shows unstarted and expired lobbies explicitly", () => {
       }}
     />,
   );
-  const list = screen.getByRole("list", { name: "Games" });
+  const list = screen.getByRole("list", { name: "Games, Not started" });
   expect(within(list).getByText("Not started")).toBeInTheDocument();
   expect(within(list).getByText("Expired lobby")).toBeInTheDocument();
 });

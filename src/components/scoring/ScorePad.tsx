@@ -134,6 +134,15 @@ export function ScorePad({
   );
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
   const saveButton = useRef<HTMLButtonElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+
+  // A saved round opens with no box selected, so nothing is overwritten by
+  // accident. Bring the focus into the pad anyway: it covers the page, and
+  // the keyboard and screen reader should be where the eyes are.
+  const startsEmptyHanded = useRef(cursor.index === null);
+  useEffect(() => {
+    if (startsEmptyHanded.current) form.current?.focus({ preventScroll: true });
+  }, []);
 
   // Switching between cards and totals changes the boxes under the cursor.
   const [cursorMode, setCursorMode] = useState(mode);
@@ -236,8 +245,11 @@ export function ScorePad({
 
   return (
     <form
+      ref={form}
+      tabIndex={-1}
+      aria-labelledby={`${id}-title`}
       data-scoring-screen
-      className="view-enter fixed inset-0 z-[60] flex flex-col bg-brand pt-[env(safe-area-inset-top)]"
+      className="view-enter fixed inset-0 z-[60] flex flex-col bg-brand pt-[env(safe-area-inset-top)] outline-hidden"
       onSubmit={(event) => {
         event.preventDefault();
         if (canSave) onSubmit();
@@ -264,7 +276,10 @@ export function ScorePad({
           </Link>
         )}
         <div className="min-w-0 flex-1">
-          <h2 className="whitespace-nowrap font-display text-[22px] font-bold leading-[1.1] tracking-[-0.02em] text-brandAccent min-[370px]:text-[26px]">
+          <h2
+            id={`${id}-title`}
+            className="whitespace-nowrap font-display text-[22px] font-bold leading-[1.1] tracking-[-0.02em] text-brandAccent min-[370px]:text-[26px]"
+          >
             {kicker && (
               <span className="eyebrow mb-0.5 block font-sans tracking-[0.08em] text-loss">
                 {kicker}{" "}
@@ -329,8 +344,14 @@ export function ScorePad({
                       isActive && "bg-[#fdf3df]",
                     )}
                   >
-                    <label
-                      htmlFor={`${id}-${playerFields[0].index}`}
+                    {/* Tapping the name starts that player's row. Not a
+                        label: each box already has its own. */}
+                    <div
+                      onClick={() =>
+                        inputs.current[playerFields[0].index]?.focus({
+                          preventScroll: true,
+                        })
+                      }
                       className="flex min-w-0 flex-1 items-center gap-2.5"
                     >
                       <PlayerMark
@@ -377,7 +398,7 @@ export function ScorePad({
                           </span>
                         )}
                       </span>
-                    </label>
+                    </div>
 
                     {playerFields.map(({ at, index }) => {
                       const value = entry[at.field];

@@ -90,9 +90,10 @@ describe("BlitzPileCard", () => {
         blitzByRound={{ a: [0, 3], b: [8, 0], c: [2, null] }}
       />,
     );
-    expect(screen.getByLabelText("Alice, round 1: blitzed")).toHaveTextContent(
-      "⚡",
-    );
+    // A blitz is the drawn bolt, not a number.
+    const blitzed = screen.getByLabelText("Alice, round 1: blitzed");
+    expect(blitzed.querySelector("svg")).not.toBeNull();
+    expect(blitzed).toHaveTextContent("");
     expect(screen.getByLabelText("Bob, round 1: 8 left")).toHaveTextContent(
       "8",
     );

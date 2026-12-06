@@ -104,14 +104,16 @@ describe.each([
     });
     fireEvent.click(screen.getByRole("button", { name: "Edit round 2" }));
 
-    expect(screen.getByText("Edit Round 2")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Editing Round 2" }),
+    ).toBeInTheDocument();
     expect(
       screen
         .getAllByRole("textbox")
         .map((input) => (input as HTMLInputElement).value),
     ).toEqual(["5", "10", "0", "20"]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(updateRoundScores).toHaveBeenCalledWith(
         "game-1",
@@ -147,7 +149,7 @@ describe.each([
     );
 
     expect(screen.getAllByRole("textbox")[1]).toHaveValue("19");
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(updateRoundScores).toHaveBeenCalledWith(
         "game-1",

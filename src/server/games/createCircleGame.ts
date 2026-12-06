@@ -45,10 +45,14 @@ export async function createCircleGame(
     .filter((u) => u.isGuest && u.returningGuest)
     .map((u) => u.id);
 
-  // A returning guest keeps their row, so it must be one of this Circle's.
+  // A returning guest keeps their row, so it must be one who has already
+  // played in this Circle: the same test the setup screen offers them by.
   if (returningGuestIds.length > 0) {
     const known = await prisma.guestUser.count({
-      where: { id: { in: returningGuestIds }, organizationId: orgId },
+      where: {
+        id: { in: returningGuestIds },
+        games: { some: { game: { organizationId: orgId, kind: "CIRCLE" } } },
+      },
     });
     if (known !== returningGuestIds.length) {
       return {

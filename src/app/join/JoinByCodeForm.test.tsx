@@ -11,7 +11,7 @@ describe("JoinByCodeForm", () => {
     const user = userEvent.setup();
     render(<JoinByCodeForm />);
 
-    const input = screen.getByPlaceholderText("Lobby code");
+    const input = screen.getByRole("textbox", { name: "Lobby code" });
     const submit = screen.getByRole("button", { name: "Join game" });
     expect(submit).toBeDisabled();
 

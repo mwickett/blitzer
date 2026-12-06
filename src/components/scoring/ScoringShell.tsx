@@ -297,7 +297,10 @@ function ScoringSession({
                       const entry = draft.entries[player.id];
                       return (
                         <tr key={player.id}>
-                          <th scope="row" className="wrap-break-word p-2 text-left">
+                          <th
+                            scope="row"
+                            className="wrap-break-word p-2 text-left"
+                          >
                             {player.name}
                           </th>
                           <td className="p-2 text-center">
@@ -389,52 +392,61 @@ function ScoringSession({
         />
       )}
 
-      {!showEntry &&
-        (isFinished && winner ? (
-          <fieldset className="min-w-0" disabled={isSaving || awaitingRefresh}>
-            <GameOverView
-              gameId={gameId}
-              winner={winner}
+      {/* A saved round opens over the page; the page behind it sits out. */}
+      {!showEntry && (
+        <div inert={draft?.round ? true : undefined}>
+          {isFinished && winner ? (
+            <fieldset
+              className="min-w-0"
+              disabled={isSaving || awaitingRefresh}
+            >
+              <GameOverView
+                gameId={gameId}
+                winner={winner}
+                players={effectivePlayers}
+                stats={gameStats}
+                rounds={effectiveRounds}
+                winThreshold={winThreshold}
+                onEditRound={editEnabled}
+                canEdit={canEdit && !draft}
+                canRematch={canRematch}
+                share={share}
+                spotlight={spotlight}
+                extras={extras}
+                onRematch={async () => {
+                  const id = await cloneGame(gameId);
+                  router.push(`/games/${id}`);
+                }}
+                onBackToGames={() => router.push("/games")}
+              />
+            </fieldset>
+          ) : (
+            <BetweenRoundsView
+              extras={extras}
+              recapGameId={recapEnabled ? gameId : undefined}
               players={effectivePlayers}
-              stats={gameStats}
               rounds={effectiveRounds}
               winThreshold={winThreshold}
+              nextRoundNumber={
+                awaitingRefresh
+                  ? effectiveRounds.length + 1
+                  : currentRoundNumber
+              }
+              canEdit={canEdit}
               onEditRound={editEnabled}
-              canEdit={canEdit && !draft}
-              canRematch={canRematch}
-              share={share}
-              spotlight={spotlight}
-              extras={extras}
-              onRematch={async () => {
-                const id = await cloneGame(gameId);
-                router.push(`/games/${id}`);
+              showNextRound={!draft}
+              disabled={isSaving || awaitingRefresh}
+              onEnterScores={() => {
+                if (!awaitingRefresh && !isSaving)
+                  session.open(
+                    newRoundDraft(players, currentRoundNumber, preferredMode),
+                  );
               }}
-              onBackToGames={() => router.push("/games")}
+              predictionProfiles={predictionProfiles}
             />
-          </fieldset>
-        ) : (
-          <BetweenRoundsView
-            extras={extras}
-            recapGameId={recapEnabled ? gameId : undefined}
-            players={effectivePlayers}
-            rounds={effectiveRounds}
-            winThreshold={winThreshold}
-            nextRoundNumber={
-              awaitingRefresh ? effectiveRounds.length + 1 : currentRoundNumber
-            }
-            canEdit={canEdit}
-            onEditRound={editEnabled}
-            showNextRound={!draft}
-            disabled={isSaving || awaitingRefresh}
-            onEnterScores={() => {
-              if (!awaitingRefresh && !isSaving)
-                session.open(
-                  newRoundDraft(players, currentRoundNumber, preferredMode),
-                );
-            }}
-            predictionProfiles={predictionProfiles}
-          />
-        ))}
+          )}
+        </div>
+      )}
     </>
   );
 }
