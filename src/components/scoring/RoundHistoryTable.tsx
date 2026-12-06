@@ -3,12 +3,14 @@
 import { useSyncExternalStore } from "react";
 import { Calculator, Pencil } from "lucide-react";
 import { usePostHog } from "posthog-js/react";
+import { cn } from "@/lib/utils";
 import { type PlayerWithScore, type RoundData } from "./types";
 import {
   calculateRoundScore,
   GAME_RULES,
   hasBreakdown,
 } from "@/lib/validation/gameRules";
+import { PlayerMark } from "./PlayerMark";
 import { findPlayerScore } from "./utils";
 
 interface RoundHistoryTableProps {
@@ -56,6 +58,15 @@ function writeShowMath(value: boolean) {
   showMathListeners.forEach((listener) => listener());
 }
 
+const ROUND_COLUMN = 52;
+/** Room a column needs once "20 played − 5×2" sits under each score. */
+const MATH_COLUMN = 60;
+
+/**
+ * Every round in one sheet. The columns are the players' cards, so a full
+ * table of eight fits a phone without scrolling sideways; only the math
+ * view, which needs wider columns, scrolls on a crowded table.
+ */
 export function RoundHistoryTable({
   players,
   rounds,
@@ -80,77 +91,129 @@ export function RoundHistoryTable({
     }
   };
 
+  const showNames = players.length <= 5;
+
   return (
-    <div className="mx-4 space-y-2">
+    <section className="mx-4">
+      <div className="mb-1 flex items-center justify-between gap-3">
+        <h3 className="font-display text-xl font-bold tracking-[-0.01em] text-brandAccent">
+          Round by round
+        </h3>
+        <button
+          type="button"
+          aria-pressed={showMath}
+          onClick={toggleShowMath}
+          className="press -mr-2 flex min-h-11 items-center gap-1.5 rounded-full px-2 text-[13px] font-semibold text-textMuted active:bg-well focus-visible:outline-2 focus-visible:outline-textMuted"
+        >
+          <Calculator aria-hidden className="h-4 w-4" />
+          {showMath ? "Hide the math" : "Show the math"}
+        </button>
+      </div>
       <div
         role="region"
         aria-label="Round scores"
         tabIndex={0}
-        className="overflow-x-auto rounded-xl border border-[#e6d7c3] bg-white focus-visible:outline-2 focus-visible:outline-[#8b5e3c]"
+        className="overflow-x-auto rounded-2xl border-[1.5px] border-borderWarm bg-white focus-visible:outline-2 focus-visible:outline-textMuted"
       >
         <table
-          className="w-full border-collapse text-sm"
-          style={{ minWidth: Math.max(320, (players.length + 1) * 96) }}
+          className="w-full table-fixed border-collapse text-sm"
+          style={
+            showMath
+              ? { minWidth: ROUND_COLUMN + players.length * MATH_COLUMN }
+              : undefined
+          }
         >
-          <caption className="p-3 text-left font-semibold text-[#8b5e3c]">
-            Round Scores{" "}
-            {onEditRound && (
-              <span className="font-normal">— choose a round to edit</span>
-            )}
+          <caption className="sr-only">
+            Round scores
+            {onEditRound && ". Choose a round to fix it."}
           </caption>
-          <thead className="bg-[#faf5ed]">
+          <colgroup>
+            <col style={{ width: ROUND_COLUMN }} />
+            {players.map((player) => (
+              <col key={player.id} />
+            ))}
+          </colgroup>
+          <thead>
             <tr>
-              <th scope="col" className="p-2 text-left">
-                Round
+              <th scope="col" className="sticky left-0 z-10 bg-white">
+                <span className="sr-only">Round</span>
               </th>
               {players.map((player) => (
                 <th
                   key={player.id}
                   scope="col"
-                  className="min-w-24 max-w-40 wrap-break-word p-2 text-center"
-                  style={{ color: player.color }}
+                  className="px-0.5 pt-3 pb-2 font-semibold"
                 >
-                  {player.name}
+                  <span className="flex flex-col items-center gap-1.5">
+                    <PlayerMark
+                      name={player.name}
+                      color={player.color}
+                      label={player.mark}
+                      size="sm"
+                    />
+                    <span
+                      className={cn(
+                        "block w-full truncate text-center text-[11px] leading-none text-textMuted",
+                        !showNames && "sr-only",
+                      )}
+                    >
+                      {player.name}
+                    </span>
+                  </span>
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {rounds.map((round, index) => (
-              <tr key={round.id} className="border-t border-[#f0e6d2]">
-                <th
-                  scope="row"
-                  className="sticky left-0 bg-white p-1 text-left"
-                >
-                  {onEditRound ? (
-                    <button
-                      type="button"
-                      id={roundEditButtonId(round.id)}
-                      aria-label={`Edit round ${index + 1}`}
-                      disabled={disabled}
-                      onClick={() => onEditRound(index)}
-                      className="press flex min-h-11 min-w-16 items-center justify-center gap-2 rounded-md p-2 hover:bg-[#faf5ed] active:bg-[#faf5ed] focus-visible:outline-2 focus-visible:outline-[#8b5e3c] disabled:opacity-50"
-                    >
-                      {index + 1}
-                      <Pencil aria-hidden className="h-4 w-4" />
-                    </button>
-                  ) : (
-                    <span className="block p-3">{index + 1}</span>
-                  )}
-                </th>
-                {players.map((player) => {
-                  const score = findPlayerScore(player, round.scores);
-                  const delta = score ? calculateRoundScore(score) : 0;
-                  return (
+            {rounds.map((round, index) => {
+              const deltas = players.map((player) => {
+                const score = findPlayerScore(player, round.scores);
+                return { score, delta: score ? calculateRoundScore(score) : 0 };
+              });
+              const best = Math.max(...deltas.map((cell) => cell.delta));
+              return (
+                <tr key={round.id} className="border-t border-borderSoft">
+                  <th
+                    scope="row"
+                    className="sticky left-0 z-10 bg-white p-0 text-left font-normal"
+                  >
+                    {onEditRound ? (
+                      <button
+                        type="button"
+                        id={roundEditButtonId(round.id)}
+                        aria-label={`Edit round ${index + 1}`}
+                        disabled={disabled}
+                        onClick={() => onEditRound(index)}
+                        className="press flex min-h-11 w-full items-center gap-1.5 pl-3.5 text-textMuted active:bg-well focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-textMuted disabled:opacity-50"
+                      >
+                        <span className="figure w-4 text-left text-[15px] text-brandAccent">
+                          {index + 1}
+                        </span>
+                        <Pencil aria-hidden className="h-3 w-3" />
+                      </button>
+                    ) : (
+                      <span className="figure flex min-h-11 items-center pl-3.5 text-[15px] text-brandAccent">
+                        {index + 1}
+                      </span>
+                    )}
+                  </th>
+                  {deltas.map(({ score, delta }, column) => (
                     <td
-                      key={player.id}
-                      className={`p-2 text-center ${delta < 0 ? "text-[#b91c1c]" : "text-[#290806]"}`}
+                      key={players[column].id}
+                      className={cn(
+                        "px-0.5 py-1.5 text-center align-middle tabular-nums",
+                        delta < 0
+                          ? "text-loss"
+                          : delta === best
+                            ? "font-bold text-brandAccent"
+                            : "text-textBody",
+                      )}
                     >
                       <span className="block">
-                        {delta > 0 ? `+${delta}` : delta}
+                        {delta > 0 ? `+${delta}` : `${delta}`.replace("-", "−")}
                       </span>
                       {showMath && score && (
-                        <span className="block whitespace-nowrap text-xs font-normal text-[#8b5e3c]">
+                        <span className="block text-[10px] font-normal leading-tight text-textMuted">
                           {hasBreakdown(score) ? (
                             <>
                               {score.totalCardsPlayed} played
@@ -163,36 +226,34 @@ export function RoundHistoryTable({
                         </span>
                       )}
                     </td>
-                  );
-                })}
-              </tr>
-            ))}
+                  ))}
+                </tr>
+              );
+            })}
           </tbody>
-          <tfoot className="border-t-2 border-[#e6d7c3] bg-[#faf5ed] font-bold">
-            <tr>
-              <th scope="row" className="p-3 text-left">
+          <tfoot>
+            <tr className="border-t-[1.5px] border-borderWarm bg-surfaceSubtle">
+              <th
+                scope="row"
+                className="eyebrow sticky left-0 z-10 bg-surfaceSubtle py-3 pl-3.5 text-left"
+              >
                 Total
               </th>
               {players.map((player) => (
-                <td key={player.id} className="p-2 text-center">
-                  {player.score}
+                <td
+                  key={player.id}
+                  className={cn(
+                    "figure px-0.5 py-3 text-center text-base",
+                    player.score < 0 ? "text-loss" : "text-brandAccent",
+                  )}
+                >
+                  {`${player.score}`.replace("-", "−")}
                 </td>
               ))}
             </tr>
           </tfoot>
         </table>
       </div>
-      <div className="flex justify-end">
-        <button
-          type="button"
-          aria-pressed={showMath}
-          onClick={toggleShowMath}
-          className="press flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-[#8b5e3c] hover:bg-[#faf5ed] active:bg-[#faf5ed] focus-visible:outline-2 focus-visible:outline-[#8b5e3c]"
-        >
-          <Calculator aria-hidden className="h-4 w-4" />
-          {showMath ? "Hide the math" : "Show the math"}
-        </button>
-      </div>
-    </div>
+    </section>
   );
 }

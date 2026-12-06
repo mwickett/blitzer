@@ -174,12 +174,7 @@ export default async function GameView(props: GameViewProps) {
   const showStory = isFinished && llmEnabled;
 
   return (
-    <section className="mx-auto w-full max-w-3xl py-6">
-      {game.winThreshold !== 75 && (
-        <p className="text-center text-sm text-muted-foreground mb-2">
-          Playing to {game.winThreshold} points
-        </p>
-      )}
+    <section className="mx-auto w-full max-w-3xl pt-4 pb-6">
       <ScoringShell
         gameId={game.id}
         currentRoundNumber={currentRoundNumber}
@@ -194,6 +189,16 @@ export default async function GameView(props: GameViewProps) {
         sharedScoring={game.kind === "PICKUP"}
         entryMode={entryMode}
         predictionProfiles={predictionProfiles}
+        share={
+          isFinished ? (
+            <ShareResult
+              gameId={game.id}
+              winnerName={
+                displayScores.find((s) => s.isWinner)?.username ?? ""
+              }
+            />
+          ) : undefined
+        }
         rounds={game.rounds.map((r) => ({
           id: r.id,
           revision: r.revision,
@@ -206,12 +211,6 @@ export default async function GameView(props: GameViewProps) {
           })),
         }))}
       />
-      {isFinished ? (
-        <ShareResult
-          gameId={game.id}
-          winnerName={displayScores.find((s) => s.isWinner)?.username ?? ""}
-        />
-      ) : null}
       <GameRecordsHeld
         records={records.filter((record) => record.gameId === game.id)}
       />

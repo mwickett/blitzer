@@ -19,7 +19,7 @@ export function EntryModeToggle({
     <div
       role="group"
       aria-label="How to enter scores"
-      className="inline-flex rounded-lg border-[1.5px] border-[#e6d7c3] bg-[#fff7ea] p-0.5 text-xs font-semibold"
+      className="inline-flex shrink-0 rounded-full bg-well p-[3px] text-xs font-semibold"
     >
       {OPTIONS.map((option) => (
         <button
@@ -29,8 +29,10 @@ export function EntryModeToggle({
           onClick={() => {
             if (mode !== option.mode) onChange(option.mode);
           }}
-          className={`press min-h-9 rounded-md px-3 py-1.5 ${
-            mode === option.mode ? "bg-[#8b5e3c] text-white" : "text-[#8b5e3c]"
+          className={`press min-h-9 rounded-full px-2.5 py-1.5 ${
+            mode === option.mode
+              ? "bg-white text-brandAccent shadow-[0_1px_0_#dccbb0]"
+              : "text-textMuted"
           }`}
         >
           {option.label}

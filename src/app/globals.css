@@ -65,6 +65,12 @@
   --color-borderWarm: var(--border-warm);
   --color-textMuted: var(--text-muted);
   --color-textBody: var(--text-body);
+  /* Insets on the table (tracks, the score pad), hairlines inside a card,
+     and the two colours a score can take. */
+  --color-well: #f5ead7;
+  --color-borderSoft: #efe3d0;
+  --color-gain: #2a6517;
+  --color-loss: #b91c1c;
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
@@ -147,6 +153,11 @@
     overscroll-behavior-y: none;
   }
 
+  /* The score pad covers the page; the page under it stays where it was. */
+  html:has(form[data-scoring-screen]) {
+    overflow: hidden;
+  }
+
   /* Sit side content clear of the notch in landscape. */
   body {
     padding-left: env(safe-area-inset-left, 0px);
@@ -214,6 +225,70 @@
       translate: none;
     }
   }
+}
+
+/*
+ * The two buttons of the app. `ink-key` is the main action on a screen: a
+ * maroon block on a hard edge that the press pushes down, like a key.
+ * `paper-key` is the same key in white, for the action beside it.
+ */
+@utility ink-key {
+  background-color: var(--color-brandAccent);
+  color: var(--color-brand);
+  box-shadow: 0 2px 0 #000;
+  transition:
+    translate 75ms var(--ease-out),
+    box-shadow 75ms var(--ease-out),
+    background-color 150ms var(--ease-out);
+  &:active:not(:disabled) {
+    translate: 0 2px;
+    box-shadow: none;
+  }
+  &:disabled {
+    background-color: #eadbc2;
+    color: #9a8468;
+    box-shadow: none;
+  }
+}
+
+@utility paper-key {
+  background-color: #fff;
+  color: var(--color-brandAccent);
+  border: 1.5px solid #dccbb0;
+  box-shadow: 0 2px 0 #dccbb0;
+  transition:
+    translate 75ms var(--ease-out),
+    box-shadow 75ms var(--ease-out),
+    background-color 150ms var(--ease-out);
+  &:active:not(:disabled) {
+    translate: 0 2px;
+    box-shadow: none;
+    background-color: #fbf3e4;
+  }
+  &:disabled {
+    opacity: 0.5;
+  }
+}
+
+/* The small capital label over a section or a figure. */
+@utility eyebrow {
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-textMuted);
+}
+
+/* Figures: Fraunces sets old-style numerals unless told otherwise. */
+@utility figure {
+  font-family: var(--font-fraunces), Georgia, serif;
+  font-variation-settings:
+    'SOFT' 40,
+    'WONK' 1;
+  font-variant-numeric: lining-nums tabular-nums;
+  font-weight: 700;
+  line-height: 1;
 }
 
 /* Bottom-pinned UI clears the home indicator. */
