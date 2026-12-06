@@ -169,12 +169,13 @@ export async function createCircleGame(
       event: "create_game",
       properties: {
         gameId: newGame.id,
+        game_id: newGame.id,
         playerCount: users.length,
         guestPlayerCount: users.filter((u) => u.isGuest).length,
         returning_guest_count: returningGuestIds.length,
         deck_count: [...playerDecks.values()].filter(Boolean).length,
         win_threshold: winThreshold ?? 75,
-        ...(creator.source ? { source: creator.source } : {}),
+        source: creator.source ?? "app",
       },
     });
 

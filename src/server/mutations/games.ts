@@ -208,7 +208,12 @@ export async function cloneGame(originalGameId: string) {
   captureServerEvent(posthog, {
     distinctId: user.userId,
     event: "clone_game",
-    properties: { originalGameId, newGameId },
+    properties: {
+      originalGameId,
+      newGameId,
+      game_id: newGameId,
+      original_game_id: originalGameId,
+    },
   });
 
   return newGameId;

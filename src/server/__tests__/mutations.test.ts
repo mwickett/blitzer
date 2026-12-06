@@ -398,10 +398,30 @@ describe("Game Mutations", () => {
           isWinner: false,
         }),
       );
+      expect(mockCapture).toHaveBeenCalledWith({
+        distinctId: mockUserId,
+        event: "round_recorded",
+        properties: {
+          game_id: mockGameId,
+          game_kind: "circle",
+          round_number: 1,
+          player_count: 3,
+          entry_mode: "cards",
+          source: "app",
+        },
+      });
       expect(mockCapture).toHaveBeenCalledWith(
         expect.objectContaining({
           event: "update_game_as_finished",
-          properties: { game_id: mockGameId },
+          properties: {
+            game_id: mockGameId,
+            game_kind: "circle",
+            source: "app",
+            round_count: 1,
+            player_count: 3,
+            guest_count: 1,
+            duration_minutes: 0,
+          },
         }),
       );
       expect(mockCapture).toHaveBeenCalledWith({
@@ -1064,7 +1084,12 @@ describe("Game Mutations", () => {
       expect(mockCapture).toHaveBeenCalledWith({
         distinctId: mockUserId,
         event: "clone_game",
-        properties: { originalGameId: "original-game", newGameId: "rematch-id" },
+        properties: {
+          originalGameId: "original-game",
+          newGameId: "rematch-id",
+          game_id: "rematch-id",
+          original_game_id: "original-game",
+        },
       });
     });
 
