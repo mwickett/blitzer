@@ -5,7 +5,7 @@ import { Prose, GuidePageHeader } from "@/components/marketing/Prose";
 export const metadata = pageMetadata({
   title: "Guide — Blitzer",
   description:
-    "How to use Blitzer: starting a game, entering scores, Circles and pickup games, and what the stats mean.",
+    "How to use Blitzer: starting a game, entering scores, Circles and pickup games, playing with Claude or ChatGPT, and what the stats mean.",
   path: "/guide",
 });
 
@@ -34,6 +34,11 @@ const TOPICS = [
     href: "/guide/reading-your-stats",
     title: "Reading your stats",
     blurb: "Batting average, win odds, and the charts during a game.",
+  },
+  {
+    href: "/guide/play-with-claude-and-chatgpt",
+    title: "Play with Claude or ChatGPT",
+    blurb: "Keep score out loud and ask your assistant who's winning.",
   },
   {
     href: "/guide/score-sheet",

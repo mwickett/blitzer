@@ -10,6 +10,7 @@ const PUBLIC_PATHS = [
   "/guide/score-calculator",
   "/guide/circles-and-pickup-games",
   "/guide/reading-your-stats",
+  "/guide/play-with-claude-and-chatgpt",
   "/guide/score-sheet",
   "/guide/why-blitzer",
   "/privacy",

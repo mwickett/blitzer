@@ -8,6 +8,7 @@ const GUIDE_NAV = [
   { label: "Score calculator", href: "/guide/score-calculator" },
   { label: "Circles & pickup games", href: "/guide/circles-and-pickup-games" },
   { label: "Reading your stats", href: "/guide/reading-your-stats" },
+  { label: "Claude & ChatGPT", href: "/guide/play-with-claude-and-chatgpt" },
   { label: "Printable score sheet", href: "/guide/score-sheet" },
   { label: "Why Blitzer", href: "/guide/why-blitzer" },
 ];
