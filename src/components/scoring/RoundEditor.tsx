@@ -36,7 +36,7 @@ export function RoundEditor({
       draft={draft}
       kicker="Editing"
       title={`Round ${draft.roundNumber}`}
-      subtitle="Later totals update when you save"
+      subtitle="Later totals update"
       saveLabel="Save changes"
       savingLabel="Saving changes…"
       isSaving={isSaving}

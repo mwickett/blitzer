@@ -234,7 +234,8 @@ export default function NavBar({
           </div>
         </div>
       </header>
-      <main className="flex min-h-[calc(100dvh-3.25rem-env(safe-area-inset-top,0px))] flex-1 flex-col print:min-h-0">
+      {/* The shell is the full height; main takes what the bars leave. */}
+      <main className="flex flex-1 flex-col">
         {children}
         {appRoute ? (
           <>
