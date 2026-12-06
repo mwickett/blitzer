@@ -95,6 +95,9 @@ export default function CircleGameSetup({ members, guests, lastTable }: NewGameR
   );
   const [pickedColors, setPickedColors] = useState<Record<string, string>>({});
   const [pickedDecks, setPickedDecks] = useState<Record<string, DeckId | null>>({});
+  // The colour you chose for yourself, as opposed to one you were moved to
+  // when someone else took yours.
+  const [ownColorPick, setOwnColorPick] = useState<string | null>(null);
   const [stylesOpen, setStylesOpen] = useState(false);
   const [saveAsDefault, setSaveAsDefault] = useState(true);
   const [guestName, setGuestName] = useState("");
@@ -188,7 +191,7 @@ export default function CircleGameSetup({ members, guests, lastTable }: NewGameR
       // or cause a retry that makes a second game. Only a colour or deck the
       // player chose for themselves here becomes their default.
       if (me && saveAsDefault) {
-        if (pickedColors[me.id] && selected.includes(me.id)) {
+        if (ownColorPick === colors[me.id] && selected.includes(me.id)) {
           saveUserAccentColor(colors[me.id]).catch((cause) =>
             console.error("Failed to save default color:", cause),
           );
@@ -395,11 +398,12 @@ export default function CircleGameSetup({ members, guests, lastTable }: NewGameR
                   </div>
                   <ColorPicker
                     value={colors[seat.id] ?? null}
-                    onChange={(color) =>
+                    onChange={(color) => {
                       setPickedColors(
                         resolveColorCascade(colors, seat.id, color),
-                      )
-                    }
+                      );
+                      if (seat.isCurrentUser) setOwnColorPick(color);
+                    }}
                     usedColors={table
                       .filter((other) => other.id !== seat.id)
                       .map((other) => colors[other.id])}
