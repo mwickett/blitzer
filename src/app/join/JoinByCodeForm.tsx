@@ -31,10 +31,14 @@ export function JoinByCodeForm() {
       className="space-y-4"
     >
       <Input
+        aria-label="Lobby code"
         autoCapitalize="characters"
         autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
         maxLength={6}
-        placeholder="Lobby code"
+        placeholder="••••••"
+        className="figure h-16 text-center text-[30px] tracking-[0.2em] text-brandAccent placeholder:text-[#dccbb0] sm:text-[30px]"
         value={code}
         onChange={(event) =>
           setCode(
@@ -46,11 +50,14 @@ export function JoinByCodeForm() {
         }
       />
       {error && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm font-semibold text-loss">
           {error}
         </p>
       )}
-      <Button className="w-full" disabled={pending || code.length !== 6}>
+      <Button
+        className="h-[52px] w-full text-base"
+        disabled={pending || code.length !== 6}
+      >
         {pending ? "Joining…" : "Join game"}
       </Button>
     </form>

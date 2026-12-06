@@ -58,6 +58,10 @@ interface ScoringShellProps {
   entryMode?: EntryMode;
   /** The finished game's share button, which the result screen pins. */
   share?: ReactNode;
+  /** Page sections a finished game leads with: records, badges, the story. */
+  spotlight?: ReactNode;
+  /** Page sections kept above the pinned action: tag, note, photos. */
+  extras?: ReactNode;
 }
 
 export function ScoringShell(props: ScoringShellProps) {
@@ -80,6 +84,8 @@ function ScoringSession({
   recapEnabled = false,
   entryMode = "cards",
   share,
+  spotlight,
+  extras,
 }: ScoringShellProps) {
   const router = useRouter();
   const [preferredMode, setPreferredMode] = useState(entryMode);
@@ -397,6 +403,8 @@ function ScoringSession({
               canEdit={canEdit && !draft}
               canRematch={canRematch}
               share={share}
+              spotlight={spotlight}
+              extras={extras}
               onRematch={async () => {
                 const id = await cloneGame(gameId);
                 router.push(`/games/${id}`);
@@ -406,6 +414,7 @@ function ScoringSession({
           </fieldset>
         ) : (
           <BetweenRoundsView
+            extras={extras}
             recapGameId={recapEnabled ? gameId : undefined}
             players={effectivePlayers}
             rounds={effectiveRounds}

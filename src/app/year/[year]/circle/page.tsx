@@ -56,40 +56,43 @@ function Standings({ players }: { players: CircleYear["players"] }) {
       role="group"
       aria-label="Standings table"
       tabIndex={0}
-      className="overflow-x-auto rounded-xl border-[1.5px] border-borderWarm bg-surfaceRaised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brandAccent"
+      className="overflow-x-auto rounded-2xl border-[1.5px] border-borderWarm bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brandAccent"
     >
       <table className="w-full text-sm">
         <thead>
-          <tr className="text-left text-xs text-textMuted">
-            <th scope="col" className="w-full px-3 py-2 font-semibold">
+          <tr className="eyebrow text-left">
+            <th scope="col" className="w-full px-4 py-2.5 font-bold">
               Player
             </th>
-            <th scope="col" className="px-3 py-2 text-right font-semibold">
+            <th scope="col" className="px-3 py-2.5 text-right font-bold">
               Wins
             </th>
-            <th scope="col" className="px-3 py-2 text-right font-semibold">
+            <th scope="col" className="px-3 py-2.5 text-right font-bold">
               Games
             </th>
-            <th scope="col" className="px-3 py-2 text-right font-semibold">
+            <th scope="col" className="px-3 py-2.5 text-right font-bold">
               Blitzes
             </th>
           </tr>
         </thead>
         <tbody>
           {players.map((player, index) => (
-            <tr key={player.id} className="border-t border-borderWarm/60">
+            <tr key={player.id} className="border-t border-borderSoft">
               {/* Full width with no minimum: the name takes what the numbers leave. */}
-              <th scope="row" className="w-full max-w-0 px-3 py-2 text-left font-normal">
+              <th
+                scope="row"
+                className="w-full max-w-0 px-4 py-2.5 text-left font-normal"
+              >
                 <span className="flex items-baseline gap-2">
                   <span className="w-5 shrink-0 text-xs tabular-nums text-textMuted">
                     {places[index]}
                   </span>
-                  <span className="truncate font-medium text-textBody">
+                  <span className="truncate font-semibold text-brandAccent">
                     {player.name}
                   </span>
                 </span>
               </th>
-              <td className="px-3 py-2 text-right font-semibold tabular-nums text-brandAccent">
+              <td className="figure px-3 py-2.5 text-right text-lg text-brandAccent">
                 {integer.format(player.wins)}
               </td>
               <td className="px-3 py-2 text-right tabular-nums">
@@ -108,9 +111,11 @@ function Standings({ players }: { players: CircleYear["players"] }) {
 
 function EmptyYear({ final }: { final: boolean }) {
   return (
-    <div className="mt-6 rounded-xl bg-brandAccent p-5 text-brand">
+    <div className="mt-6 rounded-2xl bg-brandAccent p-5 text-brand">
       <p className="font-display text-xl font-bold">
-        {final ? "No finished Circle games this year." : "No finished Circle games yet."}
+        {final
+          ? "No finished Circle games this year."
+          : "No finished Circle games yet."}
       </p>
       {final ? null : (
         <>
@@ -120,7 +125,7 @@ function EmptyYear({ final }: { final: boolean }) {
           </p>
           <Link
             href="/games/new?type=circle"
-            className="mt-3 inline-block rounded-md bg-brand px-4 py-2 text-sm font-semibold text-brandAccent"
+            className="press mt-4 inline-flex h-11 items-center rounded-xl bg-brand px-5 text-sm font-bold text-brandAccent"
           >
             New Circle game
           </Link>
@@ -157,8 +162,14 @@ function YearBody({
     <>
       <NumberTiles
         items={[
-          { value: integer.format(games), label: games === 1 ? "Game" : "Games" },
-          { value: integer.format(rounds), label: rounds === 1 ? "Round" : "Rounds" },
+          {
+            value: integer.format(games),
+            label: games === 1 ? "Game" : "Games",
+          },
+          {
+            value: integer.format(rounds),
+            label: rounds === 1 ? "Round" : "Rounds",
+          },
           {
             value: integer.format(blitzes),
             label: blitzes === 1 ? "Blitz" : "Blitzes",
@@ -256,7 +267,7 @@ export default async function CircleYearPage({ params }: Props) {
   const title = `${possessive(circleName ?? "Your Circle")} ${year}`;
 
   return (
-    <section className="mx-auto max-w-2xl p-5">
+    <section className="mx-auto w-full max-w-2xl px-4 pt-6 pb-8">
       <YearHeader
         title={final ? title : `${title} so far`}
         intro={

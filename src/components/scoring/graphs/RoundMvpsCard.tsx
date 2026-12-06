@@ -1,5 +1,7 @@
+import { Trophy } from "lucide-react";
 import { PlayerMark } from "../PlayerMark";
 import { type PlayerWithScore } from "../types";
+import { ChartCard } from "./ChartCard";
 
 interface RoundMvpsCardProps {
   players: PlayerWithScore[];
@@ -69,24 +71,17 @@ export function RoundMvpsCard({
   const topWins = leaderboard.length ? winsByPlayer[leaderboard[0].id] : 0;
 
   return (
-    <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-xl p-4">
-      <div className="text-base md:text-sm font-bold text-[#290806] mb-0.5">
-        Round MVPs
-      </div>
-      <div className="text-[13px] md:text-xs text-[#8b5e3c] mb-3">
-        Top scorer in each round
-      </div>
-
-      <ol className="flex flex-wrap gap-1.5 mb-3" aria-label="MVP by round">
+    <ChartCard title="Round MVPs" subtitle="Top scorer in each round">
+      <ol className="mb-3 flex flex-wrap gap-x-1.5 gap-y-2" aria-label="MVP by round">
         {mvpsByRound.map((ids, round) => {
           const names = ids.map((id) => byId.get(id)?.name ?? "").join(" & ");
           return (
             <li
               key={round}
-              className="flex flex-col items-center gap-1 w-10"
+              className="flex w-10 flex-col items-center gap-1"
               aria-label={`Round ${round + 1}: ${names}`}
             >
-              <span className="text-[11px] text-[#8b5e3c] font-medium">
+              <span className="text-[11px] font-bold text-textMuted">
                 R{round + 1}
               </span>
               <span className="flex h-8 items-center -space-x-2">
@@ -109,32 +104,31 @@ export function RoundMvpsCard({
         })}
       </ol>
 
-      <ul className="space-y-1.5">
+      <ul className="border-t border-borderSoft pt-1">
         {leaderboard.map((player) => {
           const wins = winsByPlayer[player.id];
           return (
             <li
               key={player.id}
-              className="flex items-center justify-between text-sm"
+              className="flex items-center justify-between gap-2 border-t border-borderSoft py-1.5 text-sm first:border-t-0"
             >
-              <span
-                className="font-semibold truncate"
-                style={{ color: player.color }}
-              >
+              <span className="flex min-w-0 items-center gap-1.5 font-semibold text-brandAccent">
+                <span className="truncate">{player.name}</span>
                 {wins === topWins && (
-                  <span aria-hidden="true" className="mr-1">
-                    🏆
-                  </span>
+                  <Trophy
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 shrink-0"
+                    strokeWidth={2.25}
+                  />
                 )}
-                {player.name}
               </span>
-              <span className="tabular-nums text-[#290806] font-bold">
+              <span className="shrink-0 font-bold tabular-nums text-brandAccent">
                 {wins} {wins === 1 ? "round" : "rounds"}
               </span>
             </li>
           );
         })}
       </ul>
-    </div>
+    </ChartCard>
   );
 }

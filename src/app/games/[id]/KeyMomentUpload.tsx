@@ -57,7 +57,7 @@ export function KeyMomentUpload({
   };
 
   if (photoCount >= KEY_MOMENT_MAX_PER_GAME) {
-    return <span className="text-xs text-muted-foreground">Photo limit reached</span>;
+    return <span className="text-xs text-textMuted">Photo limit reached</span>;
   }
 
   const reset = () => {
@@ -105,39 +105,45 @@ export function KeyMomentUpload({
         aria-label="Choose a photo"
         onChange={(event) => choose(event.target.files?.[0] ?? null)}
       />
-      <Button type="button" variant="outline" size="sm" onClick={() => inputRef.current?.click()}>
+      <button
+        type="button"
+        onClick={() => inputRef.current?.click()}
+        className="press min-h-11 rounded-lg px-2 text-sm font-semibold text-brandAccent underline decoration-borderWarm decoration-2 underline-offset-4"
+      >
         Add a photo
-      </Button>
+      </button>
       {file ? (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="key-moment-upload-heading"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 pb-safe sm:items-center"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#290806]/60 p-3 pb-safe sm:items-center"
         >
-          <div className="max-h-full w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-lg">
-            <h3 id="key-moment-upload-heading" className="font-semibold">Add a key moment</h3>
+          <div className="max-h-full w-full max-w-md space-y-3 overflow-y-auto overscroll-contain rounded-[20px] bg-brand p-4 shadow-lg">
+            <h3 id="key-moment-upload-heading" className="font-display text-xl font-bold text-brandAccent">
+              Add a key moment
+            </h3>
             {preview ? (
               // eslint-disable-next-line @next/next/no-img-element -- local object URL preview
-              <img src={preview} alt="Selected photo" className="max-h-64 w-full rounded-md object-contain" />
+              <img src={preview} alt="Selected photo" className="max-h-64 w-full rounded-xl object-contain" />
             ) : null}
             <label className="block text-sm">
-              <span className="font-medium">Caption (optional)</span>
+              <span className="eyebrow">Caption (optional)</span>
               <Input
                 value={caption}
                 maxLength={KEY_MOMENT_MAX_CAPTION}
                 placeholder="Grandpa's first Blitz in years"
                 onChange={(event) => setCaption(event.target.value)}
-                className="mt-1"
+                className="mt-1.5"
               />
             </label>
             {rounds.length ? (
               <label className="block text-sm">
-                <span className="font-medium">Round</span>
+                <span className="eyebrow">Round</span>
                 <select
                   value={roundId}
                   onChange={(event) => setRoundId(event.target.value)}
-                  className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-base sm:text-sm"
+                  className="mt-1.5 h-11 w-full rounded-xl border-[1.5px] border-borderWarm bg-white px-3 text-base text-brandAccent sm:text-sm"
                 >
                   <option value="">The whole game</option>
                   {rounds.map((round) => (
@@ -148,7 +154,7 @@ export function KeyMomentUpload({
                 </select>
               </label>
             ) : null}
-            {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+            {error ? <p role="alert" className="text-sm font-semibold text-loss">{error}</p> : null}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={reset} disabled={saving}>
                 Cancel
@@ -178,7 +184,12 @@ export function KeyMomentDeleteButton({ gameId, photoId }: { gameId: string; pho
     }
   };
   return (
-    <button type="button" onClick={remove} disabled={busy} className="underline-offset-2 hover:underline disabled:opacity-50">
+    <button
+      type="button"
+      onClick={remove}
+      disabled={busy}
+      className="font-semibold text-loss underline-offset-2 hover:underline disabled:opacity-50"
+    >
       Remove
     </button>
   );

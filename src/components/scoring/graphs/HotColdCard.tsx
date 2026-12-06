@@ -1,4 +1,6 @@
+import { Flame } from "lucide-react";
 import { type PlayerWithScore } from "../types";
+import { ChartCard, ChartRowLabel, RoundColumns } from "./ChartCard";
 
 interface HotColdCardProps {
   players: PlayerWithScore[];
@@ -8,7 +10,7 @@ interface HotColdCardProps {
 export function HotColdCard({ players, deltasByRound }: HotColdCardProps) {
   const roundCount = Object.values(deltasByRound)[0]?.length ?? 0;
 
-  // Find the best round per player for fire emoji
+  // Each player's best round gets the flame
   const bestRoundByPlayer: Record<string, number> = {};
   for (const player of players) {
     const deltas = deltasByRound[player.id] ?? [];
@@ -20,42 +22,19 @@ export function HotColdCard({ players, deltasByRound }: HotColdCardProps) {
   }
 
   return (
-    <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-xl p-4">
-      <div className="text-base md:text-sm font-bold text-[#290806] mb-0.5">
-        Hot & Cold
-      </div>
-      <div className="text-[13px] md:text-xs text-[#8b5e3c] mb-3">
-        Performance intensity per round
-      </div>
+    <ChartCard
+      title="Hot and cold"
+      subtitle="Each round's score. Filled is 10 or more, red is below zero."
+    >
+      <RoundColumns count={roundCount} />
 
-      {/* Round headers */}
-      <div className="flex items-center gap-1.5 mb-1.5">
-        <div className="w-14 md:w-10 shrink-0" aria-hidden="true" />
-        <div className="flex flex-1 gap-1">
-          {Array.from({ length: roundCount }, (_, i) => (
-            <div
-              key={i}
-              className="flex-1 text-center text-xs md:text-[11px] text-[#8b5e3c] font-medium"
-            >
-              R{i + 1}
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Player rows */}
       <div className="space-y-1.5">
         {players.map((player) => {
           const deltas = deltasByRound[player.id] ?? [];
           return (
-            <div key={player.id} className="flex items-center gap-1.5">
-              <div
-                className="w-14 md:w-10 text-[13px] md:text-[11px] font-semibold text-right shrink-0 truncate leading-tight"
-                style={{ color: player.color }}
-              >
-                {player.name}
-              </div>
-              <div className="flex gap-1 flex-1">
+            <div key={player.id} className="flex items-center gap-2">
+              <ChartRowLabel player={player} />
+              <div className="flex flex-1 gap-1">
                 {deltas.map((d, ri) => {
                   const isBest = bestRoundByPlayer[player.id] === ri;
                   const isNeg = d < 0;
@@ -64,22 +43,28 @@ export function HotColdCard({ players, deltasByRound }: HotColdCardProps) {
                   return (
                     <div
                       key={ri}
-                      className="flex-1 h-10 md:h-9 rounded-md flex items-center justify-center text-[13px] md:text-[11px] font-bold relative tabular-nums leading-none"
+                      data-best={isBest || undefined}
+                      className="relative flex h-10 flex-1 items-center justify-center rounded-[7px] text-[13px] font-bold leading-none tabular-nums"
+                      // Below zero is pale red with red figures, so it never
+                      // reads as a red player's good round.
                       style={{
                         backgroundColor: isNeg
-                          ? "#b91c1c"
+                          ? "#fbe4e1"
                           : isHot
                             ? player.color
-                            : "#f0e6d2",
-                        color:
-                          isNeg || isHot ? "#fff" : "#8b5e3c",
-                        opacity: isNeg ? 0.7 : isHot ? 1 : 0.8,
+                            : "#f5ead7",
+                        color: isNeg ? "#b91c1c" : isHot ? "#fff" : "#8b5e3c",
                       }}
                     >
-                      {d > 0 ? `+${d}` : d}
+                      {d > 0 ? `+${d}` : d < 0 ? `−${-d}` : d}
                       {isBest && (
-                        <span className="absolute -top-1 -right-0.5 text-[10px] md:text-[8px]">
-                          🔥
+                        <span className="absolute -top-1.5 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-brandAccent text-brand ring-2 ring-white">
+                          <Flame
+                            aria-hidden="true"
+                            className="h-2.5 w-2.5"
+                            strokeWidth={2.5}
+                          />
+                          <span className="sr-only">, best round</span>
                         </span>
                       )}
                     </div>
@@ -90,6 +75,6 @@ export function HotColdCard({ players, deltasByRound }: HotColdCardProps) {
           );
         })}
       </div>
-    </div>
+    </ChartCard>
   );
 }

@@ -2,9 +2,9 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Copy, Play } from "lucide-react";
+import { Check, Link2 } from "lucide-react";
 import { startPickupGame } from "@/server/mutations/lobbies";
-import { Button } from "@/components/ui/button";
+import { StickyAction } from "@/components/scoring/StickyAction";
 
 interface LobbyControlsProps {
   gameId: string;
@@ -67,40 +67,54 @@ export function LobbyControls({
   };
 
   return (
-    <div className="space-y-3">
-      <Button type="button" variant="outline" className="w-full" onClick={copy}>
+    <StickyAction
+      className="mt-0"
+      notice={
+        <>
+          {!isHost && (
+            <p className="mb-2 text-center text-sm text-textMuted">
+              Waiting for the host to start the game…
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="mb-2 text-sm font-semibold text-loss">
+              {error}
+            </p>
+          )}
+        </>
+      }
+    >
+      <button
+        type="button"
+        onClick={copy}
+        className={
+          isHost
+            ? "paper-key flex min-h-14 shrink-0 items-center justify-center gap-2 rounded-[14px] px-4 text-sm font-bold"
+            : "paper-key flex min-h-14 flex-1 items-center justify-center gap-2 rounded-[14px] px-4 text-sm font-bold"
+        }
+      >
         {copied ? (
-          <Check className="mr-2 h-4 w-4" />
+          <Check className="h-4 w-4" aria-hidden="true" />
         ) : (
-          <Copy className="mr-2 h-4 w-4" />
+          <Link2 className="h-4 w-4" aria-hidden="true" />
         )}
         {copied ? "Copied" : "Copy join link"}
-      </Button>
+      </button>
 
-      {isHost ? (
-        <Button
-          className="w-full"
+      {isHost && (
+        <button
+          type="button"
+          className="ink-key min-h-14 min-w-0 flex-1 rounded-[14px] px-3 text-[17px] font-bold"
           disabled={!canStart || pending}
           onClick={startGame}
         >
-          <Play className="mr-2 h-4 w-4" />
           {pending
             ? "Starting…"
             : canStart
               ? "Start game"
               : "Waiting for another player"}
-        </Button>
-      ) : (
-        <p className="rounded-md bg-muted p-3 text-center text-sm text-muted-foreground">
-          Waiting for the host to start the game…
-        </p>
+        </button>
       )}
-
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-    </div>
+    </StickyAction>
   );
 }

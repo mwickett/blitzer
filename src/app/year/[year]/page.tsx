@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { badgeHref } from "@/components/BadgeShelf";
+import { MomentIcon } from "@/components/MomentIcon";
 import {
   formatRecapDay,
   isYearOver,
@@ -36,7 +37,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 function EmptyYear({ final }: { final: boolean }) {
   return (
-    <div className="mt-6 rounded-xl bg-brandAccent p-5 text-brand">
+    <div className="mt-6 rounded-2xl bg-brandAccent p-5 text-brand">
       <p className="font-display text-xl font-bold">
         {final ? "No finished games this year." : "No finished games yet."}
       </p>
@@ -48,7 +49,7 @@ function EmptyYear({ final }: { final: boolean }) {
           </p>
           <Link
             href="/games/new"
-            className="mt-3 inline-block rounded-md bg-brand px-4 py-2 text-sm font-semibold text-brandAccent"
+            className="press mt-4 inline-flex h-11 items-center rounded-xl bg-brand px-5 text-sm font-bold text-brandAccent"
           >
             Start a game
           </Link>
@@ -157,7 +158,10 @@ function YearBody({ summary, final }: { summary: PlayerYear; final: boolean }) {
       </Highlights>
 
       {moments.length ? (
-        <Section title="Named moments" intro="The turns your table gives a name to.">
+        <Section
+          title="Named moments"
+          intro="The turns your table gives a name to."
+        >
           <MomentList moments={moments} />
         </Section>
       ) : null}
@@ -171,24 +175,22 @@ function YearBody({ summary, final }: { summary: PlayerYear; final: boolean }) {
               : undefined
           }
         >
-          <ul className="grid gap-2 sm:grid-cols-2">
+          <ul className="overflow-hidden rounded-2xl border-[1.5px] border-borderWarm bg-white">
             {badges.map(({ badge, tier, times, firstTime }) => (
-              <li key={badge.id}>
+              <li
+                key={badge.id}
+                className="border-t border-borderSoft first:border-t-0"
+              >
                 <Link
                   href={badgeHref(badge.id)}
-                  className="flex items-center gap-3 rounded-lg p-2 hover:bg-surfaceSubtle"
+                  className="flex items-center gap-3 px-4 py-3 active:bg-well hover:bg-surfaceSubtle"
                 >
-                  <span
-                    aria-hidden="true"
-                    className="grid size-11 shrink-0 place-items-center rounded-full border-2 border-borderWarm bg-surfaceSubtle text-xl"
-                  >
-                    {badge.icon}
-                  </span>
+                  <MomentIcon icon={badge.icon} />
                   <span className="min-w-0">
                     <span className="flex items-center gap-2 text-sm font-semibold text-brandAccent">
                       <span className="truncate">{badge.name}</span>
                       {firstTime ? (
-                        <span className="shrink-0 rounded-full bg-brandAccent px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand">
+                        <span className="shrink-0 rounded-[5px] bg-brandAccent px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand">
                           New
                         </span>
                       ) : null}
@@ -232,7 +234,7 @@ export default async function PlayerYearPage({ params }: Props) {
   const summary = await getMyYear(year);
 
   return (
-    <section className="mx-auto max-w-2xl p-5">
+    <section className="mx-auto w-full max-w-2xl px-4 pt-6 pb-8">
       <YearHeader
         title={final ? `Your ${year}` : `Your ${year} so far`}
         intro={
@@ -251,7 +253,9 @@ export default async function PlayerYearPage({ params }: Props) {
         className="mt-8 flex flex-wrap gap-x-5 gap-y-2 text-sm"
       >
         {orgId ? (
-          <TextLink href={`/year/${year}/circle`}>Your Circle&apos;s {year}</TextLink>
+          <TextLink href={`/year/${year}/circle`}>
+            Your Circle&apos;s {year}
+          </TextLink>
         ) : null}
         <TextLink href="/dashboard">Back to your stats</TextLink>
       </nav>

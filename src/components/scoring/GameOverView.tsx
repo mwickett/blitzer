@@ -35,6 +35,10 @@ interface GameOverViewProps {
   canRematch?: boolean;
   /** The page's share button, pinned beside the rematch. */
   share?: ReactNode;
+  /** Records, badges and the story, straight after the result. */
+  spotlight?: ReactNode;
+  /** Tag, note and photos, after the charts. */
+  extras?: ReactNode;
 }
 
 /** Spreads are averages, so they can carry one decimal place. */
@@ -92,6 +96,8 @@ export function GameOverView({
   canEdit = true,
   canRematch = true,
   share,
+  spotlight,
+  extras,
 }: GameOverViewProps) {
   const posthog = usePostHog();
   const [isRematching, setIsRematching] = useState(false);
@@ -186,6 +192,8 @@ export function GameOverView({
         players={players}
       />
 
+      {spotlight}
+
       <section className="pt-6">
         <h3 className="px-4 pb-2 font-display text-xl font-bold tracking-[-0.01em] text-brandAccent">
           Final standings
@@ -259,6 +267,7 @@ export function GameOverView({
               "round_mvps",
               "blitz_pile",
             ]}
+            labels={["Scores", "Hot/cold", "MVPs", "Blitz"]}
           >
             <ScoreProgressionCard
               players={players}
@@ -275,6 +284,8 @@ export function GameOverView({
           </GraphCarousel>
         </section>
       )}
+
+      {extras}
 
       {canEdit && (
         <GuestInvites

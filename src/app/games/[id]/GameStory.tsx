@@ -1,4 +1,5 @@
 import { tellGameStory } from "@/server/ai/gameStory";
+import { BookOpen } from "lucide-react";
 import type { GameDetail } from "@/server/queries/games";
 
 /** Streams in under the finished scoreboard; a failed story never breaks the page. */
@@ -7,20 +8,30 @@ export default async function GameStory({ game, viewerId }: { game: GameDetail; 
   if (!result) return null;
 
   return (
-    <section aria-labelledby="game-story-heading" className="mx-4 mt-6 rounded-2xl border-[1.5px] border-borderWarm bg-surfaceRaised p-4">
-      <h2 id="game-story-heading" className="font-display text-xl font-bold text-brandAccent">
-        <span aria-hidden="true" className="mr-1">📖</span>
+    <section
+      aria-labelledby="game-story-heading"
+      className="mx-4 mt-6 rounded-2xl border-[1.5px] border-borderWarm bg-white px-4 pt-4 pb-3.5"
+    >
+      <h2 id="game-story-heading" className="eyebrow flex items-center gap-2">
+        <BookOpen aria-hidden="true" className="h-4 w-4" />
         The story of this game
       </h2>
-      <p className="mt-2 whitespace-pre-wrap leading-relaxed">{result.story}</p>
-      <p className="mt-2 text-xs text-muted-foreground">Written by AI from this game&apos;s scores.</p>
+      <p className="mt-3 whitespace-pre-wrap font-display text-[17px] leading-[1.55] text-brandAccent">
+        {result.story}
+      </p>
+      <p className="mt-3 text-xs text-textMuted">
+        Written by AI from this game&apos;s scores.
+      </p>
     </section>
   );
 }
 
 export function GameStorySkeleton() {
   return (
-    <div className="mx-auto mt-6 max-w-2xl rounded-lg border bg-card p-4 text-sm text-muted-foreground" aria-live="polite">
+    <div
+      className="mx-4 mt-6 rounded-2xl border-[1.5px] border-borderWarm bg-white p-4 text-sm text-textMuted"
+      aria-live="polite"
+    >
       Writing the story of this game…
     </div>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { usePostHog } from "posthog-js/react";
 import { Scoreboard } from "./Scoreboard";
 import { RoundHistoryTable } from "./RoundHistoryTable";
@@ -34,6 +34,8 @@ interface BetweenRoundsViewProps {
   /** When false, render as a read-only spectator view (no entry/edit actions) */
   canEdit?: boolean;
   predictionProfiles?: PredictionProfilesByPlayer;
+  /** Tag, note and photos, kept above the pinned action. */
+  extras?: ReactNode;
 }
 
 /** The standings in one line, the way someone at the table would say it. */
@@ -66,6 +68,7 @@ export function BetweenRoundsView({
   showNextRound = true,
   canEdit = true,
   predictionProfiles,
+  extras,
 }: BetweenRoundsViewProps) {
   const posthog = usePostHog();
 
@@ -158,6 +161,7 @@ export function BetweenRoundsView({
               "blitz_pile",
               "win_probability",
             ]}
+            labels={["Scores", "Hot/cold", "MVPs", "Blitz", "Odds"]}
           >
             <ScoreProgressionCard
               players={players}
@@ -182,6 +186,8 @@ export function BetweenRoundsView({
           </GraphCarousel>
         </section>
       )}
+
+      {extras}
 
       {/* The next round stays under the thumb: members only */}
       {canEdit && showNextRound && (

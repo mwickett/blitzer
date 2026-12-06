@@ -12,7 +12,7 @@ export function JoinLobbyButton({ token }: { token: string }) {
   return (
     <div className="space-y-3">
       <Button
-        className="w-full"
+        className="h-[52px] w-full text-base"
         disabled={pending}
         onClick={() =>
           startTransition(async () => {
@@ -34,7 +34,7 @@ export function JoinLobbyButton({ token }: { token: string }) {
         {pending ? "Joining…" : "Join this game"}
       </Button>
       {error && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm font-semibold text-loss">
           {error}
         </p>
       )}
