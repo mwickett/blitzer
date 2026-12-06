@@ -7,7 +7,7 @@ import { buildEnhancedSystemPrompt } from "@/server/ai/enhancedSystemPrompt";
 import { ChatInputError, readChatMessages } from "@/server/ai/chatMessages";
 import { isLlmFeaturesEnabled } from "@/featureFlags";
 import PostHogClient from "@/app/posthog";
-import { INSIGHTS_MODEL } from "@/server/ai/model";
+import { INSIGHTS_MODEL, INSIGHTS_PROVIDER_OPTIONS } from "@/server/ai/model";
 
 export const maxDuration = 30;
 
@@ -48,6 +48,7 @@ export async function POST(req: Request) {
       system,
       messages: await convertToModelMessages(messages),
       maxOutputTokens: 1024,
+      providerOptions: INSIGHTS_PROVIDER_OPTIONS,
       abortSignal: req.signal,
       onError: ({ error }) => recordError(error),
     });
