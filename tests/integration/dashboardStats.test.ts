@@ -64,11 +64,11 @@ test("dashboard recent games, streaks, and rivals come from completed games", as
   assert.deepEqual(await getWinStreaksForUser(stranger.id + "-missing", prisma), { current: null, bestWin: 0 });
 
   assert.deepEqual(await getRivalsForUser(me.id, prisma), [
-    { playerId: dad.id, kind: "user", name: "dash-dad", avatarUrl: null, gamesTogether: 4, myWins: 3, theirWins: 1 },
-    { playerId: grandma.id, kind: "guest", name: "Grandma", avatarUrl: null, gamesTogether: 3, myWins: 2, theirWins: 0 },
+    { playerId: dad.id, kind: "user", name: "dash-dad", avatarUrl: null, accentColor: null, gamesTogether: 4, myWins: 3, theirWins: 1 },
+    { playerId: grandma.id, kind: "guest", name: "Grandma", avatarUrl: null, accentColor: null, gamesTogether: 3, myWins: 2, theirWins: 0 },
   ]);
   assert.deepEqual(await getRivalsForUser(me.id, prisma, 1), [
-    { playerId: dad.id, kind: "user", name: "dash-dad", avatarUrl: null, gamesTogether: 4, myWins: 3, theirWins: 1 },
+    { playerId: dad.id, kind: "user", name: "dash-dad", avatarUrl: null, accentColor: null, gamesTogether: 4, myWins: 3, theirWins: 1 },
   ]);
 });
 
