@@ -17,11 +17,12 @@ Every PostHog product event Blitzer sends, where it fires, and what it carries. 
 | `scoring_round_edited` | An edit to a saved round saves | same as above |
 | `scoring_round_edit_cancelled` | The user backs out of editing a saved round | `game_id`, `round_number`, `had_conflict` |
 | `scoring_round_conflict` | The server rejects a save as stale or conflicting | `game_id`, `round_number`, `is_edit`, `reason` (`round_conflict`, `stale_round`, `game_finished`) |
-| `scoring_enter_next_round` | "Enter Round N Scores" is tapped | `round_number` |
-| `scoring_graph_viewed` | A graph card is swiped into view, once per card per screen visit (the first card is visible by default and not counted) | `graph` (`score_progression`, `hot_cold`, `round_mvps`, `blitz_pile`, `win_probability`), `position`, `context` (`between_rounds`, `game_over`) |
+| `scoring_enter_next_round` | "Enter round N" is tapped between rounds | `round_number` |
+| `scoring_graph_viewed` | A graph card comes into view, by swiping or by tapping its tab, once per card per screen visit (the first card is visible by default and not counted) | `graph` (`score_progression`, `hot_cold`, `round_mvps`, `blitz_pile`, `win_probability`), `position`, `context` (`between_rounds`, `game_over`) |
 | `scoring_show_math_toggled` | "Show the math" / "Hide the math" is tapped under the round table | `enabled` |
-| `game_over_rematch` | "New Game with Same Players" is tapped | `player_count` |
-| `game_over_back_to_games` | "Back to Games" is tapped on the finished screen | none |
+| `game_over_rematch` | "Play again" is tapped on the finished screen | `player_count` |
+| `game_over_back_to_games` | "Back to games" is tapped on the finished screen | none |
+| `home_same_table_again` | "Same table again" is tapped on Home, which seats the last finished game's players in a new game | `player_count` |
 | `game_result_shared` | "Share result" on a finished game shares or copies it (closing the share sheet is not counted) | `game_id`, `method` (`image` for the recap picture, `link`, `copy`) |
 | `game_over_guest_invite` | A guest invite is shared or copied from the finished screen (closing the share sheet is not counted) | `method` (`share`, `copy`), `guest_count` |
 | `year_in_blitz_shared` | "Share your year" or "Share the Circle's year" shares or saves the year's picture (closing the share sheet is not counted) | `scope` (`player`, `circle`), `year`, `method` (`image` through the share sheet, `download` where the device can't share files) |
@@ -32,11 +33,11 @@ Every PostHog product event Blitzer sends, where it fires, and what it carries. 
 
 | Event | Fires when | Properties |
 | --- | --- | --- |
-| `create_game` | A Circle game is created | `gameId`, `playerCount`, `guestPlayerCount`, `win_threshold` (camelCase kept for history), `source` (`mcp` when an agent started it; absent from the app) |
-| `clone_game` | A rematch creates a new game | `originalGameId`, `newGameId` (camelCase kept for history) |
+| `create_game` | A Circle game is created | `gameId`, `playerCount`, `guestPlayerCount`, `win_threshold` (camelCase kept for history), `returning_guest_count` (guests seated from an earlier game rather than typed in), `deck_count`, `source` (`mcp` when an agent started it; absent from the app) |
+| `clone_game` | A rematch creates a new game, from "Play again" on a finished game or "Same table again" on Home | `originalGameId`, `newGameId` (camelCase kept for history) |
 | `game_note_saved` | A player saves or clears a game's note | `game_id`, `has_note` (the note text is never sent) |
 | `game_tag_saved` | A player sets, changes or removes a game's tag | `game_id`, `has_tag` (the tag text is never sent) |
-| `set_accent_color` | The creator saves a default colour from the colour step | `color` (a palette hex) |
+| `set_accent_color` | The creator picks their own colour under "Colours and decks" on the new game screen and leaves "Keep my changes" ticked | `color` (a palette hex) |
 | `update_game_as_finished` | A round save completes the game | `game_id` |
 | `game_reopened_after_edit` | An edit drops the leader back under the threshold | `game_id` |
 | `create_pickup_game` / `create_pickup_game_rejected` | A pickup lobby is created, or creation is refused | `game_id`, `guest_player_count`, `win_threshold` / `reason` |
@@ -106,7 +107,8 @@ Signed-out visitors to `/start` are counted by its pageviews, and its buttons se
 - **Is score entry smooth?** Median `entry_duration_ms` on `scoring_round_submitted`, broken down by `player_count`.
 - **Does anyone want the score breakdown?** `scoring_show_math_toggled` with `enabled: true`.
 - **How many rounds skip the card breakdown?** `scoring_round_submitted` by `entry_mode`; `score_entry_mode_changed` shows who switched.
-- **Do people use "save as my default colour"?** `set_accent_color` against `create_game`.
+- **Do people change their colour?** `set_accent_color` against `create_game`. Everyone gets a colour without asking, so this counts creators who chose a different one for themselves.
+- **Is the repeat night one tap?** `home_same_table_again` and `game_over_rematch` against `create_game`; `returning_guest_count` on `create_game` shows guests seated without retyping.
 - **Do games get abandoned?** `create_game` and `start_pickup_game` that never reach `update_game_as_finished` for the same game.
 - **Do the printed sheets and cards get used?** Pageviews of `/start` plus `start_link_opened` count the code being scanned; `printable_print_clicked` by `printable` shows what gets printed.
 - **How often do two devices collide?** `scoring_round_conflict` by `reason`.

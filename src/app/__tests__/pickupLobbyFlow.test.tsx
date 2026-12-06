@@ -30,9 +30,12 @@ describe("PickupGameSetup", () => {
     mockCreate.mockResolvedValue({ ok: true, gameId: "lobby-1" });
     render(<PickupGameSetup />);
 
-    const threshold = screen.getByLabelText("Points to win");
-    await user.clear(threshold);
-    await user.type(threshold, "100");
+    // The usual targets are one tap; 75 starts selected.
+    expect(screen.getByRole("button", { name: "75" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await user.click(screen.getByRole("button", { name: "100" }));
     await user.click(screen.getByRole("button", { name: "Add guest" }));
     await user.type(screen.getByLabelText("Guest 1 name"), "Gran");
     await user.click(screen.getByRole("button", { name: "Create lobby" }));
@@ -46,11 +49,31 @@ describe("PickupGameSetup", () => {
     });
   });
 
+  it("takes any other target between 25 and 200", async () => {
+    const user = userEvent.setup();
+    mockCreate.mockResolvedValue({ ok: true, gameId: "lobby-1" });
+    render(<PickupGameSetup />);
+
+    await user.click(screen.getByRole("button", { name: "Other" }));
+    const threshold = screen.getByLabelText("Points to win");
+    await user.clear(threshold);
+    await user.type(threshold, "120");
+    await user.click(screen.getByRole("button", { name: "Create lobby" }));
+
+    await waitFor(() =>
+      expect(mockCreate).toHaveBeenCalledWith({
+        winThreshold: 120,
+        guestNames: [],
+      }),
+    );
+  });
+
   it.each(["", "24", "201", "50.5"])(
     "blocks creation for threshold %p",
     async (value) => {
       const user = userEvent.setup();
       render(<PickupGameSetup />);
+      await user.click(screen.getByRole("button", { name: "Other" }));
       const threshold = screen.getByLabelText("Points to win");
       await user.clear(threshold);
       if (value) await user.type(threshold, value);
@@ -113,7 +136,7 @@ describe("JoinByCodeForm", () => {
     const user = userEvent.setup();
     mockJoinByCode.mockResolvedValue({ ok: true, gameId: "lobby-2" });
     render(<JoinByCodeForm />);
-    const input = screen.getByPlaceholderText("Lobby code");
+    const input = screen.getByRole("textbox", { name: "Lobby code" });
     const submit = screen.getByRole("button", { name: "Join game" });
 
     await user.type(input, "ab-1 2");
@@ -134,7 +157,7 @@ describe("JoinByCodeForm", () => {
     const user = userEvent.setup();
     mockJoinByCode.mockResolvedValue({ ok: false, message: "Lobby expired" });
     render(<JoinByCodeForm />);
-    await user.type(screen.getByPlaceholderText("Lobby code"), "ABCDEF");
+    await user.type(screen.getByRole("textbox", { name: "Lobby code" }), "ABCDEF");
     await user.click(screen.getByRole("button", { name: "Join game" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Lobby expired");

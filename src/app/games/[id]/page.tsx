@@ -174,12 +174,7 @@ export default async function GameView(props: GameViewProps) {
   const showStory = isFinished && llmEnabled;
 
   return (
-    <section className="mx-auto w-full max-w-3xl py-6">
-      {game.winThreshold !== 75 && (
-        <p className="text-center text-sm text-muted-foreground mb-2">
-          Playing to {game.winThreshold} points
-        </p>
-      )}
+    <section className="mx-auto w-full max-w-3xl pt-4 pb-6">
       <ScoringShell
         gameId={game.id}
         currentRoundNumber={currentRoundNumber}
@@ -194,6 +189,53 @@ export default async function GameView(props: GameViewProps) {
         sharedScoring={game.kind === "PICKUP"}
         entryMode={entryMode}
         predictionProfiles={predictionProfiles}
+        spotlight={
+          <>
+            <GameRecordsHeld
+              records={records.filter((record) => record.gameId === game.id)}
+            />
+            <GameBadgesEarned badges={badgesEarnedInGame(badges, game.id)} />
+            {showStory && userId ? (
+              <Suspense fallback={<GameStorySkeleton />}>
+                <GameStory game={game} viewerId={userId} />
+              </Suspense>
+            ) : null}
+          </>
+        }
+        extras={
+          <section
+            aria-label="About this game"
+            className="mx-4 mt-6 hidden overflow-hidden rounded-2xl border-[1.5px] border-borderWarm bg-white has-[>:not(template)]:block [&>*+*]:border-t [&>*+*]:border-borderSoft"
+          >
+            <GameTag
+              gameId={game.id}
+              tag={game.tag}
+              canEdit={canEdit}
+              suggestions={tagSuggestions}
+            />
+            <GameNote gameId={game.id} note={game.note} canEdit={canEdit} />
+            {isKeyMomentStorageConfigured() ? (
+              <Suspense fallback={null}>
+                <KeyMoments
+                  gameId={game.id}
+                  viewerId={userId}
+                  canUpload={canEdit}
+                  rounds={game.rounds.map((r) => ({ id: r.id, round: r.round }))}
+                />
+              </Suspense>
+            ) : null}
+          </section>
+        }
+        share={
+          isFinished ? (
+            <ShareResult
+              gameId={game.id}
+              winnerName={
+                displayScores.find((s) => s.isWinner)?.username ?? ""
+              }
+            />
+          ) : undefined
+        }
         rounds={game.rounds.map((r) => ({
           id: r.id,
           revision: r.revision,
@@ -206,38 +248,6 @@ export default async function GameView(props: GameViewProps) {
           })),
         }))}
       />
-      {isFinished ? (
-        <ShareResult
-          gameId={game.id}
-          winnerName={displayScores.find((s) => s.isWinner)?.username ?? ""}
-        />
-      ) : null}
-      <GameRecordsHeld
-        records={records.filter((record) => record.gameId === game.id)}
-      />
-      <GameBadgesEarned badges={badgesEarnedInGame(badges, game.id)} />
-      {showStory && userId ? (
-        <Suspense fallback={<GameStorySkeleton />}>
-          <GameStory game={game} viewerId={userId} />
-        </Suspense>
-      ) : null}
-      <GameTag
-        gameId={game.id}
-        tag={game.tag}
-        canEdit={canEdit}
-        suggestions={tagSuggestions}
-      />
-      <GameNote gameId={game.id} note={game.note} canEdit={canEdit} />
-      {isKeyMomentStorageConfigured() ? (
-        <Suspense fallback={null}>
-          <KeyMoments
-            gameId={game.id}
-            viewerId={userId}
-            canUpload={canEdit}
-            rounds={game.rounds.map((r) => ({ id: r.id, round: r.round }))}
-          />
-        </Suspense>
-      ) : null}
       {/* Last, so a shared game reads through before the pitch. */}
       {userId ? null : <ScoredWithBlitzer invite={invite === "1"} />}
     </section>

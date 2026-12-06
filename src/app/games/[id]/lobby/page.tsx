@@ -3,9 +3,9 @@ import { redirect } from "next/navigation";
 import { requireSignedIn } from "@/server/pageAuth";
 import { getPickupLobbyForParticipant } from "@/server/queries/lobbies";
 import { MAX_PICKUP_PLAYERS, isLobbyExpired } from "@/lib/lobbies";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
+import { ACCENT_COLORS } from "@/lib/scoring/colors";
+import { playerMarkLabels } from "@/lib/scoring/playerMarks";
+import { PlayerMark } from "@/components/scoring/PlayerMark";
 import { LobbyControls } from "./LobbyControls";
 import { LobbyQrCode } from "./LobbyQrCode";
 
@@ -64,77 +64,94 @@ export default async function PickupLobbyPage({
   const isFull = game.players.length >= MAX_PICKUP_PLAYERS;
   const expired = isLobbyExpired(game.createdAt);
 
+  const names = game.players.map(
+    (player) => player.user?.username ?? player.guestUser?.name ?? "Player",
+  );
+  const labels = playerMarkLabels(names);
+  const openSeats = expired
+    ? 0
+    : Math.min(2, MAX_PICKUP_PLAYERS - game.players.length);
+
   return (
-    <main className="container mx-auto p-4">
-      <Card className="mx-auto my-6 max-w-lg border-[#e6d7c3] shadow-md">
-        <CardHeader className="text-center">
-          <Badge className="mx-auto mb-2 w-fit" variant="secondary">
-            Pickup game
-          </Badge>
-          <CardTitle>Players, scan to join</CardTitle>
-          <p className="text-sm text-muted-foreground">
-            Lobby code{" "}
-            <span className="ph-no-capture font-mono font-bold tracking-widest text-foreground">
+    <div className="flex flex-1 flex-col">
+      <div className="mx-auto w-full max-w-[560px] px-4 pt-5">
+        <p className="eyebrow">Pickup game · First to {game.winThreshold}</p>
+        <h1 className="mt-1 font-display text-[28px] font-bold leading-tight text-brandAccent">
+          Scan to sit down
+        </h1>
+
+        <div className="mt-4 overflow-hidden rounded-2xl border-[1.5px] border-borderWarm bg-white">
+          <div className="flex justify-center px-4 pt-4 pb-3">
+            <LobbyQrCode joinUrl={joinUrl} />
+          </div>
+          <div className="flex items-center justify-between gap-3 border-t border-borderSoft px-4 py-3">
+            <p className="text-xs leading-snug text-textMuted">
+              <span className="eyebrow block">Or enter the code</span>
+              <span className="mt-1 block">at blitzer.fun/join</span>
+            </p>
+            <p className="ph-no-capture figure text-[28px] tracking-[0.14em] text-brandAccent">
               {game.joinCode}
-            </span>
-          </p>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <LobbyQrCode joinUrl={joinUrl} />
+            </p>
+          </div>
 
           {expired ? (
-            <p className="rounded-md bg-muted p-3 text-center text-sm text-muted-foreground">
+            <p className="border-t border-borderSoft bg-well px-4 py-3 text-sm text-textMuted">
               This lobby has expired, so nobody new can join. The host can still
               start with everyone already at the table.
             </p>
           ) : (
             isFull && (
-              <p className="rounded-md bg-muted p-3 text-center text-sm text-muted-foreground">
+              <p className="border-t border-borderSoft bg-well px-4 py-3 text-sm text-textMuted">
                 The table is full at {MAX_PICKUP_PLAYERS} players.
               </p>
             )
           )}
+        </div>
 
-          <div>
-            <h2 className="mb-3 font-medium">
-              At the table ({game.players.length} of {MAX_PICKUP_PLAYERS})
-            </h2>
-            <ul className="grid gap-2 sm:grid-cols-2">
-              {game.players.map((player) => {
-                const name =
-                  player.user?.username ?? player.guestUser?.name ?? "Player";
-                return (
-                  <li
-                    key={player.id}
-                    className="flex items-center gap-3 rounded-lg border p-2"
-                  >
-                    <Avatar className="h-8 w-8">
-                      <AvatarImage src={player.user?.avatarUrl ?? undefined} />
-                      <AvatarFallback>
-                        {name.slice(0, 2).toUpperCase()}
-                      </AvatarFallback>
-                    </Avatar>
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                      {name}
-                    </span>
-                    {player.userId === game.hostUserId && (
-                      <Badge variant="outline">Host</Badge>
-                    )}
-                    {player.guestId && <Badge variant="secondary">Guest</Badge>}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+        <h2 className="eyebrow mt-6">
+          At the table ({game.players.length} of {MAX_PICKUP_PLAYERS})
+        </h2>
+        <ul className="mt-2 overflow-hidden rounded-2xl border-[1.5px] border-borderWarm bg-white">
+          {game.players.map((player, index) => (
+            <li
+              key={player.id}
+              className="flex items-center gap-3 border-t border-borderSoft px-4 py-2.5 first:border-t-0"
+            >
+              <PlayerMark
+                name={names[index]}
+                label={labels[index]}
+                imageUrl={player.user?.avatarUrl}
+                color={ACCENT_COLORS[index % ACCENT_COLORS.length].value}
+              />
+              <span className="min-w-0 flex-1 truncate font-semibold text-brandAccent">
+                {names[index]}
+              </span>
+              {player.userId === game.hostUserId && (
+                <span className="eyebrow">Host</span>
+              )}
+              {player.guestId && <span className="eyebrow">Guest</span>}
+            </li>
+          ))}
+          {Array.from({ length: openSeats }, (_, index) => (
+            <li
+              key={`open-${index}`}
+              aria-hidden="true"
+              className="flex items-center gap-3 border-t border-borderSoft px-4 py-2.5"
+            >
+              <span className="h-[42px] w-[30px] shrink-0 -rotate-[4deg] rounded-md border-[1.5px] border-dashed border-borderWarm" />
+              <span className="text-sm text-textMuted">Open seat</span>
+            </li>
+          ))}
+        </ul>
+      </div>
 
-          <LobbyControls
-            gameId={game.id}
-            joinUrl={joinUrl}
-            isHost={isHost}
-            canStart={game.players.length >= 2}
-          />
-        </CardContent>
-      </Card>
-    </main>
+      <div className="min-h-6 flex-1" />
+      <LobbyControls
+        gameId={game.id}
+        joinUrl={joinUrl}
+        isHost={isHost}
+        canStart={game.players.length >= 2}
+      />
+    </div>
   );
 }

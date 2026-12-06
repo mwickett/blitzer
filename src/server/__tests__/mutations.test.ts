@@ -51,6 +51,7 @@ jest.mock("../db/db", () => {
     guestUser: {
       findUnique: jest.fn(),
       create: jest.fn(),
+      count: jest.fn(),
     },
     gamePlayers: {
       create: jest.fn(),
@@ -891,6 +892,62 @@ describe("Game Mutations", () => {
           guestId: "guest-db-2",
         }),
       ]);
+    });
+
+    it("seats a returning guest as the same guest instead of making a new one", async () => {
+      (prisma.guestUser.count as jest.Mock).mockResolvedValue(1);
+      (prisma.guestUser.create as jest.Mock).mockResolvedValue({
+        id: "guest-db-new",
+      });
+
+      const result = await createGame([
+        { id: "guest-nana", isGuest: true, returningGuest: true },
+        { id: "temp-guest-1", username: "Uncle Bo", isGuest: true },
+      ]);
+
+      expect(result).toMatchObject({ ok: true });
+      // Only guests who have played in this Circle may come back.
+      expect(prisma.guestUser.count).toHaveBeenCalledWith({
+        where: {
+          id: { in: ["guest-nana"] },
+          games: {
+            some: { game: { organizationId: mockOrgId, kind: "CIRCLE" } },
+          },
+        },
+      });
+      expect(prisma.guestUser.create).toHaveBeenCalledTimes(1);
+      const { data: rows } = (prisma.gamePlayers.createMany as jest.Mock).mock
+        .calls[0][0];
+      expect(rows).toEqual([
+        expect.objectContaining({ guestId: "guest-nana" }),
+        expect.objectContaining({ guestId: "guest-db-new" }),
+      ]);
+    });
+
+    it("refuses a returning guest from outside the Circle before creating anything", async () => {
+      (prisma.guestUser.count as jest.Mock).mockResolvedValue(0);
+
+      expect(
+        await createGame([
+          { id: "someone-elses-guest", isGuest: true, returningGuest: true },
+          { id: "temp-guest-1", username: "Uncle Bo", isGuest: true },
+        ]),
+      ).toMatchObject({
+        ok: false,
+        message: "One or more guests are no longer available.",
+      });
+      expect(prisma.game.create).not.toHaveBeenCalled();
+      expect(prisma.guestUser.create).not.toHaveBeenCalled();
+    });
+
+    it("refuses to mark a member as a returning guest", async () => {
+      expect(
+        await createGame([
+          { id: "player1", returningGuest: true },
+          { id: "temp-guest-1", username: "Uncle Bo", isGuest: true },
+        ]),
+      ).toMatchObject({ ok: false });
+      expect(prisma.game.create).not.toHaveBeenCalled();
     });
 
     it("seats explicit decks, falls back to saved decks, and keeps 'no deck' explicit", async () => {

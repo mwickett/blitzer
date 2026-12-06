@@ -1,10 +1,12 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { RotateCcw } from "lucide-react";
 import { type PlayerWithScore, type RoundData } from "./types";
 import { type GameStats } from "@/lib/scoring/gameStats";
 import { RoundHistoryTable } from "./RoundHistoryTable";
-import { RaceTrack } from "./RaceTrack";
+import { Scoreboard } from "./Scoreboard";
+import { StickyAction } from "./StickyAction";
 import { GraphCarousel } from "./GraphCarousel";
 import { ScoreProgressionCard } from "./graphs/ScoreProgressionCard";
 import { HotColdCard } from "./graphs/HotColdCard";
@@ -31,11 +33,54 @@ interface GameOverViewProps {
   /** When false, render as a read-only spectator view (no member actions) */
   canEdit?: boolean;
   canRematch?: boolean;
+  /** The page's share button, pinned beside the rematch. */
+  share?: ReactNode;
+  /** Records, badges and the story, straight after the result. */
+  spotlight?: ReactNode;
+  /** Tag, note and photos, after the charts. */
+  extras?: ReactNode;
 }
 
 /** Spreads are averages, so they can carry one decimal place. */
 function formatSpread(value: number) {
   return `${value > 0 ? "+" : ""}${Number.isInteger(value) ? value : value.toFixed(1)}`;
+}
+
+const count = (value: number, one: string, many: string) =>
+  `${value} ${value === 1 ? one : many}`;
+
+function Figure({
+  value,
+  label,
+  detail,
+  tone,
+}: {
+  value: ReactNode;
+  label: string;
+  detail?: ReactNode;
+  tone?: "gain" | "loss";
+}) {
+  return (
+    <div className="bg-white px-3.5 py-3.5">
+      <div className="eyebrow">{label}</div>
+      <div
+        className={`figure mt-2 text-[26px] ${
+          tone === "gain"
+            ? "text-gain"
+            : tone === "loss"
+              ? "text-loss"
+              : "text-brandAccent"
+        }`}
+      >
+        {value}
+      </div>
+      {detail && (
+        <div className="mt-1.5 text-xs leading-tight text-textMuted [overflow-wrap:anywhere]">
+          {detail}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function GameOverView({
@@ -50,12 +95,14 @@ export function GameOverView({
   onBackToGames,
   canEdit = true,
   canRematch = true,
+  share,
+  spotlight,
+  extras,
 }: GameOverViewProps) {
   const posthog = usePostHog();
   const [isRematching, setIsRematching] = useState(false);
   const [rematchError, setRematchError] = useState<string | null>(null);
   const rematching = useRef(false);
-  const sorted = [...players].sort((a, b) => b.score - a.score);
   const { scoresByRound, deltasByRound, blitzByRound, scoredByRound } = useMemo(
     () => buildRoundGraphSeries(players, rounds),
     [players, rounds],
@@ -81,6 +128,13 @@ export function GameOverView({
       }),
     [players, winner.id, scoresByRound, winThreshold],
   );
+  const runnerUp = Math.max(
+    ...players
+      .filter((player) => player.id !== winner.id)
+      .map((player) => player.score),
+  );
+  const margin = Number.isFinite(runnerUp) ? winner.score - runnerUp : 0;
+
   const handleRematch = async () => {
     if (rematching.current) return;
     rematching.current = true;
@@ -101,32 +155,34 @@ export function GameOverView({
     }
   };
 
-  return (
-    <div>
-      {/* Header */}
-      <div className="text-center py-4 border-b border-[#f0e6d2]">
-        <h2 className="font-display text-[28px] font-bold tracking-[-0.02em] text-[#290806]">Game Complete</h2>
-        <div className="text-xs text-[#8b5e3c] mt-1">
-          {stats.roundsPlayed} rounds · {players.length} players
-        </div>
-      </div>
+  const showRematch = canEdit && canRematch;
 
-      {/* Winner card */}
-      <div className="mx-4 mt-4 mb-3 flex flex-col items-center rounded-2xl border-[1.5px] border-[#e6d7c3] bg-white p-5 text-center">
-        <PlayerMark
-          name={winner.name}
-          color={winner.color}
-          label={winner.mark}
-          size="lg"
-        />
-        <div className="mt-3 text-xs font-bold uppercase tracking-[0.08em] text-[#8b5e3c]">
-          Winner
-        </div>
-        <div className="w-full min-w-0 hyphens-auto [overflow-wrap:anywhere] font-display text-[26px] sm:text-[34px] font-bold leading-tight tracking-[-0.02em] text-[#290806]">
-          {winner.name}
-        </div>
-        <div className="text-base font-semibold text-[#8b5e3c]">
-          {winner.score} points
+  return (
+    <div className="view-enter">
+      {/* The result, on the one dark card in the app */}
+      <div className="mx-4 rounded-[20px] bg-brandAccent px-5 pt-4 pb-5 text-brand shadow-[0_3px_0_#000]">
+        <p className="eyebrow text-[#d9b99b]">
+          Game over · {count(stats.roundsPlayed, "round", "rounds")} ·{" "}
+          {players.length} players
+          {winThreshold !== 75 && ` · first to ${winThreshold}`}
+        </p>
+        <div className="mt-4 flex items-center gap-4">
+          <PlayerMark
+            name={winner.name}
+            color={winner.color}
+            label={winner.mark}
+            size="lg"
+            className="shadow-[0_0_0_2px_#fff7ea]"
+          />
+          <div className="min-w-0 flex-1">
+            <h2 className="font-display text-[32px] font-bold leading-[1.05] tracking-[-0.02em] hyphens-auto [overflow-wrap:anywhere] sm:text-[38px]">
+              {winner.name} wins
+            </h2>
+            <p className="mt-1.5 text-[15px] font-semibold text-[#e9d3b8]">
+              {winner.score} points
+              {margin > 0 && `, ${margin} clear`}
+            </p>
+          </div>
         </div>
       </div>
 
@@ -136,12 +192,73 @@ export function GameOverView({
         players={players}
       />
 
-      {/* Final race position + retrospective graphs (kept from between-rounds) */}
+      {spotlight}
+
+      <section className="pt-6">
+        <h3 className="px-4 pb-2 font-display text-xl font-bold tracking-[-0.01em] text-brandAccent">
+          Final standings
+        </h3>
+        <Scoreboard
+          className="mx-4"
+          players={players}
+          winThreshold={winThreshold}
+          winnerId={winner.id}
+          note={(player) =>
+            `${count(stats.roundWins[player.id] ?? 0, "round win", "round wins")} · ${count(stats.blitzCounts[player.id] ?? 0, "blitz", "blitzes")}`
+          }
+        />
+      </section>
+
+      <section className="pt-6">
+        <h3 className="px-4 pb-2 font-display text-xl font-bold tracking-[-0.01em] text-brandAccent">
+          By the numbers
+        </h3>
+        <div className="mx-4 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border-[1.5px] border-borderWarm bg-borderSoft">
+          <Figure label="Rounds played" value={stats.roundsPlayed} />
+          <Figure label="Total blitzes" value={stats.totalBlitzes} />
+          <Figure
+            label="Biggest round"
+            tone="gain"
+            value={`+${stats.biggestRound.delta}`}
+            detail={`${stats.biggestRound.playerName} · round ${stats.biggestRound.roundNumber}`}
+          />
+          <Figure
+            label="Worst round"
+            tone="loss"
+            value={`${stats.worstRound.delta}`.replace("-", "−")}
+            detail={`${stats.worstRound.playerName} · round ${stats.worstRound.roundNumber}`}
+          />
+          {stats.widestRound && stats.finalSpread !== null && (
+            <>
+              <Figure
+                label="Widest round"
+                value={formatSpread(stats.widestRound.range)}
+                detail={`${stats.widestRound.playerName} vs the field · round ${stats.widestRound.roundNumber}`}
+              />
+              <Figure
+                label="Final spread"
+                value={formatSpread(stats.finalSpread)}
+                detail="Leader vs the field’s average"
+              />
+            </>
+          )}
+        </div>
+      </section>
+
+      {/* Round history: choose a round to fix it */}
+      <div className="pt-6">
+        <RoundHistoryTable
+          players={players}
+          rounds={rounds}
+          onEditRound={onEditRound}
+        />
+      </div>
+
       {rounds.length > 0 && (
-        <>
-          <div className="px-4 pt-1 pb-2">
-            <RaceTrack players={players} winThreshold={winThreshold} />
-          </div>
+        <section className="pt-6">
+          <h3 className="px-4 font-display text-xl font-bold tracking-[-0.01em] text-brandAccent">
+            How it unfolded
+          </h3>
           <GraphCarousel
             context="game_over"
             graphNames={[
@@ -150,6 +267,7 @@ export function GameOverView({
               "round_mvps",
               "blitz_pile",
             ]}
+            labels={["Scores", "Hot/cold", "MVPs", "Blitz"]}
           >
             <ScoreProgressionCard
               players={players}
@@ -164,123 +282,10 @@ export function GameOverView({
             />
             <BlitzPileCard players={players} blitzByRound={blitzByRound} />
           </GraphCarousel>
-        </>
+        </section>
       )}
 
-      {/* Final standings */}
-      <ol className="mx-4 rounded-2xl border-[1.5px] border-[#e6d7c3] bg-white px-3.5">
-        {sorted.map((player, i) => (
-          <li
-            key={player.id}
-            className="flex items-center gap-3 border-t border-[#efe3d0] py-3 first:border-t-0"
-          >
-            <span className="w-3.5 shrink-0 font-display text-base font-semibold text-[#8b5e3c]">
-              {i + 1}
-            </span>
-            <PlayerMark
-              name={player.name}
-              color={player.color}
-              label={player.mark}
-            />
-            <div className="min-w-0 flex-1">
-              <div className="[overflow-wrap:anywhere] text-base font-bold leading-tight text-[#290806]">
-                {player.name}
-              </div>
-              <div className="mt-0.5 text-xs text-[#8b5e3c]">
-                {stats.roundWins[player.id] ?? 0} round win
-                {(stats.roundWins[player.id] ?? 0) !== 1 ? "s" : ""} ·{" "}
-                {stats.blitzCounts[player.id] ?? 0} blitz
-                {(stats.blitzCounts[player.id] ?? 0) !== 1 ? "es" : ""}
-              </div>
-            </div>
-            <div
-              className={`shrink-0 font-display text-[28px] font-bold leading-none ${
-                player.score < 0 ? "text-[#b91c1c]" : "text-[#290806]"
-              }`}
-            >
-              {player.score}
-            </div>
-          </li>
-        ))}
-      </ol>
-
-      {/* Game stats grid */}
-      <div className="mx-4 mt-4 grid grid-cols-2 gap-2">
-        <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-2xl p-3 text-center">
-          <div className="font-display text-2xl font-bold text-[#290806]">
-            {stats.roundsPlayed}
-          </div>
-          <div className="text-[11px] font-semibold text-[#8b5e3c] uppercase tracking-wider mt-0.5">
-            Rounds Played
-          </div>
-        </div>
-        <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-2xl p-3 text-center">
-          <div className="font-display text-2xl font-bold text-[#2a6517]">
-            +{stats.biggestRound.delta}
-          </div>
-          <div className="text-[11px] font-semibold text-[#8b5e3c] uppercase tracking-wider mt-0.5">
-            Biggest Round
-          </div>
-          <div className="text-xs text-[#8b5e3c]">
-            {stats.biggestRound.playerName} · R{stats.biggestRound.roundNumber}
-          </div>
-        </div>
-        <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-2xl p-3 text-center">
-          <div className="font-display text-2xl font-bold text-[#b91c1c]">
-            {stats.worstRound.delta}
-          </div>
-          <div className="text-[11px] font-semibold text-[#8b5e3c] uppercase tracking-wider mt-0.5">
-            Worst Round
-          </div>
-          <div className="text-xs text-[#8b5e3c]">
-            {stats.worstRound.playerName} · R{stats.worstRound.roundNumber}
-          </div>
-        </div>
-        <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-2xl p-3 text-center">
-          <div className="font-display text-2xl font-bold text-[#290806]">
-            {stats.totalBlitzes}
-          </div>
-          <div className="text-[11px] font-semibold text-[#8b5e3c] uppercase tracking-wider mt-0.5">
-            Total Blitzes
-          </div>
-        </div>
-        {stats.widestRound && stats.finalSpread !== null && (
-          <>
-            <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-2xl p-3 text-center">
-              <div className="font-display text-2xl font-bold text-[#290806]">
-                {formatSpread(stats.widestRound.range)}
-              </div>
-              <div className="text-[11px] font-semibold text-[#8b5e3c] uppercase tracking-wider mt-0.5">
-                Widest Round
-              </div>
-              <div className="text-xs text-[#8b5e3c]">
-                {stats.widestRound.playerName} vs the field · R
-                {stats.widestRound.roundNumber}
-              </div>
-            </div>
-            <div className="bg-white border-[1.5px] border-[#e6d7c3] rounded-2xl p-3 text-center">
-              <div className="font-display text-2xl font-bold text-[#290806]">
-                {formatSpread(stats.finalSpread)}
-              </div>
-              <div className="text-[11px] font-semibold text-[#8b5e3c] uppercase tracking-wider mt-0.5">
-                Final Spread
-              </div>
-              <div className="text-xs text-[#8b5e3c]">
-                Leader vs the field&rsquo;s average
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* Round history — tap to edit */}
-      <div className="pt-4 pb-2">
-        <RoundHistoryTable
-          players={players}
-          rounds={rounds}
-          onEditRound={onEditRound}
-        />
-      </div>
+      {extras}
 
       {canEdit && (
         <GuestInvites
@@ -290,20 +295,10 @@ export function GameOverView({
         />
       )}
 
-      {/* Actions — participating editors only; spectators get a read-only result */}
       {canEdit && (
-        <div className="px-4 pt-5 pb-6 space-y-2">
-          {rematchError && <p role="alert" className="text-sm text-destructive">{rematchError}</p>}
-          {canRematch && (
-            <button
-              onClick={handleRematch}
-              disabled={isRematching}
-              className="w-full py-3.5 rounded-xl text-[15px] font-bold bg-[#290806] text-white hover:bg-[#3d1a0a] press cursor-pointer"
-            >
-              {isRematching ? "Creating rematch…" : "New Game with Same Players"}
-            </button>
-          )}
+        <div className="px-4 pt-5 text-center">
           <button
+            type="button"
             disabled={isRematching}
             onClick={() => {
               try {
@@ -313,11 +308,37 @@ export function GameOverView({
               }
               onBackToGames();
             }}
-            className="w-full py-3 rounded-xl text-[13px] font-semibold border-[1.5px] border-[#e6d7c3] bg-white text-[#8b5e3c] hover:bg-[#faf5ed] transition-colors cursor-pointer"
+            className="press min-h-11 rounded-full px-4 text-sm font-semibold text-textMuted underline-offset-4 active:bg-well hover:underline"
           >
-            Back to Games
+            Back to games
           </button>
         </div>
+      )}
+
+      {/* Spectators get a read-only result: sharing, but no rematch */}
+      {showRematch ? (
+        <StickyAction
+          notice={
+            rematchError && (
+              <p role="alert" className="mb-2 text-sm text-loss">
+                {rematchError}
+              </p>
+            )
+          }
+        >
+          <button
+            type="button"
+            onClick={handleRematch}
+            disabled={isRematching}
+            className="ink-key flex min-h-14 min-w-0 flex-1 items-center justify-center gap-2 rounded-[14px] px-4 text-[17px] font-bold"
+          >
+            <RotateCcw aria-hidden className="h-[18px] w-[18px]" />
+            {isRematching ? "Dealing…" : "Play again"}
+          </button>
+          {share}
+        </StickyAction>
+      ) : (
+        share && <div className="flex justify-center px-4 pt-6">{share}</div>
       )}
     </div>
   );

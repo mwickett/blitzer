@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Trophy } from "lucide-react";
 import { ACCENT_COLORS } from "@/lib/scoring/colors";
 
 interface CelebrationOverlayProps {
@@ -53,9 +54,7 @@ export function CelebrationOverlay({
       {/* Background flash */}
       <div
         className="absolute inset-0 animate-[bgFlash_2.5s_ease-out_forwards]"
-        style={{
-          background: `linear-gradient(135deg, ${winnerColor}, ${winnerColor}dd)`,
-        }}
+        style={{ backgroundColor: winnerColor }}
       />
 
       {/* Confetti */}
@@ -81,16 +80,16 @@ export function CelebrationOverlay({
 
       {/* Content */}
       <div className="relative z-10 text-center animate-[contentPop_2.5s_ease-out_forwards] motion-reduce:animate-none">
-        <div className="text-6xl mb-3 animate-[trophyBounce_2.5s_ease-out_forwards] motion-reduce:animate-none">
-          🏆
+        <div className="mb-3 flex justify-center animate-[trophyBounce_2.5s_ease-out_forwards] motion-reduce:animate-none">
+          <Trophy aria-hidden className="h-16 w-16 text-white" strokeWidth={1.75} />
         </div>
-        <div className="text-3xl font-black text-white celebration-shadow">
+        <div className="font-display text-4xl font-bold text-white celebration-shadow">
           {winnerName}
         </div>
         <div className="text-base font-semibold text-white/85">
           wins the game!
         </div>
-        <div className="text-5xl font-black text-white mt-2 celebration-shadow">
+        <div className="figure mt-2 text-6xl text-white celebration-shadow">
           {winnerScore}
         </div>
       </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { ScoreEntryView } from "./ScoreEntryView";
 import { BetweenRoundsView } from "./BetweenRoundsView";
@@ -56,6 +56,12 @@ interface ScoringShellProps {
   recapEnabled?: boolean;
   /** The signed-in player's saved entry preference ("Do math" is "total"). */
   entryMode?: EntryMode;
+  /** The finished game's share button, which the result screen pins. */
+  share?: ReactNode;
+  /** Page sections a finished game leads with: records, badges, the story. */
+  spotlight?: ReactNode;
+  /** Page sections kept above the pinned action: tag, note, photos. */
+  extras?: ReactNode;
 }
 
 export function ScoringShell(props: ScoringShellProps) {
@@ -77,6 +83,9 @@ function ScoringSession({
   sharedScoring = false,
   recapEnabled = false,
   entryMode = "cards",
+  share,
+  spotlight,
+  extras,
 }: ScoringShellProps) {
   const router = useRouter();
   const [preferredMode, setPreferredMode] = useState(entryMode);
@@ -222,20 +231,8 @@ function ScoringSession({
     );
   }
 
-  return (
+  const notice = (
     <>
-      {showCelebration && winner && completionKey && (
-        <CelebrationOverlay
-          key={completionKey}
-          winnerName={winner.name}
-          winnerScore={winner.score}
-          winnerColor={winner.color}
-          onComplete={() =>
-            setSeenCompletions((seen) => new Set([...seen, completionKey]))
-          }
-        />
-      )}
-
       {awaitingRefresh && (
         <div role="status" className="mx-4 my-3 rounded-lg border p-3 text-sm">
           Scores saved. Waiting for the updated game…{" "}
@@ -249,14 +246,14 @@ function ScoringSession({
         </div>
       )}
       {draft && isFinished && (
-        <p role="status" className="mx-4 my-3 text-sm">
+        <p role="status" className="mx-1 my-3 text-sm">
           This game is complete. Your unsaved scores are still here.
         </p>
       )}
       {session.error && (
         <p
           role="alert"
-          className="mx-4 my-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800"
+          className={`my-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 ${draft ? "" : "mx-4"}`}
         >
           {session.error}
         </p>
@@ -264,7 +261,7 @@ function ScoringSession({
 
       {hasConflict && draft && (
         <section
-          className="mx-4 my-3 space-y-3 rounded-lg border p-3"
+          className="my-3 space-y-3 rounded-lg border bg-white p-3"
           aria-label="Review score conflict"
         >
           <p className="text-sm">
@@ -300,7 +297,10 @@ function ScoringSession({
                       const entry = draft.entries[player.id];
                       return (
                         <tr key={player.id}>
-                          <th scope="row" className="wrap-break-word p-2 text-left">
+                          <th
+                            scope="row"
+                            className="wrap-break-word p-2 text-left"
+                          >
                             {player.name}
                           </th>
                           <td className="p-2 text-center">
@@ -345,6 +345,25 @@ function ScoringSession({
           )}
         </section>
       )}
+    </>
+  );
+
+  return (
+    <>
+      {showCelebration && winner && completionKey && (
+        <CelebrationOverlay
+          key={completionKey}
+          winnerName={winner.name}
+          winnerScore={winner.score}
+          winnerColor={winner.color}
+          onComplete={() =>
+            setSeenCompletions((seen) => new Set([...seen, completionKey]))
+          }
+        />
+      )}
+
+      {/* An open round covers the page, so its messages ride inside it. */}
+      {!draft && notice}
 
       {draft?.round && (
         <RoundEditor
@@ -356,6 +375,7 @@ function ScoringSession({
           onModeChange={changeMode}
           onSave={session.submit}
           onCancel={session.cancel}
+          notice={notice}
         />
       )}
       {showEntry && (
@@ -368,51 +388,65 @@ function ScoringSession({
           onModeChange={changeMode}
           onSubmit={session.submit}
           onCancel={rounds.length || isFinished ? session.cancel : undefined}
+          notice={notice}
         />
       )}
 
-      {!showEntry &&
-        (isFinished && winner ? (
-          <fieldset className="min-w-0" disabled={isSaving || awaitingRefresh}>
-            <GameOverView
-              gameId={gameId}
-              winner={winner}
+      {/* A saved round opens over the page; the page behind it sits out. */}
+      {!showEntry && (
+        <div inert={draft?.round ? true : undefined}>
+          {isFinished && winner ? (
+            <fieldset
+              className="min-w-0"
+              disabled={isSaving || awaitingRefresh}
+            >
+              <GameOverView
+                gameId={gameId}
+                winner={winner}
+                players={effectivePlayers}
+                stats={gameStats}
+                rounds={effectiveRounds}
+                winThreshold={winThreshold}
+                onEditRound={editEnabled}
+                canEdit={canEdit && !draft}
+                canRematch={canRematch}
+                share={share}
+                spotlight={spotlight}
+                extras={extras}
+                onRematch={async () => {
+                  const id = await cloneGame(gameId);
+                  router.push(`/games/${id}`);
+                }}
+                onBackToGames={() => router.push("/games")}
+              />
+            </fieldset>
+          ) : (
+            <BetweenRoundsView
+              extras={extras}
+              recapGameId={recapEnabled ? gameId : undefined}
               players={effectivePlayers}
-              stats={gameStats}
               rounds={effectiveRounds}
               winThreshold={winThreshold}
+              nextRoundNumber={
+                awaitingRefresh
+                  ? effectiveRounds.length + 1
+                  : currentRoundNumber
+              }
+              canEdit={canEdit}
               onEditRound={editEnabled}
-              canEdit={canEdit && !draft}
-              canRematch={canRematch}
-              onRematch={async () => {
-                const id = await cloneGame(gameId);
-                router.push(`/games/${id}`);
+              showNextRound={!draft}
+              disabled={isSaving || awaitingRefresh}
+              onEnterScores={() => {
+                if (!awaitingRefresh && !isSaving)
+                  session.open(
+                    newRoundDraft(players, currentRoundNumber, preferredMode),
+                  );
               }}
-              onBackToGames={() => router.push("/games")}
+              predictionProfiles={predictionProfiles}
             />
-          </fieldset>
-        ) : (
-          <BetweenRoundsView
-            recapGameId={recapEnabled ? gameId : undefined}
-            players={effectivePlayers}
-            rounds={effectiveRounds}
-            winThreshold={winThreshold}
-            nextRoundNumber={
-              awaitingRefresh ? effectiveRounds.length + 1 : currentRoundNumber
-            }
-            canEdit={canEdit}
-            onEditRound={editEnabled}
-            showNextRound={!draft}
-            disabled={isSaving || awaitingRefresh}
-            onEnterScores={() => {
-              if (!awaitingRefresh && !isSaving)
-                session.open(
-                  newRoundDraft(players, currentRoundNumber, preferredMode),
-                );
-            }}
-            predictionProfiles={predictionProfiles}
-          />
-        ))}
+          )}
+        </div>
+      )}
     </>
   );
 }

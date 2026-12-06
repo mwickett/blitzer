@@ -8,9 +8,12 @@ export default async function AccountPage() {
   await requireSignedIn();
 
   return (
-    <main className="container mx-auto max-w-xl p-5">
-      <h1 className="font-display text-2xl font-bold">Delete your account</h1>
-      <div className="mt-3 space-y-3 text-sm text-muted-foreground">
+    <div className="mx-auto w-full max-w-xl px-4 pt-6 pb-8">
+      <p className="eyebrow">Account</p>
+      <h1 className="mt-1.5 font-display text-[28px] font-bold leading-tight text-brandAccent">
+        Delete your account
+      </h1>
+      <div className="mt-3 space-y-3 text-sm leading-relaxed text-textBody">
         <p>
           Deleting removes your login. You won&apos;t be able to sign in again,
           and nobody can add you to new games.
@@ -21,6 +24,6 @@ export default async function AccountPage() {
         </p>
       </div>
       <DeleteAccountForm />
-    </main>
+    </div>
   );
 }

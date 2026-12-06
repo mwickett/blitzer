@@ -32,7 +32,7 @@ describe("HotColdCard", () => {
     expect(screen.queryByText("R4")).toBeNull();
     const ann = within(rowFor("Ann"));
     expect(ann.getByText("+4")).toBeInTheDocument();
-    expect(ann.getByText("-3")).toBeInTheDocument();
+    expect(ann.getByText("−3")).toBeInTheDocument();
     expect(within(rowFor("Bo")).getByText("0")).toBeInTheDocument();
   });
 
@@ -44,9 +44,13 @@ describe("HotColdCard", () => {
       />,
     );
 
-    expect(within(rowFor("Ann")).getByText("+12")).toHaveTextContent("🔥");
-    expect(within(rowFor("Bo")).getAllByText("+8")[0]).toHaveTextContent("🔥");
-    expect(within(rowFor("Bo")).getAllByText("🔥")).toHaveLength(1);
+    expect(within(rowFor("Ann")).getByText("+12")).toHaveTextContent(
+      "best round",
+    );
+    expect(within(rowFor("Bo")).getAllByText("+8")[0]).toHaveTextContent(
+      "best round",
+    );
+    expect(within(rowFor("Bo")).getAllByText(", best round")).toHaveLength(1);
   });
 
   it("awards no fire to a player who never scored above zero", () => {
@@ -57,8 +61,8 @@ describe("HotColdCard", () => {
       />,
     );
 
-    expect(within(rowFor("Ann")).queryByText("🔥")).toBeNull();
-    expect(within(rowFor("Bo")).getByText("🔥")).toBeInTheDocument();
+    expect(within(rowFor("Ann")).queryByText(", best round")).toBeNull();
+    expect(within(rowFor("Bo")).getByText(", best round")).toBeInTheDocument();
   });
 
   it("renders an empty grid before any round is played", () => {
@@ -78,6 +82,42 @@ describe("GraphCarousel", () => {
     );
     expect(screen.getByText("Only card")).toBeInTheDocument();
     expect(dots(container)).toHaveLength(0);
+  });
+
+  it("names each card on a tab and jumps to it", () => {
+    render(
+      <GraphCarousel labels={["Scores", "Hot/cold"]}>
+        {[<p key="a">One</p>, <p key="b">Two</p>]}
+      </GraphCarousel>,
+    );
+    const scroller = screen.getByText("One").parentElement!
+      .parentElement as HTMLDivElement;
+    Object.defineProperty(scroller.firstElementChild, "offsetWidth", {
+      value: 288,
+    });
+    const scrollTo = jest.fn();
+    scroller.scrollTo = scrollTo;
+    const tabs = within(screen.getByRole("group", { name: "Charts" }));
+    expect(tabs.getByRole("button", { name: "Scores" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+
+    fireEvent.click(tabs.getByRole("button", { name: "Hot/cold" }));
+    expect(scrollTo).toHaveBeenCalledWith(
+      expect.objectContaining({ left: 300 }),
+    );
+
+    // The scroll that follows moves the active tab.
+    scroller.scrollLeft = 300;
+    fireEvent.scroll(scroller);
+    expect(tabs.getByRole("button", { name: "Hot/cold" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(tabs.getByRole("button", { name: "Scores" })).not.toHaveAttribute(
+      "aria-current",
+    );
   });
 
   it("moves the active dot as the cards are scrolled", () => {

@@ -17,11 +17,14 @@ export default async function GamesPage({
   return (
     <>
       {page.legacyCount > 0 && (
-        <div className="container mx-auto px-4 pt-4">
-          <p className="rounded-lg border border-[#e6d7c3] bg-[#f7f2e9] p-3 text-sm text-[#5a341f]">
+        <div className="mx-auto w-full max-w-3xl px-4 pt-4">
+          <p className="rounded-2xl border-[1.5px] border-borderWarm bg-surfaceSubtle p-3 text-sm text-textBody">
             You have {page.legacyCount}{" "}
             {page.legacyCount === 1 ? "game" : "games"} from before Circles.{" "}
-            <Link href="/games/legacy" className="font-medium underline">
+            <Link
+              href="/games/legacy"
+              className="font-semibold text-brandAccent underline underline-offset-4"
+            >
               View legacy games
             </Link>
           </p>

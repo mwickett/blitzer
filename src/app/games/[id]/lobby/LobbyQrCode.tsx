@@ -38,7 +38,7 @@ export function LobbyQrCode({ joinUrl }: { joinUrl: string }) {
   }, [joinUrl]);
 
   return (
-    <div className="ph-no-capture mx-auto w-full max-w-[280px] overflow-hidden rounded-xl border bg-white p-3">
+    <div className="ph-no-capture w-full max-w-[232px] overflow-hidden bg-white">
       <div className="relative aspect-square w-full">
         {dataUrl ? (
           <Image
@@ -50,7 +50,7 @@ export function LobbyQrCode({ joinUrl }: { joinUrl: string }) {
             className="h-auto w-full"
           />
         ) : (
-          <div className="flex h-full w-full items-center justify-center rounded-lg bg-[#faf5ed] text-center text-sm text-muted-foreground">
+          <div className="flex h-full w-full items-center justify-center rounded-lg bg-well p-2 text-center text-sm text-textMuted">
             {failed
               ? "Couldn't draw the QR code — share the lobby code instead."
               : "Preparing QR code…"}

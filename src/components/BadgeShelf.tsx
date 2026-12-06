@@ -8,6 +8,7 @@ import {
   type BadgeId,
   type BadgeProgress,
 } from "@/lib/scoring/badges";
+import { MomentIcon } from "@/components/MomentIcon";
 
 const integer = new Intl.NumberFormat("en-US");
 /** Locked badges previewed under the shelf, as goals to chase. */
@@ -21,18 +22,7 @@ const earnedOn = new Intl.DateTimeFormat("en-US", {
 export const badgeHref = (id: BadgeId) => `/badges#badge-${id}`;
 
 function Medal({ icon, locked }: { icon: string; locked?: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={
-        locked
-          ? "grid size-11 shrink-0 place-items-center rounded-full border-2 border-dashed border-borderWarm text-lg grayscale opacity-50"
-          : "grid size-11 shrink-0 place-items-center rounded-full border-2 border-borderWarm bg-surfaceSubtle text-xl"
-      }
-    >
-      {icon}
-    </span>
-  );
+  return <MomentIcon icon={icon} size="md" tone={locked ? "muted" : "ink"} />;
 }
 
 /** The player's earned badges, with a few locked ones to aim for. */
@@ -56,7 +46,7 @@ export function BadgeShelf({ badges }: { badges: BadgeProgress[] }) {
             <li key={badge.id}>
               <Link
                 href={badgeHref(badge.id)}
-                className="flex items-center gap-2 rounded-lg p-1.5 hover:bg-surfaceSubtle"
+                className="flex items-center gap-2.5 rounded-lg p-1.5 active:bg-well hover:bg-surfaceSubtle"
               >
                 <Medal icon={badge.icon} />
                 <span className="min-w-0">
@@ -87,7 +77,7 @@ export function BadgeShelf({ badges }: { badges: BadgeProgress[] }) {
               <li key={badge.id}>
                 <Link
                   href={badgeHref(badge.id)}
-                  className="flex items-center gap-2 rounded-lg p-1.5 hover:bg-surfaceSubtle"
+                  className="flex items-center gap-2.5 rounded-lg p-1.5 active:bg-well hover:bg-surfaceSubtle"
                 >
                   <Medal icon={badge.icon} locked />
                   <span className="min-w-0">
@@ -122,30 +112,30 @@ export function GameBadgesEarned({
 }) {
   if (badges.length === 0) return null;
   return (
-    <section
-      aria-labelledby="game-badges-heading"
-      className="mx-auto mt-6 max-w-2xl rounded-lg border bg-card p-4"
-    >
-      <h2 id="game-badges-heading" className="font-display text-xl font-bold text-brandAccent">
+    <section aria-labelledby="game-badges-heading" className="mx-4 mt-6">
+      <h2
+        id="game-badges-heading"
+        className="font-display text-xl font-bold tracking-[-0.01em] text-brandAccent"
+      >
         {badges.length === 1 ? "New badge" : "New badges"}
       </h2>
-      <p className="text-sm text-muted-foreground">
+      <p className="mt-1 text-sm leading-snug text-textMuted">
         You earned {badges.length === 1 ? "this" : "these"} for the first time,
         or reached a new level, in this game.
       </p>
-      <ul className="mt-3 space-y-2">
+      <ul className="mt-3 overflow-hidden rounded-2xl border-[1.5px] border-borderWarm bg-white">
         {badges.map(({ badge, tier }) => (
-          <li key={badge.id}>
+          <li key={badge.id} className="border-t border-borderSoft first:border-t-0">
             <Link
               href={badgeHref(badge.id)}
-              className="flex items-center gap-3 rounded-lg p-1 hover:bg-surfaceSubtle"
+              className="flex items-center gap-3 px-3.5 py-3 active:bg-well hover:bg-surfaceSubtle"
             >
               <Medal icon={badge.icon} />
-              <span>
-                <span className="block text-sm font-semibold">
+              <span className="min-w-0">
+                <span className="block text-[15px] font-bold leading-tight text-brandAccent">
                   {tier ? `${badge.name} · ${tier}` : badge.name}
                 </span>
-                <span className="block text-xs text-muted-foreground">
+                <span className="mt-0.5 block text-[13px] leading-snug text-textMuted">
                   {badge.rule}
                 </span>
               </span>
@@ -155,7 +145,7 @@ export function GameBadgesEarned({
       </ul>
       <Link
         href="/badges"
-        className="mt-3 inline-block text-xs font-medium underline"
+        className="mt-3 inline-block text-xs font-semibold text-textMuted underline underline-offset-4"
       >
         See all badges and how to earn them
       </Link>
@@ -176,36 +166,40 @@ export function BadgeCatalogue({ badges }: { badges: BadgeProgress[] }) {
             <div className="flex items-baseline justify-between gap-3">
               <h2
                 id={`family-${family.id}`}
-                className="font-display text-lg font-bold text-brandAccent"
+                className="font-display text-xl font-bold tracking-[-0.01em] text-brandAccent"
               >
                 {family.name}
               </h2>
-              <span className="text-xs text-textMuted">
+              <span className="eyebrow">
                 {earned} of {members.length}
               </span>
             </div>
-            <p className="text-sm text-textMuted">{family.blurb}</p>
-            <ul className="mt-3 space-y-2">
+            <p className="mt-1 text-sm leading-snug text-textMuted">
+              {family.blurb}
+            </p>
+            <ul className="mt-3 rounded-2xl border-[1.5px] border-borderWarm bg-white">
               {members.map((progress) => {
                 const { badge, count } = progress;
                 return (
                   <li
                     key={badge.id}
                     id={`badge-${badge.id}`}
-                    className="flex scroll-mt-24 items-start gap-3 rounded-lg border border-borderWarm p-3 target:ring-2 target:ring-brandAccent"
+                    className="flex scroll-mt-24 items-start gap-3 border-t border-borderSoft px-3.5 py-3 first:rounded-t-[14px] first:border-t-0 last:rounded-b-[14px] target:bg-[#fdf3df]"
                   >
                     <Medal icon={badge.icon} locked={count === 0} />
                     <div className="min-w-0 flex-1">
                       <h3
                         className={
                           count > 0
-                            ? "text-sm font-semibold text-brandAccent"
-                            : "text-sm font-semibold text-textBody"
+                            ? "text-[15px] font-bold leading-tight text-brandAccent"
+                            : "text-[15px] font-bold leading-tight text-textMuted"
                         }
                       >
                         {badge.name}
                       </h3>
-                      <p className="text-sm text-textBody">{badge.rule}</p>
+                      <p className="mt-0.5 text-sm leading-snug text-textBody">
+                        {badge.rule}
+                      </p>
                       <p className="mt-1 text-xs text-textMuted">
                         <BadgeStatus progress={progress} />
                       </p>

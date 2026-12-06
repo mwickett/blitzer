@@ -35,6 +35,18 @@ export type GameListItem = {
   note: string | null;
   tag: string | null;
 };
+/** What Home leads with: a game to resume, or the last table to seat again. */
+export type HomeTable =
+  | {
+      kind: "active";
+      game: GameListItem;
+      winThreshold: number;
+      /** Running totals, best first. */
+      standings: (GameListPlayer & { score: number })[];
+    }
+  | { kind: "last"; game: GameListItem; endedAt: string | null }
+  | null;
+
 export type GameListPage = {
   games: GameListItem[];
   totalMatches: number;

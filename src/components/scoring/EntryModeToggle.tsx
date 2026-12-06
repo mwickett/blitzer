@@ -2,9 +2,10 @@
 
 import { type EntryMode } from "./types";
 
-const OPTIONS: { mode: EntryMode; label: string }[] = [
-  { mode: "cards", label: "Cards + Blitz" },
-  { mode: "total", label: "Round totals" },
+// The short label stands in on phones too narrow for the full one.
+const OPTIONS: { mode: EntryMode; label: string; short: string }[] = [
+  { mode: "cards", label: "Cards + Blitz", short: "Cards" },
+  { mode: "total", label: "Round totals", short: "Totals" },
 ];
 
 /** Switches between entering the card breakdown and "Do math" totals. */
@@ -19,7 +20,7 @@ export function EntryModeToggle({
     <div
       role="group"
       aria-label="How to enter scores"
-      className="inline-flex rounded-lg border-[1.5px] border-[#e6d7c3] bg-[#fff7ea] p-0.5 text-xs font-semibold"
+      className="inline-flex shrink-0 rounded-full bg-well p-[3px] text-xs font-semibold"
     >
       {OPTIONS.map((option) => (
         <button
@@ -29,11 +30,16 @@ export function EntryModeToggle({
           onClick={() => {
             if (mode !== option.mode) onChange(option.mode);
           }}
-          className={`press min-h-9 rounded-md px-3 py-1.5 ${
-            mode === option.mode ? "bg-[#8b5e3c] text-white" : "text-[#8b5e3c]"
+          className={`press min-h-9 rounded-full px-2.5 py-1.5 ${
+            mode === option.mode
+              ? "bg-white text-brandAccent shadow-[0_1px_0_#dccbb0]"
+              : "text-textMuted"
           }`}
         >
-          {option.label}
+          <span className="max-[369px]:sr-only">{option.label}</span>
+          <span aria-hidden="true" className="min-[370px]:hidden">
+            {option.short}
+          </span>
         </button>
       ))}
     </div>

@@ -41,6 +41,27 @@ export async function createCircleGame(
   const { users, winThreshold } = parsed.data;
 
   const regularPlayerIds = users.filter((u) => !u.isGuest).map((u) => u.id);
+  const returningGuestIds = users
+    .filter((u) => u.isGuest && u.returningGuest)
+    .map((u) => u.id);
+
+  // A returning guest keeps their row, so it must be one who has already
+  // played in this Circle: the same test the setup screen offers them by.
+  if (returningGuestIds.length > 0) {
+    const known = await prisma.guestUser.count({
+      where: {
+        id: { in: returningGuestIds },
+        games: { some: { game: { organizationId: orgId, kind: "CIRCLE" } } },
+      },
+    });
+    if (known !== returningGuestIds.length) {
+      return {
+        ok: false as const,
+        reason: "invalid_input" as const,
+        message: "One or more guests are no longer available.",
+      };
+    }
+  }
 
   // One lookup serves both membership validation and accent-color defaults
   const regularPlayers =
@@ -112,7 +133,9 @@ export async function createCircleGame(
       // IDs to real rows (createMany does not return rows)
       const guestDbIds = new Map<string, string>();
       for (const player of users) {
-        if (player.isGuest && player.username) {
+        if (player.isGuest && player.returningGuest) {
+          guestDbIds.set(player.id, player.id);
+        } else if (player.isGuest && player.username) {
           const guestUser = await tx.guestUser.create({
             data: {
               name: player.username.trim(),
@@ -148,6 +171,7 @@ export async function createCircleGame(
         gameId: newGame.id,
         playerCount: users.length,
         guestPlayerCount: users.filter((u) => u.isGuest).length,
+        returning_guest_count: returningGuestIds.length,
         deck_count: [...playerDecks.values()].filter(Boolean).length,
         win_threshold: winThreshold ?? 75,
         ...(creator.source ? { source: creator.source } : {}),
