@@ -4,7 +4,7 @@ import transformGameData, { type ScoredGame } from "@/lib/gameLogic";
 import type { RosterHistory } from "@/server/queries/rosterHistory";
 import { buildScoredGameSeries, findLeadChanges } from "@/lib/scoring/gameHighlights";
 import { describeNamedMoment, findNamedMoments } from "@/lib/scoring/namedMoments";
-import { INSIGHTS_MODEL } from "./model";
+import { INSIGHTS_MODEL, INSIGHTS_PROVIDER_OPTIONS } from "./model";
 
 const RECAP_MAX_OUTPUT_TOKENS = 200;
 
@@ -93,6 +93,7 @@ export async function writeRoundRecap(
     system: RECAP_SYSTEM,
     prompt,
     maxOutputTokens: RECAP_MAX_OUTPUT_TOKENS,
+    providerOptions: INSIGHTS_PROVIDER_OPTIONS,
     abortSignal: options.abortSignal,
   });
   return text.trim() || null;

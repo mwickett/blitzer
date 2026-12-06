@@ -15,7 +15,7 @@ import {
 } from "@/lib/scoring/gameHighlights";
 import { describeNamedMoment, findScoredGameNamedMoments } from "@/lib/scoring/namedMoments";
 import type { GameDetail } from "@/server/queries/games";
-import { INSIGHTS_MODEL } from "./model";
+import { INSIGHTS_MODEL, INSIGHTS_PROVIDER_OPTIONS } from "./model";
 
 type Db = Pick<PrismaClient, "gameStory">;
 type StoredStory = { story: string; sourceKey: string; createdAt: Date };
@@ -128,6 +128,7 @@ export async function getOrCreateGameStory(
     system: STORY_SYSTEM,
     prompt,
     maxOutputTokens: STORY_MAX_OUTPUT_TOKENS,
+    providerOptions: INSIGHTS_PROVIDER_OPTIONS,
     abortSignal: options.abortSignal,
   });
   const story = text.trim();
@@ -180,6 +181,7 @@ export async function writePersonalGameStory(
     system: PERSONAL_STORY_SYSTEM,
     prompt,
     maxOutputTokens: STORY_MAX_OUTPUT_TOKENS,
+    providerOptions: INSIGHTS_PROVIDER_OPTIONS,
     abortSignal: options.abortSignal,
   });
   return text.trim() || null;
