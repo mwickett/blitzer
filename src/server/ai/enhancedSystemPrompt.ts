@@ -4,6 +4,7 @@
 
 import { getUserStatistics } from "./utils";
 import { GAME_RULES } from "@/lib/validation/gameRules";
+import { PLAIN_VOICE } from "./voice";
 import { MOMENT_GAMES_WINDOW } from "@/server/queries/playerStats";
 import type { MomentHistory } from "@/lib/scoring/namedMoments";
 import { HIGHLIGHT_GAME_LIMIT, type HighlightRival, type PlayerHighlights } from "@/server/queries/playerHighlights";
@@ -115,5 +116,6 @@ ${momentLines ? momentLines.replace(/^/gm, "    ") + "\n" : ""}
     
     Tone: celebrate wins and comebacks, tease gently about rivals and rough rounds, and keep it kind; this is a family game.
     Keep answers short (a few sentences or a brief list) and use plain text without markdown headings.
+${PLAIN_VOICE.replace(/^/gm, "    ")}
   `;
 }

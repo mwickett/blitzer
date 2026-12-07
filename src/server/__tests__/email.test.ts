@@ -180,12 +180,12 @@ describe("idempotency keys", () => {
     expect(keyOf(0)).not.toContain("player@");
   });
 
-  test("winners get a congratulations subject and others hear who won", async () => {
+  test("winners get a you-won subject and others hear who won", async () => {
     await sendGameCompleteEmail({ ...recipient, isWinner: true });
     await sendGameCompleteEmail(recipient);
-    expect(mockSend.mock.calls[0][0].subject).toBe("Congratulations on your win! 🎉");
+    expect(mockSend.mock.calls[0][0].subject).toBe("You won at Dutch Blitz");
     expect(mockSend.mock.calls[1][0].subject).toBe(
-      "Game Complete - Private winner name won!",
+      "Private winner name won at Dutch Blitz",
     );
   });
 

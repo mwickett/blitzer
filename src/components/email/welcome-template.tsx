@@ -18,7 +18,7 @@ interface WelcomeEmailProps {
 }
 
 const WelcomeEmailTemplate = ({ username }: WelcomeEmailProps) => {
-  const previewText = `Welcome to Blitzer - Let's start scoring!`;
+  const previewText = "Your Blitzer account is ready.";
 
   return (
     <Html>
@@ -29,7 +29,7 @@ const WelcomeEmailTemplate = ({ username }: WelcomeEmailProps) => {
           <Section style={contentSection}>
             <Img
               src="https://blitzer.fun/img/blitzer-logo.png"
-              alt="Blitzer Logo"
+              alt="Blitzer"
               width="80"
               height="80"
               style={{
@@ -39,24 +39,21 @@ const WelcomeEmailTemplate = ({ username }: WelcomeEmailProps) => {
                 background: "#fff",
               }}
             />
-            <Text style={title}>Welcome to Blitzer!</Text>
+            <Text style={title}>Welcome to Blitzer</Text>
             <Text style={paragraph}>Hi {username},</Text>
             <Text style={paragraph}>
-              Thanks for joining Blitzer! We&apos;re excited to help you keep
-              score and track your games with friends.
+              Blitzer keeps score for Dutch Blitz. One person enters each round
+              for the whole table, Blitzer does the math, and your wins,
+              blitzes and rivals add up from game to game.
             </Text>
-            <Text style={paragraph}>With Blitzer, you can:</Text>
-            <Text style={listItem}>• Create and manage game scoresheets</Text>
-            <Text style={listItem}>• Track scores across multiple rounds</Text>
-            <Text style={listItem}>• Connect with friends and share games</Text>
             <Section style={buttonContainer}>
               <Button href="https://blitzer.fun" style={button}>
-                Start Your First Game
+                Start a game
               </Button>
             </Section>
             <Hr style={hr} />
             <Text style={footer}>
-              This inbox isn&apos;t monitored, replies won&apos;t be read.
+              Replies to this address aren&apos;t read.
             </Text>
           </Section>
         </Container>
@@ -97,13 +94,6 @@ const paragraph = {
   margin: "0 0 12px 0",
 };
 
-const listItem = {
-  fontSize: "16px",
-  lineHeight: "24px",
-  color: "#290806",
-  marginLeft: "18px",
-  marginBottom: "4px",
-};
 
 const contentSection = {
   padding: "0 48px",
