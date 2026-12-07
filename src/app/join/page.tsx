@@ -7,8 +7,7 @@ export default async function JoinPage() {
   const { userId } = await auth();
   return (
     <div className="mx-auto w-full max-w-[420px] px-4 pt-8 pb-10">
-      <p className="eyebrow">Pickup game</p>
-      <h1 className="mt-1 font-display text-[28px] font-bold leading-tight text-brandAccent">
+      <h1 className="font-display text-[28px] font-bold leading-tight text-brandAccent">
         Join a pickup game
       </h1>
       <p className="mt-2 text-sm leading-relaxed text-textBody">

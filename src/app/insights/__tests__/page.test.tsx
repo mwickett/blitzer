@@ -75,7 +75,7 @@ describe("InsightsPage", () => {
 
     expect(mockHighlights).not.toHaveBeenCalled();
     expect(mockStoryPrompt).not.toHaveBeenCalled();
-    expect(screen.getByText("Coming Soon")).toBeInTheDocument();
+    expect(screen.getByText("Not on for your account yet")).toBeInTheDocument();
     expect(screen.queryByText("chat")).not.toBeInTheDocument();
   });
 });

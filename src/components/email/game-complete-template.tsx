@@ -30,9 +30,7 @@ const GameCompleteEmailTemplate = ({
   story,
   guestNames = [],
 }: GameCompleteEmailProps) => {
-  const previewText = isWinner
-    ? "Congratulations on your win!"
-    : `Game complete - ${winnerUsername} won!`;
+  const previewText = isWinner ? "You won." : `${winnerUsername} won.`;
 
   return (
     <Html>
@@ -43,7 +41,7 @@ const GameCompleteEmailTemplate = ({
           <Section style={contentSection}>
             <Img
               src="https://blitzer.fun/img/blitzer-logo.png"
-              alt="Blitzer Logo"
+              alt="Blitzer"
               width="80"
               height="80"
               style={{
@@ -53,15 +51,12 @@ const GameCompleteEmailTemplate = ({
                 background: "#fff",
               }}
             />
-            <Text style={title}>Game Complete!</Text>
+            <Text style={title}>Game over</Text>
             <Text style={paragraph}>Hi {username},</Text>
             {isWinner ? (
-              <Text style={paragraph}>Congratulations! You won the game! 🎉</Text>
+              <Text style={paragraph}>You won the game.</Text>
             ) : (
-              <Text style={paragraph}>
-                Game over! {winnerUsername} won this round. Better luck next
-                time! 🎮
-              </Text>
+              <Text style={paragraph}>{winnerUsername} won the game.</Text>
             )}
             {story ? (
               <Section style={storySection}>
@@ -69,15 +64,12 @@ const GameCompleteEmailTemplate = ({
                 <Text style={storyText}>{story}</Text>
               </Section>
             ) : null}
-            <Text style={paragraph}>
-              Want to see the final scores? Check out the game details:
-            </Text>
             <Section style={buttonContainer}>
               <Button
                 href={`https://blitzer.fun/games/${gameId}`}
                 style={button}
               >
-                View Game Details
+                See the final scores
               </Button>
             </Section>
             {guestNames.length > 0 ? (
@@ -88,13 +80,9 @@ const GameCompleteEmailTemplate = ({
                 page so their next games count toward their own stats.
               </Text>
             ) : null}
-            <Text style={paragraph}>
-              Ready for another game? Start a new one and challenge your
-              friends!
-            </Text>
             <Hr style={hr} />
             <Text style={footer}>
-              This inbox isn&apos;t monitored, replies won&apos;t be read.
+              Replies to this address aren&apos;t read.
             </Text>
           </Section>
         </Container>

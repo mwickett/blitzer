@@ -99,6 +99,7 @@ it("writes and stores a story when the scores changed", async () => {
   expect(result?.story).toBe("Mike came roaring back.");
   expect(model.doGenerateCalls[0].prompt[0]).toMatchObject({ role: "system" });
   expect(JSON.stringify(model.doGenerateCalls[0].prompt)).toContain("Never invent scores");
+  expect(JSON.stringify(model.doGenerateCalls[0].prompt)).toContain("Use commas and full stops instead of em dashes");
   expect(model.doGenerateCalls[0].maxOutputTokens).toBe(400);
   // Only replaces the row this request read.
   expect(db.gameStory.updateMany).toHaveBeenCalledWith({

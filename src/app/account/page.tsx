@@ -9,8 +9,7 @@ export default async function AccountPage() {
 
   return (
     <div className="mx-auto w-full max-w-xl px-4 pt-6 pb-8">
-      <p className="eyebrow">Account</p>
-      <h1 className="mt-1.5 font-display text-[28px] font-bold leading-tight text-brandAccent">
+      <h1 className="font-display text-[28px] font-bold leading-tight text-brandAccent">
         Delete your account
       </h1>
       <div className="mt-3 space-y-3 text-sm leading-relaxed text-textBody">

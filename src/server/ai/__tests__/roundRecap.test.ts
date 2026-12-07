@@ -69,4 +69,5 @@ it("asks the model for a short spoken recap", async () => {
   expect(await writeRoundRecap(game, EMPTY_ROSTER_HISTORY, { model })).toBe("Carol surges ahead!");
   expect(model.doGenerateCalls[0].maxOutputTokens).toBe(200);
   expect(JSON.stringify(model.doGenerateCalls[0].prompt)).toContain("never invent");
+  expect(JSON.stringify(model.doGenerateCalls[0].prompt)).toContain("not a press release");
 });
