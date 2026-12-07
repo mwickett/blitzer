@@ -1,4 +1,4 @@
-import { Section, SectionEyebrow } from "./Section";
+import { Section } from "./Section";
 import { StatTile } from "./StatTile";
 import { ScoreProgressionCard } from "@/components/scoring/graphs/ScoreProgressionCard";
 import {
@@ -41,7 +41,6 @@ export function RememberSection() {
         </div>
 
         <div>
-          <SectionEyebrow>4 · Remember</SectionEyebrow>
           <h2 className="font-display text-4xl font-bold leading-[1.08] tracking-[-0.018em] text-brandAccent">
             The record keeps itself
           </h2>

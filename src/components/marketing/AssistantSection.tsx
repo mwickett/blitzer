@@ -1,4 +1,4 @@
-import { Section, SectionEyebrow } from "./Section";
+import { Section } from "./Section";
 import { MarketingCta } from "./MarketingCta";
 
 /**
@@ -56,7 +56,6 @@ export function AssistantSection() {
     <Section ground="espresso">
       <div className="grid items-center gap-10 md:grid-cols-2 md:gap-14">
         <div>
-          <SectionEyebrow tone="dark">Hands full of cards?</SectionEyebrow>
           <h2 className="font-display text-4xl font-bold leading-[1.08] tracking-[-0.018em] text-brand">
             Just tell Claude the score
           </h2>
