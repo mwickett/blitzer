@@ -15,18 +15,26 @@ const game = { username: "Ada", winnerUsername: "Grace", gameId: "game-42" };
 const markup = (email: { component: React.ReactElement }) =>
   renderToStaticMarkup(email.component).replace(/<!-- -->/g, "");
 
-test("winners are congratulated and linked to their game", () => {
+test("winners are told they won and linked to their game", () => {
   const html = markup(GameCompleteEmail({ ...game, isWinner: true }));
   expect(html).toContain("Hi Ada,");
-  expect(html).toContain("Congratulations! You won the game!");
-  expect(html).not.toContain("Grace won this round");
+  expect(html).toContain("You won the game.");
+  expect(html).not.toContain("Grace won the game");
   expect(html).toContain('href="https://blitzer.fun/games/game-42"');
 });
 
 test("other players hear who won", () => {
   const html = markup(GameCompleteEmail({ ...game, isWinner: false }));
-  expect(html).toContain("Grace won this round");
+  expect(html).toContain("Grace won the game.");
   expect(html).not.toContain("You won the game");
+});
+
+test("game emails carry no emoji or exclamation marks", () => {
+  for (const isWinner of [true, false]) {
+    const html = markup(GameCompleteEmail({ ...game, isWinner }));
+    expect(html).not.toMatch(/\p{Extended_Pictographic}/u);
+    expect(html.replace(/<[^>]*>/g, "")).not.toContain("!");
+  }
 });
 
 test("templates render their own component as the plain-text part", async () => {

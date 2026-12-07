@@ -192,8 +192,8 @@ export async function sendGameCompleteEmail(params: {
     guestNames: params.guestNames,
   });
   const subject = params.isWinner
-    ? "Congratulations on your win! 🎉"
-    : `Game Complete - ${params.winnerUsername} won!`;
+    ? "You won at Dutch Blitz"
+    : `${params.winnerUsername} won at Dutch Blitz`;
   return await sendEmail({
     to: [params.email],
     subject,

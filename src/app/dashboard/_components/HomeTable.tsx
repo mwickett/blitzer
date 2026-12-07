@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { PlayerMark } from "@/components/scoring/PlayerMark";
@@ -31,8 +32,7 @@ export function HomeTable({
   if (!table) {
     return (
       <section aria-label="Start a game" className={CARD}>
-        <p className="eyebrow">{hasGames ? "At the table" : "No games yet"}</p>
-        <h2 className={TITLE}>
+        <h2 className={cn(TITLE, "mt-0")}>
           {hasGames
             ? "Cards out? Start a game."
             : "Your stats start with your first game."}

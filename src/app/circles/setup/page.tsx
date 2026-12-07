@@ -11,8 +11,7 @@ export default async function CircleSetupPage() {
 
   return (
     <div className="mx-auto w-full max-w-lg px-4 pt-8 pb-10">
-      <p className="eyebrow">Circles</p>
-      <h1 className="mt-1.5 font-display text-[32px] font-bold leading-[1.05] tracking-[-0.02em] text-brandAccent">
+      <h1 className="font-display text-[32px] font-bold leading-[1.05] tracking-[-0.02em] text-brandAccent">
         Welcome to Circles
       </h1>
       <p className="mt-3 mb-6 text-[15px] leading-relaxed text-textBody">
