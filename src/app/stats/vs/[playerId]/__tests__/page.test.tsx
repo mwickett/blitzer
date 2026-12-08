@@ -32,19 +32,23 @@ const params = (playerId: string) => ({ params: Promise.resolve({ playerId }) })
 
 describe("HeadToHeadPage", () => {
   it("shows who finished ahead, the margins and recent games together", async () => {
-    mockGetMyHeadToHead.mockResolvedValue(
-      computeHeadToHead(
+    mockGetMyHeadToHead.mockResolvedValue({
+      ...computeHeadToHead(
         [game("g1", 1, 80, 40, "me"), game("g2", 2, 30, 77, "dad"), game("g3", 3, 76, 70, "me")],
         "me",
         { id: "dad", name: "Dad", gamesTogether: 3 },
       ),
-    );
+      myName: "Mike",
+    });
     render(await HeadToHeadPage(params("dad")));
 
     expect(mockGetMyHeadToHead).toHaveBeenCalledWith("dad");
     expect(screen.getByRole("heading", { name: "You vs Dad" })).toBeInTheDocument();
     expect(screen.getByText("You 2, Dad 1")).toBeInTheDocument();
     expect(screen.getByText("Dad by 0.3")).toBeInTheDocument();
+    // The player's own card carries their initial, not the "Y" of "You".
+    expect(screen.getByText("M")).toBeInTheDocument();
+    expect(screen.queryByText("Y")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Nov 3, 2026/ })).toHaveAttribute("href", "/games/g3");
   });
 

@@ -83,7 +83,11 @@ export default async function HeadToHeadPage({
         <div className="px-4 pt-5 pb-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
-              <PlayerMark name="You" color={ACCENT_COLORS[0].value} size="lg" />
+              <PlayerMark
+                name={h.myName}
+                color={ACCENT_COLORS[0].value}
+                size="lg"
+              />
               <span className="figure text-[56px] tracking-[-0.02em] text-brandAccent">
                 {h.aheadCount}
               </span>

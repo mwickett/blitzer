@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import dynamic from "next/dynamic";
 import { type PlayerWithScore } from "../types";
+import { PlayerMark } from "../PlayerMark";
 import { ChartCard } from "./ChartCard";
 
 // The chart library loads after the page is usable; the box keeps its size
@@ -38,6 +39,26 @@ export function ScoreProgressionCard({
       title="Score progression"
       subtitle="Running totals after each round"
     >
+      {/* Who each line is, leader first, so nobody decodes colours alone.
+          Each line also ends in its player's letter. */}
+      <ul className="mb-2 flex flex-wrap gap-x-3 gap-y-1.5">
+        {[...players]
+          .sort((a, b) => b.score - a.score)
+          .map((player) => (
+            <li
+              key={player.id}
+              className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-brandAccent"
+            >
+              <PlayerMark
+                name={player.name}
+                color={player.color}
+                label={player.mark}
+                size="sm"
+              />
+              <span className="truncate">{player.name}</span>
+            </li>
+          ))}
+      </ul>
       <div className="relative min-h-[180px] flex-1">
         <div className="absolute inset-0">
           <ScoreProgressionChart

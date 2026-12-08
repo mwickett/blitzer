@@ -113,12 +113,21 @@ describe.each([
         .map((input) => (input as HTMLInputElement).value),
     ).toEqual(["5", "10", "0", "20"]);
 
+    // Nothing to save until a score changes, and the pad says how to start.
+    expect(screen.getByText("Tap a box to change a score")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    fireEvent.change(screen.getAllByRole("textbox")[1], {
+      target: { value: "11" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(updateRoundScores).toHaveBeenCalledWith(
         "game-1",
         "round-2",
-        rounds[1].scores,
+        [
+          { ...rounds[1].scores[0], totalCardsPlayed: 11 },
+          rounds[1].scores[1],
+        ],
         0,
       ),
     );
