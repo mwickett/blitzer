@@ -51,13 +51,19 @@ function Lane({
     >
       {floor < 0 && (
         <div className="h-full overflow-hidden" style={{ width: `${zero}%` }}>
+          {/* The player's own colour, faded: red here would read as the red seat. */}
           <div
-            className="h-full w-full rounded-l-full bg-loss/70 transition-[translate] duration-300 ease-out motion-reduce:transition-none"
-            style={{ translate: `${100 - (loss / -floor) * 100}% 0` }}
+            className="h-full w-full rounded-l-full opacity-40 transition-[translate] duration-300 ease-out motion-reduce:transition-none"
+            style={{
+              backgroundColor: color,
+              translate: `${100 - (loss / -floor) * 100}% 0`,
+            }}
           />
         </div>
       )}
-      {floor < 0 && <div className="h-full w-px shrink-0 bg-[#cdb99c]" />}
+      {floor < 0 && (
+        <div data-zero className="h-full w-0.5 shrink-0 bg-textMuted" />
+      )}
       <div className="h-full min-w-0 flex-1 overflow-hidden">
         <div
           className="h-full w-full rounded-r-full transition-[translate] duration-300 ease-out motion-reduce:transition-none"
@@ -173,7 +179,9 @@ export function Scoreboard({
                 </div>
               )}
             </div>
-            <div className="shrink-0 text-right">
+            {/* A fixed column width so every lane starts, crosses zero and ends
+                at the same x, whatever the text beside it says. */}
+            <div data-score-column className="w-[5.75rem] shrink-0 text-right">
               <div
                 className={cn(
                   "font-display text-[30px] font-bold leading-none lining-nums tabular-nums",
@@ -182,7 +190,7 @@ export function Scoreboard({
               >
                 {`${player.score}`.replace("-", "−")}
               </div>
-              <div className="mt-1 flex items-center justify-end gap-1.5 text-xs leading-none text-textMuted tabular-nums">
+              <div className="mt-1 flex items-center justify-end gap-1.5 whitespace-nowrap text-xs leading-none text-textMuted tabular-nums">
                 {lastRound !== null && (
                   <span
                     className={cn(

@@ -54,9 +54,17 @@ export async function getHeadToHeadForUser(
  * id. Only people they have finished a game with can be found, so the id
  * reveals nothing about anyone else.
  */
-export async function getMyHeadToHead(opponentId: string): Promise<HeadToHead | null> {
+export async function getMyHeadToHead(
+  opponentId: string,
+): Promise<(HeadToHead & { myName: string }) | null> {
   const { prismaUserId } = await requireAuthContext("prismaId");
   const games = await getBadgeGamesForUser(prismaUserId);
   const opponent = listOpponents(games, prismaUserId).find((o) => o.id === opponentId);
-  return opponent ? computeHeadToHead(games, prismaUserId, opponent) : null;
+  if (!opponent) return null;
+  // The player's own name as their games show it, for their card's initial.
+  const myName =
+    games
+      .flatMap((game) => game.players)
+      .find((player) => player.id === prismaUserId)?.name ?? "You";
+  return { ...computeHeadToHead(games, prismaUserId, opponent), myName };
 }

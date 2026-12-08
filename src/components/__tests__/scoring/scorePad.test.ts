@@ -201,6 +201,18 @@ describe("fixing what was typed", () => {
     expect(cursor.index).toBeNull();
   });
 
+  it("walks box by box on a full round, then lets go after the last", () => {
+    const full = type("021" + "314").entries;
+    const from = (index: number) =>
+      type(">", "cards", {
+        entries: full,
+        cursor: { index, typing: false, minus: false },
+      }).cursor.index;
+    expect(from(0)).toBe(1);
+    expect(from(2)).toBe(3);
+    expect(from(3)).toBeNull();
+  });
+
   it("skips to the next empty box, wrapping round", () => {
     const { cursor } = type("0>" + "3>");
     // Both cards boxes are still empty; Next from the last one wraps.

@@ -51,6 +51,8 @@ interface ScorePadProps {
   savingLabel: string;
   isSaving: boolean;
   blocked: boolean;
+  /** A reopened round nobody has changed yet: nothing to save. */
+  unchanged?: boolean;
   onUpdate: (
     playerId: string,
     field: keyof PlayerEntry,
@@ -111,6 +113,7 @@ export function ScorePad({
   savingLabel,
   isSaving,
   blocked,
+  unchanged = false,
   onUpdate,
   onModeChange,
   onSubmit,
@@ -139,10 +142,10 @@ export function ScorePad({
   // A saved round opens with no box selected, so nothing is overwritten by
   // accident. Bring the focus into the pad anyway: it covers the page, and
   // the keyboard and screen reader should be where the eyes are.
-  const startsEmptyHanded = useRef(cursor.index === null);
+  const [startsEmptyHanded] = useState(cursor.index === null);
   useEffect(() => {
-    if (startsEmptyHanded.current) form.current?.focus({ preventScroll: true });
-  }, []);
+    if (startsEmptyHanded) form.current?.focus({ preventScroll: true });
+  }, [startsEmptyHanded]);
 
   // Switching between cards and totals changes the boxes under the cursor.
   const [cursorMode, setCursorMode] = useState(mode);
@@ -156,7 +159,7 @@ export function ScorePad({
   ).length;
   const complete = boxesLeft === 0;
   const issue = complete ? ruleIssue(draft) : null;
-  const canSave = complete && !issue && !isSaving && !blocked;
+  const canSave = complete && !issue && !isSaving && !blocked && !unchanged;
 
   // Keep the real focus on the active box: it carries the caret, the
   // hardware keyboard and the screen reader's place.
@@ -407,7 +410,7 @@ export function ScorePad({
                       const blitzed =
                         at.field === "blitzRemaining" && value === 0;
                       return (
-                        <span key={at.field} className="shrink-0">
+                        <span key={at.field} className="relative shrink-0">
                           <label htmlFor={`${id}-${index}`} className="sr-only">
                             {player.name} {FIELD_LABELS[at.field]}
                           </label>
@@ -448,17 +451,27 @@ export function ScorePad({
                               "h-11 rounded-[10px] border-[1.5px] text-center font-display text-[22px] font-bold leading-none lining-nums tabular-nums caret-brandAccent outline-hidden transition-[border-color,box-shadow,background-color] duration-100",
                               at.field === "total" ? "w-[84px]" : "w-[52px]",
                               blitzed
-                                ? "border-brandAccent bg-brandAccent text-brand caret-brand"
+                                ? "border-[#d9a441] bg-[#fdf0c8] pb-2 text-[#7a4a06]"
                                 : value === null
                                   ? "border-borderWarm bg-brand text-brandAccent"
                                   : "border-borderWarm bg-white text-brandAccent",
                               typeof value === "number" &&
                                 value < 0 &&
                                 "text-loss",
+                              // The box being typed into is the only one
+                              // with a dark ring, so it always wins the eye.
                               active &&
-                                "border-brandAccent shadow-[0_0_0_3px_rgb(41_8_6/0.14)]",
+                                "border-2 border-brandAccent shadow-[0_0_0_4px_rgb(41_8_6/0.18)]",
                             )}
                           />
+                          {blitzed && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-x-0 bottom-[3px] text-center text-[8px] font-bold uppercase leading-none tracking-[0.08em] text-[#9a5b0b]"
+                            >
+                              Blitz
+                            </span>
+                          )}
                         </span>
                       );
                     })}
@@ -497,7 +510,7 @@ export function ScorePad({
 
       <div className="border-t border-borderWarm bg-well pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
         <div className="mx-auto w-full max-w-[560px] px-2 pt-2">
-          {(issue || isSaving) && (
+          {(issue || isSaving || (startsEmptyHanded && cursor.index === null)) && (
             <p
               role="status"
               className={cn(
@@ -505,7 +518,9 @@ export function ScorePad({
                 issue ? "text-loss" : "text-textMuted",
               )}
             >
-              {isSaving ? "Saving round…" : issue}
+              {isSaving
+                ? "Saving round…"
+                : (issue ?? "Tap a box to change a score")}
             </p>
           )}
           <div
@@ -555,11 +570,11 @@ export function ScorePad({
             )}
             <button
               {...padButton({ type: "next" })}
-              disabled={isSaving || complete}
+              disabled={isSaving || cursor.index === null}
               aria-label="Next box"
               className={cn(
                 KEY,
-                "col-start-4 row-end-5 flex-col gap-1 bg-[#efe1c8] font-sans text-[13px] font-bold text-brandAccent active:bg-[#e6d5b8]",
+                "col-start-4 row-end-5 flex-col gap-1 border-[1.5px] border-brandAccent font-sans text-[13px] font-bold text-brandAccent shadow-[0_2px_0_#290806] disabled:border-[#dccbb0] disabled:shadow-[0_2px_0_#dccbb0]",
                 mode === "total" ? "row-start-3" : "row-start-2",
               )}
             >
