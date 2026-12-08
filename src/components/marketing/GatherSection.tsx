@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { Section, SectionEyebrow } from "./Section";
+import { Section } from "./Section";
 import { DEMO_PLAYERS } from "./fixtures";
 import { PlayerMark } from "@/components/scoring/PlayerMark";
 import { MAX_PICKUP_PLAYERS } from "@/lib/lobbies";
@@ -11,7 +11,6 @@ export function GatherSection() {
     <Section ground="white">
       <div className="grid items-center gap-10 md:grid-cols-2 md:gap-14">
         <div>
-          <SectionEyebrow>1 · Gather</SectionEyebrow>
           <h2 className="font-display text-4xl font-bold leading-[1.08] tracking-[-0.018em] text-brandAccent">
             Everyone&apos;s in before the deck is shuffled
           </h2>

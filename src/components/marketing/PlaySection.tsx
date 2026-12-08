@@ -1,4 +1,4 @@
-import { Section, SectionEyebrow } from "./Section";
+import { Section } from "./Section";
 import { Standings } from "@/components/scoring/Standings";
 import { DEMO_PLAYERS, DEMO_WIN_THRESHOLD } from "./fixtures";
 
@@ -17,7 +17,6 @@ export function PlaySection() {
         </div>
 
         <div className="order-1 md:order-2">
-          <SectionEyebrow>2 · Play</SectionEyebrow>
           <h2 className="font-display text-4xl font-bold leading-[1.08] tracking-[-0.018em] text-brandAccent">
             Faster than the pencil.
           </h2>
