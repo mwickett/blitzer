@@ -287,6 +287,9 @@ it("prevents editor selection, cancellation and repeated saves while a write is 
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit round 1" }));
+  fireEvent.change(screen.getAllByRole("textbox")[1], {
+    target: { value: "35" },
+  });
   const save = screen.getByRole("button", { name: "Save changes" });
   await act(async () => {
     fireEvent.click(save);

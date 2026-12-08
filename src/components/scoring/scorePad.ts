@@ -164,7 +164,13 @@ export function pressPadKey(
   const value = read(entries, at);
 
   if (key.type === "next") {
-    return { cursor: leave(cursor.index), changes };
+    const after = leave(cursor.index);
+    // On a full round (fixing a saved one) Next walks box by box instead,
+    // so each score can be checked in turn; past the last box it lets go.
+    if (after.index === null && cursor.index + 1 < fields.length) {
+      return { cursor: { ...EMPTY_CURSOR, index: cursor.index + 1 }, changes };
+    }
+    return { cursor: after, changes };
   }
 
   if (key.type === "sign") {

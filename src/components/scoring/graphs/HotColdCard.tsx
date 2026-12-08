@@ -24,7 +24,7 @@ export function HotColdCard({ players, deltasByRound }: HotColdCardProps) {
   return (
     <ChartCard
       title="Hot and cold"
-      subtitle="Each round's score. Filled is 10 or more, red is below zero."
+      subtitle="Each round's score. Filled is 10 or more, red is below zero, and the flame marks each player's best round."
     >
       <RoundColumns count={roundCount} />
 
@@ -58,10 +58,10 @@ export function HotColdCard({ players, deltasByRound }: HotColdCardProps) {
                     >
                       {d > 0 ? `+${d}` : d < 0 ? `−${-d}` : d}
                       {isBest && (
-                        <span className="absolute -top-1.5 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-brandAccent text-brand ring-2 ring-white">
+                        <span className="absolute top-0.5 right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-brandAccent text-brand">
                           <Flame
                             aria-hidden="true"
-                            className="h-2.5 w-2.5"
+                            className="h-2 w-2"
                             strokeWidth={2.5}
                           />
                           <span className="sr-only">, best round</span>
