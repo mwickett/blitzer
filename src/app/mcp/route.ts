@@ -1,4 +1,4 @@
-import { withClerkMcpAuth } from "@clerk/mcp-tools/next";
+import { clerkInstrumentHandler } from "@clerk/mcp-tools/next";
 import { createMcpHandler } from "mcp-handler";
 import { mcpAuthOptions } from "@/server/mcp/config";
 import { MCP_INSTRUCTIONS, registerBlitzerTools } from "@/server/mcp/server";
@@ -11,7 +11,9 @@ const handler = createMcpHandler(registerBlitzerTools, {
   instructions: MCP_INSTRUCTIONS,
 });
 
-const authHandler = withClerkMcpAuth(handler, mcpAuthOptions);
+// Verifies each Clerk OAuth access token (issuer, expiry and this endpoint as
+// audience) and reports tool calls to Clerk's MCP analytics.
+const authHandler = clerkInstrumentHandler(handler, mcpAuthOptions);
 
 // Browser-based clients such as MCP Inspector need to read the 401 challenge.
 const corsHeaders = {
