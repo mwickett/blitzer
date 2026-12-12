@@ -24,5 +24,14 @@ const customJestConfig = {
   ],
 }
 
+// The MCP route tests run the real Clerk and MCP SDK code, which ships as ESM only.
+const esmPackages = ['@clerk/mcp-tools', 'mcp-handler', '@modelcontextprotocol', 'jose']
+
 // createJestConfig is exported this way to ensure that next/jest can load the Next.js config which is async
-module.exports = createJestConfig(customJestConfig)
+module.exports = async () => {
+  const config = await createJestConfig(customJestConfig)()
+  config.transformIgnorePatterns = config.transformIgnorePatterns.map((pattern) =>
+    pattern.replace('/node_modules/(?!.pnpm)(?!(', `/node_modules/(?!.pnpm)(?!(${esmPackages.join('|')}|`)
+  )
+  return config
+}
