@@ -11,10 +11,16 @@ export function mcpResourceUrl(env: NodeJS.ProcessEnv = process.env) {
   return new URL("/mcp", env.NEXT_PUBLIC_APP_URL || SITE_URL).toString();
 }
 
-/** Shared by the MCP route and its protected resource metadata route. */
+/**
+ * Shared by the MCP route and its protected resource metadata route. The
+ * metadata route ignores `reporting`.
+ */
 export const mcpAuthOptions = {
   resourceUrl: mcpResourceUrl(),
   requiredScopes: ["profile"],
   // Every tool acts as a player, so nothing is listed or called without a token.
   discoverable: false,
+  // Reports tool calls (name, outcome, duration; never arguments or results)
+  // and auth failures to Clerk's MCP analytics, using CLERK_SECRET_KEY.
+  reporting: true,
 } satisfies McpAuthOptions;

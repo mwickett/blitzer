@@ -1,6 +1,6 @@
 import * as Sentry from "@sentry/nextjs";
 import { z } from "zod";
-import { isClerkAuthInfo } from "@clerk/mcp-tools/next";
+import { clerkInstrumentServer, isClerkAuthInfo } from "@clerk/mcp-tools/next";
 import type { McpServer } from "@modelcontextprotocol/server";
 import posthogClient from "@/app/posthog";
 import { captureServerEvent } from "@/server/telemetry";
@@ -163,6 +163,9 @@ const correctionInput = roundInput.extend({
 });
 
 export function registerBlitzerTools(server: McpServer) {
+  // Before any tool is registered, so Clerk's MCP analytics can time each one.
+  // Also adds Clerk's submit_feedback tool when CLERK_SECRET_KEY is set.
+  clerkInstrumentServer(server);
   // The client's own name from the initialize handshake, when this server
   // instance saw it; the User-Agent covers stateless requests.
   const clientInfoName = () => server.server.getClientVersion()?.name;
