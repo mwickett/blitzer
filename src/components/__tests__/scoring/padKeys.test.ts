@@ -7,7 +7,7 @@ import {
   type PadCursor,
   type PadEntries,
   type PadKey,
-} from "@/components/scoring/scorePad";
+} from "@/components/scoring/padKeys";
 import { type EntryMode } from "@/components/scoring/types";
 
 const blank = () => ({ blitzRemaining: null, cardsPlayed: null, total: null });

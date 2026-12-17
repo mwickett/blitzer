@@ -35,7 +35,7 @@ import {
   type PadCursor,
   type PadFieldName,
   type PadKey,
-} from "./scorePad";
+} from "./padKeys";
 import { type EntryMode, type PlayerEntry } from "./types";
 import { type ScoringDraft } from "./useScoringDraft";
 
