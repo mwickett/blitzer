@@ -7,6 +7,7 @@ import {
   GAME_RULES,
   ROUND_SCORE_SQL,
 } from "../validation/gameRules";
+import { submittedScoresSchema } from "../validation/submissions";
 
 // Test data helpers
 const createValidScore = (
@@ -71,6 +72,39 @@ describe("Game Rules", () => {
       ]);
 
       expect(() => validateGameRules(edgeCaseScores)).not.toThrow();
+    });
+
+    it("rejects more cards than a 40-card deck holds", () => {
+      const tooManyCards = createValidScores([
+        { blitzPile: 0, cardsPlayed: 20 },
+        { blitzPile: 10, cardsPlayed: 40 },
+      ]);
+
+      expect(() => validateGameRules(tooManyCards)).toThrow(
+        "Blitz left plus cards played can't be more than 40"
+      );
+    });
+
+    it("allows exactly 40 cards between the Blitz pile and cards played", () => {
+      const fullDeck = createValidScores([
+        { blitzPile: 0, cardsPlayed: 20 },
+        { blitzPile: 10, cardsPlayed: 30 },
+      ]);
+
+      expect(() => validateGameRules(fullDeck)).not.toThrow();
+    });
+
+    it("rejects an impossible card round in submissions", () => {
+      const cards = (userId: string, left: number, played: number) => ({
+        userId,
+        blitzPileRemaining: left,
+        totalCardsPlayed: played,
+      });
+      const accepts = (scores: unknown) =>
+        submittedScoresSchema.safeParse(scores).success;
+
+      expect(accepts([cards("a", 0, 20), cards("b", 10, 40)])).toBe(false);
+      expect(accepts([cards("a", 0, 20), cards("b", 10, 30)])).toBe(true);
     });
   });
 
