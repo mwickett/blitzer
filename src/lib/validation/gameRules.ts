@@ -1,12 +1,20 @@
 import { type RoundScoreValues, type ScoreValidation } from "./schema";
 
+// The round rules below are proved with LemmaScript, which reads plain
+// constants rather than fields of GAME_RULES.
+const MIN_CARDS_FOR_BLITZ = 4;
+// Each player's deck. Cards still in the Blitz pile were never played, so
+// Blitz left plus cards played can't exceed it.
+const DECK_SIZE = 40;
+
 // Game constants
 export const GAME_RULES = {
-  MIN_CARDS_FOR_BLITZ: 4,
+  MIN_CARDS_FOR_BLITZ,
   POINTS_TO_WIN: 75,
   BLITZ_PENALTY_MULTIPLIER: 2,
   MAX_BLITZ_PILE: 10,
   MAX_CARDS_PLAYED: 40,
+  DECK_SIZE,
   // Bounds for a round total typed in "Do math" mode, derived from the
   // breakdown limits: a full Blitz pile and no cards played, or 40 cards.
   MIN_ROUND_SCORE: -20,
@@ -21,7 +29,16 @@ export const GAME_RULES = {
 export const ERROR_MESSAGES = {
   NO_BLITZ: "At least one player must blitz (have 0 cards remaining)",
   INVALID_BLITZ: "Players who blitz must play at least 4 cards",
+  TOO_MANY_CARDS: "Blitz left plus cards played can't be more than 40",
 } as const;
+
+export type RoundRuleViolation = keyof typeof ERROR_MESSAGES;
+
+/** One player's card round, as the round rules see it. */
+export interface CardCount {
+  blitzPileRemaining: number;
+  totalCardsPlayed: number;
+}
 
 export class ValidationError extends Error {
   constructor(message: string) {
@@ -30,25 +47,42 @@ export class ValidationError extends Error {
   }
 }
 
-export function validateGameRules(scores: ScoreValidation[]) {
-  // Check if at least one player has blitzed
-  const atLeastOneBlitzed = scores.some(
-    (score) => score.blitzPileRemaining === 0
-  );
-  if (!atLeastOneBlitzed) {
-    throw new ValidationError(ERROR_MESSAGES.NO_BLITZ);
+/**
+ * The first round rule a card round breaks, or null when it's possible.
+ * Proved in gameRules.dfy (LemmaScript): null exactly when someone blitzed,
+ * every blitzer played at least 4 cards, and nobody used more than 40 cards.
+ */
+//@ verify
+//@ ensures \result === null <==> (exists(i: nat, i < scores.length && scores[i].blitzPileRemaining === 0) && forall(i: nat, i < scores.length && scores[i].blitzPileRemaining === 0 ==> scores[i].totalCardsPlayed >= 4) && forall(i: nat, i < scores.length ==> scores[i].blitzPileRemaining + scores[i].totalCardsPlayed <= 40))
+export function findRoundRuleViolation(
+  scores: CardCount[],
+): RoundRuleViolation | null {
+  if (!scores.some((score) => score.blitzPileRemaining === 0)) {
+    return "NO_BLITZ";
   }
-
-  // Check if players who blitzed have played enough cards
-  const invalidBlitzScores = scores.some(
-    (score) =>
-      score.blitzPileRemaining === 0 &&
-      score.totalCardsPlayed < GAME_RULES.MIN_CARDS_FOR_BLITZ
-  );
-  if (invalidBlitzScores) {
-    throw new ValidationError(ERROR_MESSAGES.INVALID_BLITZ);
+  if (
+    scores.some(
+      (score) =>
+        score.blitzPileRemaining === 0 &&
+        score.totalCardsPlayed < MIN_CARDS_FOR_BLITZ,
+    )
+  ) {
+    return "INVALID_BLITZ";
   }
+  if (
+    scores.some(
+      (score) =>
+        score.blitzPileRemaining + score.totalCardsPlayed > DECK_SIZE,
+    )
+  ) {
+    return "TOO_MANY_CARDS";
+  }
+  return null;
+}
 
+export function validateGameRules(scores: CardCount[]) {
+  const violation = findRoundRuleViolation(scores);
+  if (violation) throw new ValidationError(ERROR_MESSAGES[violation]);
   return true;
 }
 

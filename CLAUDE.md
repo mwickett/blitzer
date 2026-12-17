@@ -11,6 +11,7 @@ npm run typecheck
 npm run lint
 npm test -- --runInBand         # Jest source tests
 npm run test:integration        # Disposable PostgreSQL integration tests; Docker required
+npm run verify                 # LemmaScript/Dafny proofs for files in LemmaScript-files.txt; needs dafny 4.11 and z3 4.12.1 on PATH
 npx next build                 # Bundle check only; no migration or seeding
 npm run build                  # Apply migrations to DATABASE_URL, then build
 npm run vercel-build           # Generate Prisma, apply migrations, then build
@@ -25,7 +26,7 @@ Use the Node versions declared in `package.json`. Copy `.env.example` to `.env` 
 - `mutations/common.ts` owns `requireAuthContext("user" | "prismaId" | "org" | "orgWithPrismaId")` and `ensureCurrentPrismaUser`. The former verifies the requested identity/active-Circle context; the latter handles webhook races by provisioning from Clerk.
 - `server/users/provision.ts` is the shared identity resolver for pickup actions and webhooks. Match immutable `clerk_user_id`, reject email collisions, preserve generated usernames on duplicate creation, and never relink a recreated identity by email.
 - `server/scoring/access.ts` owns assertions for already-loaded games. `server/scoring/writeRound.ts` validates submissions and rechecks authorization inside the game-lock transaction. Keep score writes, revision checks, and completion reconciliation together.
-- `lib/validation/submissions.ts` owns action schemas; `gameRules.ts` owns game rules and the shared TS/SQL score formula. `lib/gameLogic.ts` calculates final cumulative standings and deterministic winners from a small `ScoredGame` projection of the query-owned `GameDetail` shape. Participant display IDs have one field, `id`.
+- `lib/validation/submissions.ts` owns action schemas; `gameRules.ts` owns game rules and the shared TS/SQL score formula. `findRoundRuleViolation` carries `//@` LemmaScript specs proved in CI (`gameRules.dfy`); after editing it, run `npx -p lemmascript@0.6.22 lsc regen --backend=dafny src/lib/validation/gameRules.ts` and commit both `.dfy` files. `lib/gameLogic.ts` calculates final cumulative standings and deterministic winners from a small `ScoredGame` projection of the query-owned `GameDetail` shape. Participant display IDs have one field, `id`.
 - `components/scoring/types.ts` owns the client score-entry and round DTOs. Scoring components share `RoundEditor` and `useScoringDraft`. Server success acknowledgements update local revisions; stale edits preserve the draft until the user chooses how to recover.
 - Import queries from `server/queries/<domain>` directly. Games lists use `GameListPage` from `lib/gameList.ts`, not the full game detail graph. Keep page-size limits and filters in the database.
 - `queries/playerStats.ts` provides shared bounded aggregate results. Started games and completed-game win-rate denominators must match across dashboard and Insights.
