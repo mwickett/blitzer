@@ -1,0 +1,41 @@
+namespace app
+
+test "a player's stats count every finished game once" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Blitzer(site()) } {
+            let game = seed_game("CIRCLE", 40)?
+            let me = "ana-$game"
+            let viewer: Option<Viewer> = .Some(Viewer { clerk_id: me.clone(), circle: .Some("org_1") })
+            write_round(game, viewer, .New { number: 1 }, [.Cards { blitz: 0, played: 21 }, .Cards { blitz: 3, played: 14 }])?
+            write_round(game, viewer, .New { number: 2 }, [.Total(24), .Total(30)])?
+            let .Some(s) = load_stats(me)? else { fail std.NotFound {} }
+            assert [s.games, s.wins, s.decided, s.best_run, s.run] == [1, 1, 1, 1, 1]
+            // The round typed as totals counts for points, never for blitzes or cards.
+            assert [s.rounds, s.card_rounds, s.blitzes] == [2, 1, 1]
+            assert [s.best_round, s.worst_round] == [24, 21] && s.cards_each == "21.0"
+            let recent = recent_games(me)?
+            assert recent.len() == 1
+            assert recent[0].won == .Some(true)
+            assert [recent[0].score, recent[0].place, recent[0].players] == [45, 1, 2]
+            let others = rivals(me)?
+            assert others.len() == 1
+            assert others[0].name == "Ben"
+            assert [others[0].games, others[0].my_wins, others[0].their_wins] == [1, 1, 0]
+            assert shown(send(.Get, "/dashboard", "$me:org_1", "none", ""))?.contains("1 won in a row")
+        }
+    }
+}
+
+test "a player with no games yet has empty stats" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool) } {
+            let .Some(s) = load_stats("nobody")? else { fail std.NotFound {} }
+            assert [s.games, s.rounds, s.best_run, s.run] == [0, 0, 0, 0]
+            assert recent_games("nobody")?.len() == 0 && rivals("nobody")?.len() == 0
+        }
+    }
+}

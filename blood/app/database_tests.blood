@@ -1,7 +1,7 @@
 /// Score writes against a real Postgres. Run them with `./test.sh`, which makes a throwaway one.
 namespace app
 
-priv fn connect() -> sql.pg.Pool needs { std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Fs } fails { sql.Error, std.NotFound } {
+pub fn connect() -> sql.pg.Pool needs { std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Fs } fails { sql.Error, std.NotFound } {
     let url = std.sys.Env.var("BLITZER_TEST_DATABASE_URL") ?? fail std.NotFound {}
     sql.pg.Pool.open_url(url)?
 }
@@ -12,7 +12,7 @@ priv fn ana(game: str, circle: Option<str>) -> Option<Viewer> {
 }
 
 /// A new game for Ana, a member, and Ben, a guest.
-priv fn seed_game(kind: str, target: i64) -> str needs { sql.Db } fails { sql.Error } {
+pub fn seed_game(kind: str, target: i64) -> str needs { sql.Db } fails { sql.Error } {
     let game: str = sql"""
         INSERT INTO "Game" (id, organization_id, win_threshold, kind)
         VALUES (gen_random_uuid()::text, 'org_1', $target, $kind::"GameKind") RETURNING id

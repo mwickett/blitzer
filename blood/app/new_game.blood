@@ -57,14 +57,15 @@ priv struct SeatJson { user_id: Option<str>, guest_id: Option<str>, name: Option
 pub fn create_game(viewer: Viewer, circle: str, setup: Setup) -> str
     needs { sql.Db, Accounts } fails { sql.Error, SetupProblem, AccountsUnavailable }
 {
+    // Only people on the roster this Circle was offered can be seated.
+    let roster = load_roster(circle, Accounts.members(circle)?)?
+    let setup = seat_known_names(roster, setup)
     let count = setup.players.len() + setup.new_guests.len()
     if count < 2 { fail SetupProblem { message: "A game needs at least 2 players." } }
     if count > rules.MAX_PLAYERS { fail SetupProblem { message: "A game seats up to ${rules.MAX_PLAYERS} players." } }
     if setup.target < rules.MIN_TARGET || setup.target > rules.MAX_TARGET {
         fail SetupProblem { message: "Enter a target between ${rules.MIN_TARGET} and ${rules.MAX_TARGET}." }
     }
-    // Only people on the roster this Circle was offered can be seated.
-    let roster = load_roster(circle, Accounts.members(circle)?)?
     let seats: Vec<SeatJson> = []
     let wanted: Vec<Option<str>> = []
     for i in 0..setup.players.len() {
@@ -90,6 +91,32 @@ pub fn create_game(viewer: Viewer, circle: str, setup: Setup) -> str
     let colors = rules.assign_colors(wanted)
     for i in 0..seats.len() { seats[i].color = colors[i].clone() }
     insert_game(viewer.clerk_id, circle, setup.target, std.json.encode(seats))?
+}
+
+/// Typing the name of someone already on the roster seats that person, not a second one.
+priv fn seat_known_names(r: Roster, setup: Setup) -> Setup {
+    let players = setup.players.clone()
+    let new_guests: Vec<str> = []
+    for name in setup.new_guests {
+        let known = key_named(r, name)
+        if known.len() == 0 {
+            new_guests.push(name.clone())
+        } else if !players.contains(known) {
+            players.push(known)
+        }
+    }
+    Setup { players, new_guests, target: setup.target }
+}
+
+/// The roster key of the player with this name, whatever its case, or empty.
+priv fn key_named(r: Roster, name: str) -> str {
+    for m in r.members {
+        if std.text.lower(m.name) == std.text.lower(name) { return "user:${m.id}" }
+    }
+    for g in r.guests {
+        if std.text.lower(g.name) == std.text.lower(name) { return "guest:${g.id}" }
+    }
+    ""
 }
 
 priv fn on_roster(r: Roster, key: str) -> Option<(bool, RosterRow)> {

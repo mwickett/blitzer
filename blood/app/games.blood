@@ -190,7 +190,7 @@ priv fn outcome(g: ListedGame) -> str {
 }
 
 /// Home leads with the table: the game being played, or the last one to play again.
-pub fn home_page(active: Option<Game>, last: Option<ListedGame>, p: Page) -> http.Response {
+pub fn home_page(active: Option<Game>, last: Option<ListedGame>, stats: Option<Stats>, recent: [RecentGame], rivals: [Rival], p: Page) -> http.Response {
     page(p, 200) { b =>
         b.raw(r#"<section class="card big">"#)
         if active is .Some(g) {
@@ -208,6 +208,7 @@ pub fn home_page(active: Option<Game>, last: Option<ListedGame>, p: Page) -> htt
             b.raw(r#"<h1>Cards out? Start a game.</h1><p>Score a game of Dutch Blitz and it shows up here.</p><a class="btn" href="/games/new">Start a game</a>"#)
         }
         b.raw("</section>")
+        if stats is .Some(s) && s.games > 0 { stats_section(mut b, s, recent, rivals) }
     }
 }
 

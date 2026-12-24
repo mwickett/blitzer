@@ -1,0 +1,55 @@
+/// Tokens signed by a key made for these tests, valid from 990 to 1060.
+namespace app
+
+priv const KEY: str = """
+    -----BEGIN PUBLIC KEY-----
+    MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzNYauK9ENulZPQfhzmSp
+    wDgkr/4/gN6mIH6GN8iFwmo6ihPDG7CJpqA/31Z+Jd6thcPtGXg1Z+fSYJamCciu
+    ocTEuxh329L70mkSX95SNqfB19N1yMBmbRr2ZA8mXh98E2pln1KkjxLTlffLj9E+
+    W+qqkQDJb1gTVCe5Cu4AfENsKnnTBRfesBWRelzVoSSt7Mt4GmWRSqL3xWjGYJEs
+    9mww/FEBHsROkHNUbUo2ICDmY/kOJoFPI0z6b1Nt9eU2IQeQB9FBQ392yMHq5UIh
+    4MAP/BCa8A0QNcPC5ZgHyjn0qK5ECnTvHR/PYzYeJIL1lHP2k4sM2upSgbo4J9G8
+    KQIDAQAB
+    -----END PUBLIC KEY-----
+    """
+priv const WITH_CIRCLE: str = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6Imluc190ZXN0In0.eyJpc3MiOiJodHRwczovL2NsZXJrLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXJfYW5hIiwiYXpwIjoiaHR0cHM6Ly9ibGl0emVyLmV4YW1wbGUudGVzdCIsInNpZCI6InNlc3NfMSIsImlhdCI6MTAwMCwibmJmIjo5OTAsImV4cCI6MTA2MCwidiI6Miwic3RzIjoiYWN0aXZlIiwibyI6eyJpZCI6Im9yZ18xIiwicm9sIjoiYWRtaW4iLCJzbGciOiJmYW0ifX0.oolG_cvvqGjUPSuEWavYz5KJ0C5ui614LDMKD9OYedyhHasNyB1T_7ET41lKJD1KWpc0_8-uJC37sCAXcn_LEmj5-mmOXZH_OzTQSZqoNpot3F-rJWCdghMql5oYJD5QiF3QME7WOcSsK07i6ovz1r5newPdi9jN7UeMCnrI6sxwC8_vaG0krNGoluDNAudW31rndgdLFuOjlRynl-6bsEb7TAUtDBF1oo-fMlYtJ8hcB54ue8sPQ7C7_UcQsecLaoTlz9g4WdHBqN5y_FoxgTzlMLOAEhT0dUfugxWyfq9rA6ZDJLt7r8700zQ8n9A1hA_WW4BccV1W3L9l2Xdu9A"
+priv const OLD_FORMAT: str = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6Imluc190ZXN0In0.eyJpc3MiOiJodHRwczovL2NsZXJrLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXJfYW5hIiwiYXpwIjoiaHR0cHM6Ly9ibGl0emVyLmV4YW1wbGUudGVzdCIsInNpZCI6InNlc3NfMSIsImlhdCI6MTAwMCwibmJmIjo5OTAsImV4cCI6MTA2MCwib3JnX2lkIjoib3JnXzkifQ.TwCSI6VSh-s_2Jn21_ArI8nZ7S8v299iQg2stQPt3u7xD3lJ5czDlfoM82vG_vQ885nd4PUZNF48JUds38NY7kMapU8GlWBF1dD2tvxZIXCm7lGtWLiGp5AgwopO-l91aZrzRtLE4akTQ5OKrhd3_pqkucCE5ibWjPcq5v1Hn8Z0kben8B9FtNVacrFttoOhXkNMXc1xrA0pNKW4q0vekadQRZXrHzA4tqXanhOgsCjEy87YqZj077y_2p_4R8w0QE_v35vk2kPhjiz-8aMgyxnwK0-RpSYbcwJ3ZBXqwMv34F9rj75e6-vOiyDyUE1CmDxAsWSIFLZFTsIMgNeRZw"
+priv const NO_CIRCLE: str = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6Imluc190ZXN0In0.eyJpc3MiOiJodHRwczovL2NsZXJrLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXJfYW5hIiwiYXpwIjoiaHR0cHM6Ly9ibGl0emVyLmV4YW1wbGUudGVzdCIsInNpZCI6InNlc3NfMSIsImlhdCI6MTAwMCwibmJmIjo5OTAsImV4cCI6MTA2MH0.eu18xsfigyXQqZ6njf4Zaw456yceQTHTKYm0LjYoqdKt0lprdu2jNQow7o8-rKl4Ct7zGEV9tBE3QrcpMhrUOZwslTyuDbIfjndtGxhOL6Sh7w2O357O--z7iZOPiVKdCh4mZwZYF9QVK4ZFBE44Abh7XXHb1Zdix5Sqd3gJsd8mTIpgpK9MJT9o94bD0i_aphc1GskQUDDMWW-RJbntnK-3FTLCQSf8Szu3PhFAKYj4Fb2pD9BBY5wHrKmyr6Bs1NoVgHVjRWDplYXWklKdjMe7jpcfMbGF7XDK_6aio5LbRqMWx_lH8TW31hJhu_YsYxX6K_z7YKMRagcVnUO7pg"
+priv const PENDING: str = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6Imluc190ZXN0In0.eyJpc3MiOiJodHRwczovL2NsZXJrLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXJfYW5hIiwiYXpwIjoiaHR0cHM6Ly9ibGl0emVyLmV4YW1wbGUudGVzdCIsInNpZCI6InNlc3NfMSIsImlhdCI6MTAwMCwibmJmIjo5OTAsImV4cCI6MTA2MCwic3RzIjoicGVuZGluZyJ9.drAs0WMH70VfhhTsoNVfQqG0HFRZlkXvVfgnn1aRbUM5o3Fr52Vtxv0cF0orMi3wrPMK8GUV6sECjtccVGeG1xbT6KFXsjb9jRoLIP_C17ibHLu1o4Oq84pCuTE8DpzJsRldXVbkOkcf0D-Ml_bgb9M_sk8O7icWSdLQyh1AaBmff_tnbvFn7mDDRIBXjsWNe17JgGdgTmeTUPUcgVG4CU83-SAWFJ8CCRUC2Nx1RY5ncGH1ppRQYi0cLBgmIWf3YmT5TYagKNKxmxkRXgYGdBeadZVDL9BStaxI1i8vfUGNk35MAsjMyQNXJ25glB4S2-fY3tf8D1rJmK99lpGB8w"
+priv const FORGED: str = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6Imluc190ZXN0In0.eyJpc3MiOiJodHRwczovL2NsZXJrLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXJfYmVuIiwiYXpwIjoiaHR0cHM6Ly9ibGl0emVyLmV4YW1wbGUudGVzdCIsInNpZCI6InNlc3NfMSIsImlhdCI6MTAwMCwibmJmIjo5OTAsImV4cCI6MTA2MH0.oolG_cvvqGjUPSuEWavYz5KJ0C5ui614LDMKD9OYedyhHasNyB1T_7ET41lKJD1KWpc0_8-uJC37sCAXcn_LEmj5-mmOXZH_OzTQSZqoNpot3F-rJWCdghMql5oYJD5QiF3QME7WOcSsK07i6ovz1r5newPdi9jN7UeMCnrI6sxwC8_vaG0krNGoluDNAudW31rndgdLFuOjlRynl-6bsEb7TAUtDBF1oo-fMlYtJ8hcB54ue8sPQ7C7_UcQsecLaoTlz9g4WdHBqN5y_FoxgTzlMLOAEhT0dUfugxWyfq9rA6ZDJLt7r8700zQ8n9A1hA_WW4BccV1W3L9l2Xdu9A"
+priv const UNSIGNED: str = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2NsZXJrLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXJfYW5hIiwiYXpwIjoiaHR0cHM6Ly9ibGl0emVyLmV4YW1wbGUudGVzdCIsInNpZCI6InNlc3NfMSIsImlhdCI6MTAwMCwibmJmIjo5OTAsImV4cCI6MTA2MH0."
+
+priv fn seen(token: str, now: i64, origin: str) -> str fails { std.Malformed } {
+    let config = ClerkConfig { modulus: rsa_modulus(KEY)?, origin: origin.clone(), secret_key: "" }
+    match read_session(token, config, now) {
+        .Some(v) => "${v.clerk_id} in ${v.circle.clone() ?? "no circle"}",
+        .None => "signed out",
+    }
+}
+
+priv const SITE: str = "https://blitzer.example.test"
+
+test "a Clerk session names the player and their active Circle" {
+    assert seen(WITH_CIRCLE, 1000, SITE)? == "user_ana in org_1"
+    assert seen(OLD_FORMAT, 1000, SITE)? == "user_ana in org_9"
+    assert seen(NO_CIRCLE, 1000, SITE)? == "user_ana in no circle"
+}
+
+test "a token that is forged, unsigned, expired, early, pending or for another site signs nobody in" {
+    assert seen(FORGED, 1000, SITE)? == "signed out"
+    assert seen(UNSIGNED, 1000, SITE)? == "signed out"
+    assert seen("", 1000, SITE)? == "signed out"
+    assert seen(WITH_CIRCLE, 1066, SITE)? == "signed out"
+    assert seen(WITH_CIRCLE, 900, SITE)? == "signed out"
+    assert seen(PENDING, 1000, SITE)? == "signed out"
+    assert seen(WITH_CIRCLE, 1000, "https://evil.example.test")? == "signed out"
+}
+
+test "every page of a Circle's members is read" {
+    let config = ClerkConfig { modulus: [], origin: SITE, secret_key: "sk_test" }
+    provide { std.sys.Clock.Fixed, http.Client.Stub(.empty()), Accounts.Clerk(move config) } {
+        let member = r#"{"public_user_data": {"user_id": "user_ana"}}"#
+        http.ClientStubCtrl.on_get("/v1/organizations/org_1/memberships", 200, "{\"data\": [$member], \"total_count\": 2}")
+        assert Accounts.members("org_1")? == ["user_ana", "user_ana"]
+    }
+}
