@@ -1,0 +1,41 @@
+/// The note and tag on a game. Anyone who may score it may write them, during or after play.
+namespace app
+
+pub const NOTE_LENGTH: u64 = 280
+pub const TAG_LENGTH: u64 = 24
+
+/// A tag on one line, with single spaces.
+pub fn tidy_tag(raw: str) -> str { std.text.join([word.clone() for word in raw.split_whitespace()], " ") }
+
+/// Saves both, clearing whichever is blank. Gives what to tell the player when one is too long.
+pub fn save_note(game: str, note: str, tag: str) -> str needs { sql.Db } fails { sql.Error } {
+    let clean = note.trim()
+    let label = tidy_tag(tag)
+    if clean.char_count() > NOTE_LENGTH { return "Keep the note to $NOTE_LENGTH characters." }
+    if label.char_count() > TAG_LENGTH { return "Keep the tag to $TAG_LENGTH characters." }
+    let _ = sql"""
+        UPDATE "Game" SET note = NULLIF($clean, ''), tag = NULLIF($label, '') WHERE id = $game
+        """.exec()?
+    ""
+}
+
+pub fn note_section(mut b: http.HtmlBuf, g: Game, may_write: bool) {
+    if g.note is .Some(note) {
+        b.raw(r#"<section class="notice"><p class="eyebrow">Note</p>"#)
+        b.elem("p", [("style", "white-space:pre-line")], note)
+        b.raw("</section>")
+    }
+    if !may_write { return }
+    b.raw(r#"<details class="card"><summary class="item">"#)
+    b.text(if g.note is .Some(_) || g.tag is .Some(_) { "Edit the note or tag" } else { "Add a note or tag" })
+    b.raw(r#"</summary><form class="item" method="post""#)
+    let _ = b.attr_url("action", "/games/${g.id}/note")
+    b.raw(r#"><label for="note">Note</label><textarea class="field" id="note" name="note" rows="3""#)
+    let _ = b.attr("maxlength", "$NOTE_LENGTH")
+    b.raw(">\n")
+    b.text(g.note.clone() ?? "")
+    b.raw(r#"</textarea><label for="tag">Tag</label><input class="field" id="tag" name="tag" placeholder="Such as Christmas""#)
+    let _ = b.attr("maxlength", "$TAG_LENGTH")
+    let _ = b.attr("value", g.tag.clone() ?? "")
+    b.raw(r#"><button class="btn paper small">Save</button></form></details>"#)
+}

@@ -27,4 +27,4 @@ DATABASE_URL=postgres://... BLITZER_ACCOUNTS=local ./dist/blitzer
 - Upstream calls Blood pre-alpha and not for production. Its TLS and cryptography are unaudited, and this server uses them to reach Clerk and to check sessions.
 - Clerk session renewal (`app/renew.blood` and `renew` in `assets/app.js`) follows Clerk's own SDK but has only been tested with made-up keys.
 - One thread answers every request, and a database query holds it. That is quick beside a local database and will not be beside a distant one.
-- Not ported: pictures for sharing a year, Insights and AI stories, email (including the welcome email), MCP, photos, notes and tags, forecasts, guides, dashboard customising, analytics and error reporting.
+- Not ported: pictures for sharing a year, Insights and AI stories, email (including the welcome email), MCP, photos, forecasts, guides, dashboard customising, analytics and error reporting.

@@ -16,16 +16,19 @@ pub fn game_page(g: Game, may_score: bool, won: [(rules.Badge, str)], p: Page) -
         b.raw(r#"<div class="head">"#)
         b.elem("p", [("class", "eyebrow")], kicker(g))
         b.elem("h1", [], headline(g, sums, order))
+        if g.tag is .Some(tag) {
+            b.raw(r#"<p><a class="sub""#)
+            let _ = b.attr_url("href", games_url("all", tag, ""))
+            b.raw(">")
+            b.text("#$tag")
+            b.raw("</a></p>")
+        }
         b.raw("</div>")
         standings(mut b, g, rounds, sums, order)
         if g.finished { moment_list(mut b, g, rounds) }
         if won.len() > 0 { new_badge_list(mut b, won) }
         if g.rounds.len() > 0 { round_table(mut b, g, may_score) }
-        if g.note is .Some(note) {
-            b.raw(r#"<section class="notice"><p class="eyebrow">Note</p>"#)
-            b.elem("p", [], note)
-            b.raw("</section>")
-        }
+        note_section(mut b, g, may_score)
         if may_score { actions(mut b, g) }
     }
 }
@@ -100,6 +103,8 @@ priv fn standings(mut b: http.HtmlBuf, g: Game, rounds: [rules.Round], sums: [i6
         b.raw(r#"<div class="sub">"#)
         if g.winner_id == .Some(s.id.clone()) {
             b.raw("Winner")
+        } else if g.finished {
+            b.text("${plain(sums[order[0]] - sums[seat])} behind")
         } else {
             if rounds.len() > 0 { b.text("${signed(rounds[rounds.len() - 1].points(seat))} · ") }
             b.text("${std.num.max(0, g.target - sums[seat])} to go")
