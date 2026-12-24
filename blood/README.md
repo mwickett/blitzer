@@ -27,4 +27,4 @@ DATABASE_URL=postgres://... BLITZER_ACCOUNTS=local ./dist/blitzer
 - Upstream calls Blood pre-alpha and not for production. Its TLS and cryptography are unaudited, and this server uses them to reach Clerk and to check sessions.
 - Clerk session renewal is not built, so an expired session has to go back through sign-in.
 - One thread answers every request, and a database query holds it. That is quick beside a local database and will not be beside a distant one.
-- Not ported: badges, Year in Blitz, Insights and AI stories, email (including the welcome email), MCP, photos, notes and tags, forecasts, highlights, guides, dashboard customising, analytics and error reporting.
+- Not ported: badges, Year in Blitz, Insights and AI stories, email (including the welcome email), MCP, photos, notes and tags, forecasts, guides, dashboard customising, analytics and error reporting.

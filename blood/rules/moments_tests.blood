@@ -1,0 +1,37 @@
+namespace rules
+
+/// Rounds typed as totals, one list a round.
+priv fn played(rounds: [Vec<i64>]) -> Vec<Round> { [Round { hands: [.Some(.Total(points)) for points in row] } for row in rounds] }
+
+priv fn titles(found: [Moment]) -> Vec<str> { [m.tell(["Ana", "Ben", "Cy"]).0.clone() for m in found] }
+
+test "leading throughout is wire to wire, and a quick full game is a short fuse" {
+    let game = played([[30, 5, 6], [30, 5, 6], [30, 5, 6]])
+    assert moments(3, game, 0, 75) == [.WireToWire { seat: 0 }, .ShortFuse { seat: 0, rounds: 3 }]
+    assert titles(moments(3, game, 0, 50)) == ["Wire to wire"]
+}
+
+test "going from last to first past a leader who falls to last" {
+    let game = played([[0, 20, 10], [10, -5, 5], [30, -12, 4], [40, 0, 5], [5, 1, 5]])
+    let found = moments(3, game, 0, 75)
+    assert found == [.Comeback { seat: 0, deficit: 20, round: 1 }, .Tornado { seat: 0, victim: 1, round: 1 }, .UTurn { seat: 0, round: 3 }]
+}
+
+test "a tie between two leads is not a change of lead" {
+    let through_tie = played([[10, 5], [0, 5], [10, 5], [10, 5], [50, 40]])
+    assert titles(moments(2, through_tie, 0, 75)) == []
+    let back_and_forth = played([[10, 5], [0, 10], [10, 0], [10, 5], [50, 40]])
+    assert moments(2, back_and_forth, 0, 75) == [.Seesaw { changes: 2 }]
+}
+
+test "blitzes in a row count only rounds entered as cards" {
+    let blitz: Hand = .Cards { blitz: 0, played: 10 }
+    let other: Hand = .Cards { blitz: 9, played: 1 }
+    let row = Round { hands: [.Some(blitz), .Some(other)] }
+    let typed = Round { hands: [.Some(.Total(10)), .Some(.Total(5))] }
+    let rounds: Vec<Round> = [row.clone(), row.clone(), typed, row.clone(), row.clone(), row.clone()]
+    let found = moments(2, rounds, 0, 75)
+    assert found[found.len() - 2] == .BlitzStreak { seat: 0, length: 3 }
+    assert found[found.len() - 1] == .Shortcoming { seat: 1, points: -80 }
+    assert found[found.len() - 1].tell(["Ana", "Ben"]).1 == "Ben finished on −80 points."
+}

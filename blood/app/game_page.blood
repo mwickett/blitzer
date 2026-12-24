@@ -18,6 +18,7 @@ pub fn game_page(g: Game, may_score: bool, p: Page) -> http.Response {
         b.elem("h1", [], headline(g, sums, order))
         b.raw("</div>")
         standings(mut b, g, rounds, sums, order)
+        if g.finished { moment_list(mut b, g, rounds) }
         if g.rounds.len() > 0 { round_table(mut b, g, may_score) }
         if g.note is .Some(note) {
             b.raw(r#"<section class="notice"><p class="eyebrow">Note</p>"#)
@@ -26,6 +27,24 @@ pub fn game_page(g: Game, may_score: bool, p: Page) -> http.Response {
         }
         if may_score { actions(mut b, g) }
     }
+}
+
+/// The turning points of a finished game.
+priv fn moment_list(mut b: http.HtmlBuf, g: Game, rounds: [rules.Round]) {
+    let .Some(id) = g.winner_id.clone() else { return }
+    let .Some(winner) = seat_of(g.seats, id) else { return }
+    let found = rules.moments(g.seats.len(), rounds, winner, g.target)
+    if found.len() == 0 { return }
+    let names: Vec<str> = [s.name.clone() for s in g.seats]
+    b.raw(r#"<section><h2>How it went</h2><ul class="card">"#)
+    for m in found {
+        let (title, detail) = m.tell(names)
+        b.raw(r#"<li class="rival"><span class="who">"#)
+        b.elem("span", [("class", "name")], title)
+        b.elem("span", [("class", "sub")], detail)
+        b.raw("</span></li>")
+    }
+    b.raw("</ul></section>")
 }
 
 /// Changes whenever anything on the game page does.
