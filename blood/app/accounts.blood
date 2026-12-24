@@ -9,6 +9,10 @@ pub service Accounts {
     fn viewer(token: str) -> Option<Viewer>;
     /// The Clerk ids of everyone in a Circle.
     fn members(circle: str) -> Vec<str> fails { AccountsUnavailable };
+    /// The player's name and email, for making their local account.
+    fn profile(clerk_id: str) -> Profile fails { AccountsUnavailable };
+    /// Deletes the player's login. One that is already gone counts as deleted.
+    fn remove(clerk_id: str) fails { AccountsUnavailable };
 }
 
 /// The parts of a Clerk session token the app reads. Version 2 tokens carry the active Circle in
@@ -112,6 +116,29 @@ pub layer Accounts.Clerk(move config: ClerkConfig): Accounts needs { http.Client
         }
         out
     }
+
+    fn profile(clerk_id: str) -> Profile fails { AccountsUnavailable } {
+        let user = try {
+            let req = http.ClientRequest.get(user_url(clerk_id)).with_bearer(config.secret_key)?
+            http.Client.execute(req)?.filter_status_ok()?.json<ClerkUser>()?
+        } catch { _ => fail AccountsUnavailable {} }
+        user.profile() ?? fail AccountsUnavailable {}
+    }
+
+    fn remove(clerk_id: str) fails { AccountsUnavailable } {
+        let status = try {
+            let req = http.ClientRequest.new(.Delete, user_url(clerk_id)).with_bearer(config.secret_key)?
+            http.Client.execute(req)?.status
+        } catch { _ => fail AccountsUnavailable {} }
+        if status != 200 && status != 404 { fail AccountsUnavailable {} }
+    }
+}
+
+/// A user's address in Clerk's API.
+priv fn user_url(clerk_id: str) -> str {
+    let url = "https://api.clerk.com/v1/users/"
+    std.url.encode_component(mut url, clerk_id)
+    url
 }
 
 /// Development only: the token is `<clerk id>` or `<clerk id>:<circle>`, unsigned, and every
@@ -129,6 +156,12 @@ pub layer Accounts.Local: Accounts needs { sql.Db } {
             """.query_as<IdRow>() catch { _ => fail AccountsUnavailable {} }
         [r.id.clone() for r in ids]
     }
+
+    fn profile(clerk_id: str) -> Profile fails { AccountsUnavailable } {
+        Profile { clerk_id: clerk_id.clone(), email: "$clerk_id@local.invalid", username: .Some(clerk_id.clone()) }
+    }
+
+    fn remove(_clerk_id: str) fails { AccountsUnavailable } {}
 }
 
 @derive(sql.Row)

@@ -11,6 +11,8 @@ pub struct Site {
     pub sign_in_url: str
     /// Where players reach the site, for join links.
     pub origin: str
+    /// Checks deliveries from Clerk. Empty turns webhooks off.
+    pub webhook_secret: str
 }
 
 priv const HOME: u32 = 0
@@ -37,8 +39,11 @@ priv const CODE_FORM: u32 = 20
 priv const JOIN_CODE: u32 = 21
 priv const JOIN_FORM: u32 = 22
 priv const JOIN: u32 = 23
+priv const ACCOUNT: u32 = 24
+priv const DELETE_ACCOUNT: u32 = 25
+priv const WEBHOOK: u32 = 26
 
-pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.Stdio } {
+pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.Stdio, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", HOME)?
         b.add(.Get, "/assets/{name}", ASSET)?
@@ -62,6 +67,9 @@ pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.S
         b.add(.Post, "/join", JOIN_CODE)?
         b.add(.Get, "/join/{token}", JOIN_FORM)?
         b.add(.Post, "/join/{token}", JOIN)?
+        b.add(.Get, "/account", ACCOUNT)?
+        b.add(.Post, "/account", DELETE_ACCOUNT)?
+        b.add(.Post, "/api/webhooks", WEBHOOK)?
         b.add(.Get, "/sign-in", SIGN_IN)?
         b.add(.Get, "/healthz", HEALTH)?
     }
@@ -69,9 +77,10 @@ pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.S
     fn handle(mut req: http.Request) -> http.Response { secured(respond(site, req)) }
 }
 
-priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, std.sys.Stdio } {
+priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, std.sys.Stdio, std.sys.Clock } {
     if http.unmatched_response(req) is .Some(answer) { return answer }
     if req.route_id == ASSET { return asset(site, req.param(0) ?? "") }
+    if req.route_id == WEBHOOK { return webhook(site, req) }
     let viewer = session(req)
     let p = Page { title: "Blitzer", signed_in: viewer is .Some(_), version: site.version.clone() }
     if req.method() is .Post && !same_origin(req) {
@@ -85,6 +94,38 @@ priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, 
             std.sys.Stdio.eprintln("${req.route_pattern() ?? "?"} failed: $e")
             message_page(p, 503, "Something went wrong. Please try again.")
         }
+    }
+}
+
+/// Clerk's deliveries carry a signature instead of a session.
+priv fn webhook(site: Site, req: http.Request) -> http.Response needs { sql.Db, std.sys.Stdio, std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    let genuine = signed_by_clerk(site.webhook_secret, req.header("svix-id") ?? "", req.header("svix-timestamp") ?? "",
+        req.header("svix-signature") ?? "", req.body_bytes(), now)
+    if !genuine { return http.Response.text(400, "Webhook verification failed") }
+    let status = apply_event(std.bytes.to_str(req.body_bytes()) ?? "") catch {
+        e => {
+            std.sys.Stdio.eprintln("Webhook failed: $e")
+            500
+        }
+    }
+    if status != 200 { std.sys.Stdio.eprintln("Webhook answered $status") }
+    http.Response.text(status, "")
+}
+
+/// Makes the local account of someone who has just signed up, in case they act before Clerk's
+/// webhook arrives. Gives the message to show when they have no usable account.
+priv fn settle_account(viewer: Viewer) -> str needs { sql.Db, Accounts } fails { sql.Error, AccountsUnavailable } {
+    match account_active(viewer.clerk_id)? {
+        .Some(true) => "",
+        .Some(false) => "This account has been deleted.",
+        .None => try {
+            provision(Accounts.profile(viewer.clerk_id)?)?
+            ""
+        } catch {
+            EmailTaken {} => "An account already exists for this email. Sign in with that account to continue.",
+            _ => ?,
+        },
     }
 }
 
@@ -120,6 +161,10 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
         }
         PICKUP_FORM | OPEN_PICKUP | LOBBY | START | JOIN_CODE | JOIN => {
             let .Some(v) = viewer else { return redirect("/sign-in") }
+            if req.route_id == OPEN_PICKUP || req.route_id == JOIN {
+                let blocked = settle_account(v)?
+                if blocked.len() > 0 { return message_page(p, 403, blocked) }
+            }
             pickup(site, req, v, id, p)?
         }
         _ => {
@@ -150,6 +195,17 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
             let .Some(circle) = viewer.circle.clone() else { return message_page(own, 200, "Choose an active Circle to see its standings.") }
             circle_page(circle_standings(circle)?, circle_records(circle)?, head_to_head(circle)?, own)
         }
+        ACCOUNT => account_page("", 200, Page { title: "Delete account", ..p.clone() }),
+        DELETE_ACCOUNT => {
+            let fields = form(req)
+            if field(fields, "sure") != "on" {
+                return account_page("Tick the box to confirm.", 422, Page { title: "Delete account", ..p.clone() })
+            }
+            // Ours first: if Clerk then can't be reached, trying again finishes the job.
+            deactivate(viewer.clerk_id, field(fields, "anonymize") == "on")?
+            Accounts.remove(viewer.clerk_id)?
+            redirect("/").with_header("set-cookie", "__session=; Path=/; Max-Age=0; Secure; SameSite=Lax")
+        }
         NEW_GAME | CREATE_GAME => new_game(req, viewer, p)?,
         REMATCH => {
             let .Some(circle) = viewer.circle.clone() else { return message_page(p, 403, "No active circle.") }
@@ -169,6 +225,8 @@ priv fn new_game(req: http.Request, viewer: Viewer, p: Page) -> http.Response
     let .Some(circle) = viewer.circle.clone() else {
         return message_page(own, 200, "Circle games need an active Circle. You can still open a pickup game at /pickup/new.")
     }
+    let blocked = settle_account(viewer)?
+    if blocked.len() > 0 { return message_page(own, 403, blocked) }
     let problem = ""
     if req.route_id == CREATE_GAME {
         let setup = read_setup(form(req))

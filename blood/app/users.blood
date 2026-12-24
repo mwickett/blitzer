@@ -1,0 +1,104 @@
+/// Players' local accounts, which follow their Clerk ones.
+///
+/// The Clerk id owns an account for good. A matching email never moves one to someone else.
+namespace app
+
+pub struct Profile {
+    pub clerk_id: str
+    pub email: str
+    pub username: Option<str> = .None
+    pub avatar: Option<str> = .None
+}
+
+/// Another account already uses this email.
+pub struct EmailTaken {}
+
+@derive(sql.Row)
+priv struct AccountRow { deactivated: bool }
+
+/// Whether the player has an account and may use it, or `None` when they have no account.
+pub fn account_active(clerk_id: str) -> Option<bool> needs { sql.Db } fails { sql.Error } {
+    let row = sql"""
+        SELECT deactivated_at IS NOT NULL AS deactivated FROM "User" WHERE clerk_user_id = $clerk_id
+        """.query_opt<AccountRow>()?
+    match row {
+        .Some(r) => .Some(!r.deactivated),
+        .None => .None,
+    }
+}
+
+/// Makes the account if there is none. An existing one is left alone, so a late `user.created`
+/// cannot undo a newer change.
+pub fn provision(profile: Profile) needs { sql.Db } fails { sql.Error, EmailTaken } {
+    let (id, email, avatar) = (profile.clerk_id.clone(), profile.email.clone(), profile.avatar.clone())
+    for attempt in 0..5 {
+        // Their own name first, then made-up ones until one is free.
+        let name: Option<str> = if attempt == 0 { profile.username.clone() } else { .None }
+        let made = sql"""
+            INSERT INTO "User" (id, clerk_user_id, email, username, "avatarUrl")
+            SELECT gen_random_uuid()::text, $id, $email, COALESCE(NULLIF($name::text, ''),
+                (ARRAY['Happy','Fast','Slow','Big','Small','Cool','Warm','Funny','Bright','Lucky'])[1 + floor(random() * 10)::int] ||
+                (ARRAY['Bucket','Pump','Wagon','Plow','Barn','Horse','Quilt','Fiddle','Apple','Lantern'])[1 + floor(random() * 10)::int] ||
+                floor(random() * 10000)::int), $avatar
+            ON CONFLICT DO NOTHING RETURNING id
+            """.scalar_opt<str>()?
+        if made is .Some(_) || account_active(id)? is .Some(_) { return }
+        let clash: Option<str> = sql"""
+            SELECT id FROM "User" WHERE email = $email
+            """.scalar_opt<str>()?
+        if clash is .Some(_) { fail EmailTaken {} }
+    }
+    fail sql.Error.Busy
+}
+
+/// Brings an account up to date with Clerk, making it if needed. A deleted account stays frozen,
+/// and a name someone else already has here is not taken from them.
+pub fn sync_profile(profile: Profile) needs { sql.Db } fails { sql.Error, EmailTaken } {
+    provision(profile)?
+    let (id, email, name, avatar) = (profile.clerk_id.clone(), profile.email.clone(), profile.username.clone(), profile.avatar.clone())
+    let clash: Option<str> = sql"""
+        SELECT o.id FROM "User" o WHERE o.email = $email AND o.clerk_user_id <> $id
+            AND EXISTS (SELECT 1 FROM "User" WHERE clerk_user_id = $id AND deactivated_at IS NULL)
+        """.scalar_opt<str>()?
+    if clash is .Some(_) { fail EmailTaken {} }
+    let _ = sql"""
+        UPDATE "User" u SET email = $email, "avatarUrl" = $avatar,
+            username = CASE WHEN COALESCE($name::text, '') = '' OR EXISTS (SELECT 1 FROM "User" o WHERE o.username = $name AND o.id <> u.id)
+                THEN u.username ELSE $name END
+        WHERE clerk_user_id = $id AND deactivated_at IS NULL
+        """.exec()?
+}
+
+/// Closes an account but keeps its rows, so everyone else's games still add up. The email is
+/// released for a fresh sign-up. `anonymize` also replaces the name and picture with a numbered
+/// "Former player". Doing it again is harmless.
+pub fn deactivate(clerk_id: str, anonymize: bool) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        UPDATE "User" SET deactivated_at = now() AT TIME ZONE 'utc', email = 'former-player-' || id || '@deactivated.invalid'
+        WHERE clerk_user_id = $clerk_id AND deactivated_at IS NULL
+        """.exec()?
+    if !anonymize { return }
+    // Stories name the player, so they go too and are written again when next read. The lock keeps
+    // two people leaving at once from getting the same number.
+    sql.tx_write({ mut tx =>
+        let _ = tx.exec(sql"""
+        SELECT pg_advisory_xact_lock(hashtext('former-player'))
+        """)?
+        let _ = tx.exec(sql"""
+        WITH gone AS (
+            UPDATE "User" SET "avatarUrl" = NULL, dashboard_layout = NULL, anonymized_at = now() AT TIME ZONE 'utc',
+                username = 'Former player ' || (SELECT COALESCE(max(substring(username FROM '^Former player ([0-9]{1,9})$$')::int), 0) + 1 FROM "User")
+            WHERE clerk_user_id = $clerk_id AND anonymized_at IS NULL RETURNING id
+        )
+        DELETE FROM "GameStory" WHERE game_id IN (SELECT "gameId" FROM "GamePlayers" JOIN gone ON gone.id = "userId")
+        """)?
+    })?
+}
+
+pub fn account_page(problem: str, status: u16, p: Page) -> http.Response {
+    page(p, status) { b =>
+        b.raw(r#"<h1>Delete your account</h1><p>Deleting removes your login. You won’t be able to sign in again, and nobody can add you to new games.</p><p>Your scores in past games stay, because the people you played with still need their games to add up. Your email is removed either way.</p>"#)
+        if problem.len() > 0 { b.elem("p", [("class", "notice bad"), ("role", "alert")], problem) }
+        b.raw(r#"<form method="post" action="/account" style="display:contents"><div class="card"><label class="item pick"><span style="flex:1">Also remove my name and photo. Past games will show me as “Former player”.</span><input type="checkbox" name="anonymize"></label><label class="item pick"><span style="flex:1">I understand this can’t be undone.</span><input type="checkbox" name="sure" required></label></div><button class="btn">Delete my account</button></form>"#)
+    }
+}
