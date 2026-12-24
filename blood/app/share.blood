@@ -1,0 +1,155 @@
+/// What players send to the group chat: a picture of a result or a year, a link that previews well,
+/// and an invitation for guests. The browser draws the pictures, so they never have an address.
+namespace app
+
+@derive(std.Json)
+pub struct Poster {
+    pub kicker: str
+    pub title: str
+    pub sub: str = ""
+    pub numbers: Vec<PosterNumber> = []
+    pub rows: Vec<PosterRow> = []
+    /// Such as `+ 3 more`, under the rows.
+    pub more: str = ""
+    pub lines: Vec<PosterLine> = []
+}
+@derive(std.Json)
+pub struct PosterNumber { pub value: str, pub label: str }
+/// A bar from 0 to 100, in `color` or the picture's own.
+@derive(std.Json)
+pub struct PosterRow { pub name: str, pub value: str, pub part: i64, pub color: str = "" }
+@derive(std.Json)
+pub struct PosterLine { pub label: str, pub value: str }
+
+/// How a picture is sent. `event` and `scope` say what to count.
+pub struct Sharing { pub file: str, pub text: str, pub link: str, pub label: str, pub event: str, pub scope: str, pub shown: bool }
+
+pub fn share_section(mut b: http.HtmlBuf, poster: Poster, how: Sharing) {
+    b.raw(r#"<section class="share js-only""#)
+    for (name, value) in [
+        ("data-poster", std.json.encode(poster)), ("data-file", how.file.clone()), ("data-text", how.text.clone()),
+        ("data-link", how.link.clone()), ("data-counts", how.event.clone()), ("data-scope", how.scope.clone()),
+    ] { let _ = b.attr(name, value) }
+    b.raw("><canvas")
+    let _ = b.attr("aria-label", "A picture that says ${poster.title}")
+    b.raw(if how.shown { r#" role="img"></canvas>"# } else { r#" hidden></canvas>"# })
+    b.elem("button", [("class", "btn paper"), ("type", "button")], how.label)
+    b.raw(r#"<p class="sub" role="status"></p></section>"#)
+}
+
+/// `Mary’s`, `Chris’`.
+pub fn possessive(name: str) -> str { if name.ends_with("s") { "$name’" } else { "$name’s" } }
+
+/// What a game's link says in a chat before anyone opens it: only what its public page shows.
+pub fn game_preview(g: Game) -> (str, str) {
+    let scored = "Scored with Blitzer, which does the Dutch Blitz math for your table."
+    let n = g.rounds.len()
+    let sums = rules.totals(g.seats.len(), g.hands())
+    let order = rules.ranking(sums)
+    if g.finished && g.winner_id is .Some(id) && seat_of(g.seats, id) is .Some(seat) {
+        let title = "${g.seats[seat].name} won at Dutch Blitz"
+        for other in order {
+            if other == seat { continue }
+            title.push(if sums[other] == sums[seat] { " on a tiebreak" } else { ", ${sums[seat]} to ${sums[other]}" })
+            break
+        }
+        return (title, "Final scores and highlights from ${count(n, "round")}. $scored")
+    }
+    if n == 0 || order.len() < 2 { return ("A game of Dutch Blitz on Blitzer", "The standings fill in as each round is scored. $scored") }
+    let title = if sums[order[0]] == sums[order[1]] { "It’s tied at Dutch Blitz after ${count(n, "round")}" } else { "${g.seats[order[0]].name} leads at Dutch Blitz after ${count(n, "round")}" }
+    (title, "Live standings and every round so far. $scored")
+}
+
+/// Sends the final scores: the picture where the device can share one, and the link everywhere.
+pub fn result_share(mut b: http.HtmlBuf, g: Game, origin: str) {
+    let sums = rules.totals(g.seats.len(), g.hands())
+    let order = rules.ranking(sums)
+    let (title, _) = game_preview(g)
+    let rows: Vec<PosterRow> = []
+    for seat in order {
+        rows.push(PosterRow { name: g.seats[seat].name.clone(), value: plain(sums[seat]), part: std.num.max(0, std.num.min(100, sums[seat] * 100 / std.num.max(1, sums[order[0]]))), color: g.seats[seat].color.clone() })
+    }
+    share_section(mut b, Poster { kicker: "Final score · First to ${g.target}", title: headline(g, sums, order), sub: "after ${count(g.rounds.len(), "round")}", rows }, Sharing {
+        file: "blitzer-game.png", text: title, link: "$origin/games/${g.id}", label: "Share result", event: "game_result_shared", scope: "", shown: false,
+    })
+}
+
+/// Guests keep their scores as guests. An account counts from their next game.
+pub fn guest_invites(mut b: http.HtmlBuf, g: Game, origin: str) {
+    let sums = rules.totals(g.seats.len(), g.hands())
+    let guests: Vec<u64> = [i for i in 0..g.seats.len() if g.seats[i].clerk_id is .None]
+    if guests.len() == 0 { return }
+    b.raw(r#"<section class="js-only"><h2>Bring your guests along</h2><p class="sub">Send them a link to make an account. Their scores from today stay as guest scores, and every game after that counts toward their own stats.</p><ul class="card">"#)
+    for i in guests {
+        let s = g.seats[i]
+        let did = if g.winner_id == .Some(s.id.clone()) { "won" } else { "finished" }
+        b.raw(r#"<li class="rival">"#)
+        small_mark(mut b, s.color, s.mark)
+        b.elem("span", [("class", "who name")], s.name)
+        b.elem("button", [
+            ("class", "btn small"), ("type", "button"), ("aria-label", "Invite ${s.name} to Blitzer"), ("data-invites", "$origin/games/${g.id}?invite=1"),
+            ("data-text", "${s.name}, you $did our Dutch Blitz game with ${sums[i]} points! Make a free Blitzer account and your next games will count toward your own stats."),
+        ], "Invite")
+        b.raw("</li>")
+    }
+    b.raw("</ul></section>")
+}
+
+/// For someone who followed a link to a game and isn't signed in.
+pub fn scored_with(mut b: http.HtmlBuf, invited: bool) {
+    b.raw(r#"<aside class="card big">"#)
+    b.elem("h2", [], if invited { "Make your next game count" } else { "Scored with Blitzer" })
+    b.elem("p", [], if invited {
+        "Create a free Blitzer account and your next games will count toward your own stats. Today’s scores stay as guest scores."
+    } else {
+        "Nobody at this table had to do the math. Blitzer keeps score for Dutch Blitz on one phone, and it’s free."
+    })
+    b.raw(if invited {
+        r#"<a class="btn" data-event="marketing_cta_clicked" data-section="guest_invite" href="/sign-in?next=/dashboard">Create a free account</a>"#
+    } else {
+        r#"<a class="btn" data-event="marketing_cta_clicked" data-section="shared_game" href="/games/new">Start a game</a><a class="btn paper" data-event="marketing_cta_clicked" data-section="shared_game" href="/guide">How it works</a>"#
+    })
+    b.raw("</aside>")
+}
+
+priv fn number(value: str, n: u64, one: str) -> PosterNumber { PosterNumber { value: value.clone(), label: if n == 1 { one.clone() } else { "${one}${if one.ends_with("z") { "es" } else { "s" }}" } } }
+
+pub fn player_year_poster(mut b: http.HtmlBuf, y: rules.PlayerYear, name: str, year: i64, over: bool, origin: str) {
+    let lines: Vec<PosterLine> = []
+    if y.rival is .Some(r) { lines.push(PosterLine { label: "Top rival", value: "${r.name}, ${r.ahead}–${r.behind} in ${count(r.games, "game")}" }) }
+    if y.win_streak >= 2 { lines.push(PosterLine { label: "Win streak", value: "${y.win_streak} in a row" }) }
+    if y.moments.len() > 0 {
+        let top = y.moments.clone()
+        top.sort_by { a, b => b.count.cmp(a.count) }
+        lines.push(PosterLine { label: "Moments", value: std.text.join(["${top[i].count} ${top[i].name}" for i in 0..std.num.min(2, top.len())], " · ") })
+    }
+    let fresh: Vec<str> = ["${w.badge.text().name}${if w.tier.len() > 0 { " ${std.text.lower(w.tier)}" } else { "" }}" for w in y.badges if w.fresh]
+    if fresh.len() > 0 { lines.push(PosterLine { label: if fresh.len() == 1 { "New badge" } else { "New badges" }, value: std.text.join(fresh, " · ") }) }
+    if y.busiest_month is .Some(m) && m.1 >= 2 { lines.push(PosterLine { label: "Busiest month", value: "${month_name(m.0)}, ${count(m.1, "game")}" }) }
+    let best = if y.best_round is .Some(f) { signed(f.value) } else { "0" }
+    share_section(mut b, Poster {
+        kicker: "Year in Blitz · $year", title: if name.len() > 0 { "${possessive(name)} $year" } else { "My $year" }, sub: if over { "in Dutch Blitz" } else { "in Dutch Blitz, so far" },
+        numbers: [number("${y.games}", y.games, "game"), number("${y.wins}", y.wins, "win"), number("${y.blitzes}", y.blitzes.to_u64(), "blitz"), PosterNumber { value: best, label: "best round" }],
+        lines,
+    }, Sharing { file: "year-in-blitz-$year.png", text: "My $year in Dutch Blitz.", link: origin.clone(), label: "Share your year", event: "year_in_blitz_shared", scope: "player", shown: true })
+}
+
+priv const POSTER_ROWS: u64 = 5
+
+pub fn circle_year_poster(mut b: http.HtmlBuf, y: rules.CircleYear, year: i64, over: bool, origin: str) {
+    let rows: Vec<PosterRow> = []
+    let top = std.num.max(1u64, y.players[0].wins)
+    for i in 0..std.num.min(POSTER_ROWS, y.players.len()) {
+        let one = y.players[i]
+        rows.push(PosterRow { name: one.name.clone(), value: count(one.wins, "win"), part: (one.wins * 100 / top).to_i64() })
+    }
+    let lines: Vec<PosterLine> = []
+    if y.best_round is .Some(f) { lines.push(PosterLine { label: "Best round", value: "${f.player}, ${signed(f.value)}" }) }
+    if y.busiest_day is .Some(d) { lines.push(PosterLine { label: "Busiest day", value: "${short_day(d.0)}, ${count(d.1, "game")}" }) }
+    if lines.len() < 2 && y.closest is .Some(f) { lines.push(PosterLine { label: "Closest finish", value: if f.value == 0 { "${f.player}, on the tiebreak" } else { "${f.player}, by ${count(f.value.to_u64(), "point")}" } }) }
+    share_section(mut b, Poster {
+        kicker: "Year in Blitz · $year", title: "Our $year", sub: if over { "in Dutch Blitz" } else { "in Dutch Blitz, so far" },
+        numbers: [number("${y.games}", y.games, "game"), number("${y.rounds}", y.rounds, "round"), number("${y.blitzes}", y.blitzes.to_u64(), "blitz")],
+        rows, more: if y.players.len() > POSTER_ROWS { "+ ${y.players.len() - POSTER_ROWS} more" } else { "" }, lines,
+    }, Sharing { file: "circle-year-in-blitz-$year.png", text: "Our $year in Dutch Blitz.", link: origin.clone(), label: "Share your Circle’s year", event: "year_in_blitz_shared", scope: "circle", shown: true })
+}

@@ -1,0 +1,55 @@
+/// The pages about one player, and finding old games.
+namespace app
+
+test "head to head, search and legacy games show a player their own games only" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
+            let game = seed_game("CIRCLE", 40)?
+            let me = "ana-$game"
+            let ana = "$me:org_1"
+            assert send(.Post, "/games/$game/rounds/new", ana, "same-origin", "number=1&mode=cards&b0=0&c0=40&b1=3&c1=14").status == 303
+            assert send(.Post, "/games/$game/note", ana, "same-origin", "note=100%25+snow&tag=Cabin").status == 303
+            let ben = rivals(me, 3)?[0].id.clone()
+            let versus = shown(send(.Get, "/stats/vs/$ben", ana, "none", ""))?
+            assert versus.contains("You vs Ben") && versus.contains("/games/$game") && versus.contains("+32")
+            assert send(.Get, "/stats/vs/$ben", "someone:org_1", "none", "").status == 404
+            let play = shown(send(.Get, "/stats", ana, "none", ""))?
+            assert play.contains("You&#39;ve won 1 of 1 game") && play.contains("/stats/vs/$ben") && play.contains("2 players")
+
+            for (words, found) in [("ben+cabin", true), ("100%25", true), ("1_0", false), ("ben+zed", false)] {
+                assert shown(send(.Get, "/games?search=$words", ana, "none", ""))?.contains("/games/$game") == found
+            }
+            assert shown(send(.Get, "/games/legacy", ana, "none", ""))?.contains("No games match")
+            let _ = sql"""
+                UPDATE "Game" SET kind = 'LEGACY', organization_id = NULL WHERE id = $game
+                """.exec()?
+            assert shown(send(.Get, "/games/legacy", ana, "none", ""))?.contains("/games/$game")
+            assert !shown(send(.Get, "/games/legacy", "someone:org_1", "none", ""))?.contains("/games/$game")
+            assert shown(send(.Get, "/games", ana, "none", ""))?.contains("View legacy games")
+            assert send(.Post, "/games/$game/note", ana, "same-origin", "note=x&tag=").status == 403
+        }
+    }
+}
+
+test "a new game takes the player's colour and deck" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
+            let seed = seed_game("CIRCLE", 75)?
+            let me = "ana-$seed"
+            assert send(.Post, "/account/look", me, "same-origin", "color=%236b4f8f&deck=pump").status == 303
+            let made = send(.Post, "/games", "$me:org_1", "same-origin", "guest=$me&guest=Zed&target=50").header("location") ?? ""
+            let id = made[7..made.len()].clone()
+            let took: str = sql"""
+                SELECT p.accent_color || p.deck FROM "GamePlayers" p JOIN "User" u ON u.id = p."userId" WHERE p."gameId" = $id AND u.clerk_user_id = $me
+                """.scalar<str>()?
+            assert took == "#6b4f8fpump"
+            assert send(.Post, "/account/look", me, "same-origin", "color=red;x&deck=tank").status == 303
+            let look = load_look(me)?
+            assert look.color is .None && look.deck is .None
+        }
+    }
+}

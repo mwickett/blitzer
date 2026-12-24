@@ -74,6 +74,10 @@ priv const SEEN: u32 = 49
 priv const MY_CIRCLES: u32 = 50
 priv const START_CIRCLE: u32 = 51
 priv const OPEN_CIRCLE: u32 = 52
+priv const PLAY: u32 = 53
+priv const VERSUS: u32 = 54
+priv const LEGACY: u32 = 55
+priv const LOOK: u32 = 56
 // Agents' addresses come last. Each method needs an id of its own: MCP takes four, the others two.
 priv const MCP: u32 = 100
 priv const MCP_RESOURCE: u32 = 104
@@ -93,6 +97,7 @@ pub fn add_routes(mut b: http.RouterBuilder, pages: http.BodyPlan) fails { http.
     b.add_with_plan(.Get, "/games", GAMES, pages)?
     b.add_with_plan(.Post, "/games", CREATE_GAME, pages)?
     b.add_with_plan(.Get, "/games/new", NEW_GAME, pages)?
+    b.add_with_plan(.Get, "/games/legacy", LEGACY, pages)?
     b.add_with_plan(.Get, "/games/{id}", GAME, pages)?
     b.add_with_plan(.Get, "/games/{id}/version", GAME_VERSION, pages)?
     let picture: http.BodyPlan = if pages is .Worker { .. } { .Worker { max_bytes: .Some(PHOTO_BYTES) } } else { .Buffer { max_bytes: .Some(PHOTO_BYTES) } }
@@ -114,6 +119,9 @@ pub fn add_routes(mut b: http.RouterBuilder, pages: http.BodyPlan) fails { http.
     b.add_with_plan(.Get, "/circles/setup", MY_CIRCLES, pages)?
     b.add_with_plan(.Post, "/circles/setup", START_CIRCLE, pages)?
     b.add_with_plan(.Post, "/circles/open", OPEN_CIRCLE, pages)?
+    b.add_with_plan(.Get, "/stats", PLAY, pages)?
+    b.add_with_plan(.Get, "/stats/vs/{player}", VERSUS, pages)?
+    b.add_with_plan(.Post, "/account/look", LOOK, pages)?
     b.add_with_plan(.Get, "/badges", BADGES, pages)?
     b.add_with_plan(.Get, "/year", YEAR_INDEX, pages)?
     b.add_with_plan(.Get, "/year/{year}", YEAR, pages)?
@@ -258,7 +266,10 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
             let won: Vec<(rules.Badge, str)> = if viewer is .Some(v) && g.finished && g.seats_player(v) { badges_from(v.clerk_id, id)? } else { [] }
             // Asked only when the page has something to show for it.
             let assisted_here = g.rounds.len() > 0 && viewer is .Some(v) && (g.finished || g.scored_by(viewer)) && assisted(v.clerk_id)?
-            game_page(g, g.scored_by(viewer), won, assisted_here, photos_of(id, viewer)?, Photos.ready(), Page { title: "Game", section: "/games", ..p.clone() })
+            let preview = game_preview(g)
+            game_page(g, g.scored_by(viewer), won, assisted_here, photos_of(id, viewer)?, Photos.ready(), site.origin, query(req, "invite") == "1", Page {
+                title: preview.0.clone(), section: "/games", share: .Some(Share { origin: site.origin.clone(), path: "/games/$id", about: preview.1.clone(), listed: false }), ..p.clone()
+            })
         }
         ODDS => {
             let .Some(g) = load_game(id)? else { return http.Response.text(404, "") }
@@ -297,17 +308,41 @@ priv fn signed_in(site: Site, req: http.Request, viewer: Viewer, id: str, p: Pag
 {
     match req.route_id {
         DASHBOARD => {
-            let playing = list_games(viewer, "active", "", "", 1)?
+            let playing = list_games(viewer, Filter { status: "active" }, "", 1)?
             let active: Option<Game> = if playing.len() > 0 { load_game(playing[0].id)? } else { .None }
-            let done = if active is .None { list_games(viewer, "completed", "", "", 1)? } else { [] }
+            let done = if active is .None { list_games(viewer, Filter { status: "completed" }, "", 1)? } else { [] }
             let me = viewer.clerk_id
-            home_page(active, (try done.pop()).ok(), load_stats(me)?, recent_games(me)?, rivals(me)?, load_badges(me)?, season(today()?), assisted(me)?, Page { title: "Home", section: "/dashboard", ..p.clone() })
+            home_page(active, (try done.pop()).ok(), load_stats(me)?, recent_games(me)?, rivals(me, 3)?, load_badges(me)?, season(today()?), assisted(me)?, Page { title: "Home", section: "/dashboard", ..p.clone() })
         }
-        GAMES => {
-            let status = known_status(query(req, "status"))
-            let tag = tidy_tag(query(req, "tag"))
-            let games = list_games(viewer, status, tag, query(req, "cursor"), GAMES_PER_PAGE + 1)?
-            games_page(games, status, tag, Page { title: "Games", section: "/games", ..p.clone() })
+        PLAY => {
+            let me = viewer.clerk_id
+            let games = past_games(Which { player: me.clone(), limit: BADGE_GAMES })?
+            play_page(rules.form(games, me, month_ago()?), rules.highlights(games, me), rules.moment_tally(games, me), deck_records(me)?, rivals(me, 50)?, Page { title: "How you play", section: "/dashboard", ..p.clone() })
+        }
+        VERSUS => {
+            let other = past_id(id)?
+            let games = past_games(Which { player: viewer.clerk_id.clone(), limit: BADGE_GAMES })?
+            for met in rules.opponents(games, viewer.clerk_id) {
+                if met.id == other { return versus_page(rules.meetings(games, viewer.clerk_id, met), Page { title: "Head to head", section: "/dashboard", ..p.clone() }) }
+            }
+            message_page(p, 404, "You haven't finished a game with that player.")
+        }
+        LOOK => {
+            let blocked = settle_account(viewer)?
+            if blocked.len() > 0 { return message_page(p, 403, blocked) }
+            let fields = form(req)
+            let (color, deck) = (field(fields, "color"), field(fields, "deck"))
+            save_look(viewer.clerk_id, color, deck)?
+            report(viewer.clerk_id, "set_accent_color", [("color", .Text(color))])
+            report(viewer.clerk_id, "set_preferred_deck", [("deck", .Text(deck))])
+            redirect("/account?saved=1")
+        }
+        GAMES | LEGACY => {
+            let legacy = req.route_id == LEGACY
+            let search = query(req, "search").trim()
+            let f = Filter { status: known_status(query(req, "status")), tag: tidy_tag(query(req, "tag")), search: if search.char_count() > 100 { "" } else { search }, legacy }
+            let games = list_games(viewer, f, query(req, "cursor"), GAMES_PER_PAGE + 1)?
+            games_page(games, f, if legacy { 0 } else { legacy_count(viewer.clerk_id)? }, Page { title: "Games", section: "/games", ..p.clone() })
         }
         CIRCLE => {
             let own = Page { title: "Circle standings", section: "/circles", ..p.clone() }
@@ -325,10 +360,10 @@ priv fn signed_in(site: Site, req: http.Request, viewer: Viewer, id: str, p: Pag
             let until = "${year + 1}-01-01"
             if req.route_id == YEAR {
                 let games = past_games(Which { player: viewer.clerk_id.clone(), until, limit: YEAR_GAMES })?
-                return year_page(year, year < latest, games, viewer, own)
+                return year_page(year, year < latest, games, viewer, site.origin, own)
             }
             let .Some(circle) = viewer.circle.clone() else { return redirect("/circles/setup") }
-            circle_year_page(year, year < latest, past_games(Which { circle, from: "$year-01-01", until, limit: YEAR_GAMES })?, own)
+            circle_year_page(year, year < latest, past_games(Which { circle, from: "$year-01-01", until, limit: YEAR_GAMES })?, site.origin, own)
         }
         ADD_PHOTO => {
             let .Some(g) = load_game(id)? else { return http.Response.text(404, "Game not found.") }
@@ -351,7 +386,7 @@ priv fn signed_in(site: Site, req: http.Request, viewer: Viewer, id: str, p: Pag
         }
         STORY | RECAP => written(viewer, id, req.route_id == STORY)?,
         INSIGHTS | ASK | STYLE => insights(req, viewer, p)?,
-        ACCOUNT => account_page("", 200, Page { title: "Your account", ..p.clone() }),
+        ACCOUNT => account_page(load_look(viewer.clerk_id)?, query(req, "saved") == "1", "", 200, Page { title: "Your account", ..p.clone() }),
         SIGN_OUT => {
             Accounts.end(viewer.session)?
             signed_out()
@@ -359,7 +394,7 @@ priv fn signed_in(site: Site, req: http.Request, viewer: Viewer, id: str, p: Pag
         DELETE_ACCOUNT => {
             let fields = form(req)
             if field(fields, "sure") != "on" {
-                return account_page("Tick the box to confirm.", 422, Page { title: "Your account", ..p.clone() })
+                return account_page(load_look(viewer.clerk_id)?, false, "Tick the box to confirm.", 422, Page { title: "Your account", ..p.clone() })
             }
             // Ours first: if Clerk then can't be reached, trying again finishes the job.
             let anonymize = field(fields, "anonymize") == "on"

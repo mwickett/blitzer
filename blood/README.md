@@ -42,4 +42,6 @@ Agents connect to `/mcp` with a Clerk access token issued for that address, whic
 - Win odds stay within 1 point of the current app's when only tonight's rounds count, in 5 made-up games. With past games they were up to 5 points apart in 7, because these use how much each player's past rounds really varied, where the current app estimates it.
 - Photos, analytics and error reports are tested against stand-ins for Vercel Blob, PostHog and Sentry, not the real services.
 - Analytics keep the current app's event names, but record only the pages and actions listed in `app/reports.blood`. There are no session replays, automatic click capture, performance traces or countries.
-- Not ported: pictures for sharing a year, dashboard customising, Circle setup, the page comparing you with one player, legacy games, and choosing a deck or colour.
+- Switching Circle and accepting an invitation are tested against a stand-in for Clerk only.
+- Pictures for sharing are drawn in the browser from numbers in the page. A game's link has its own title and description, but every link shows the same picture, where the current app draws one for each game.
+- `/stats` replaces the current app's customisable dashboard. Players choose their own colour and deck on their account page, but can't yet choose them for guests or anyone else when setting up a game.

@@ -89,6 +89,11 @@ pub fn today() -> str needs { sql.Db } fails { sql.Error } {
     sql"SELECT to_char(now() AT TIME ZONE 'utc' - interval '10 hours', 'YYYY-MM-DD')".scalar<str>()?
 }
 
+/// Thirty days before today.
+pub fn month_ago() -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT to_char(now() AT TIME ZONE 'utc' - interval '30 days 10 hours', 'YYYY-MM-DD')".scalar<str>()?
+}
+
 priv const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 
 /// `December` for `2026-12` or any day in it.

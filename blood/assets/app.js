@@ -405,3 +405,120 @@ if (photo) {
     button.textContent = "Upload";
   });
 }
+
+// Sends something through the phone's share sheet, or copies it. Gives how, or nothing when the
+// player changed their mind.
+async function send(what, file) {
+  try {
+    if (file && navigator.canShare?.({ files: [file] })) return await navigator.share({ ...what, files: [file] }), "image";
+    if (navigator.share) return await navigator.share(what), "link";
+    await navigator.clipboard.writeText([what.text, what.url].filter(Boolean).join(" "));
+    return "copy";
+  } catch (error) {
+    if (error.name === "AbortError") return "";
+    throw error;
+  }
+}
+
+// Draws a picture of a result or a year, in the shape phones show largest in a chat.
+async function poster(canvas, picture) {
+  await Promise.all(["700 80px Fraunces", "400 34px Inter", "700 34px Inter"].map((font) => document.fonts.load(font)));
+  const [wide, tall, left, right] = [1080, 1350, 88, 992];
+  canvas.width = wide;
+  canvas.height = tall;
+  const draw = canvas.getContext("2d"), cream = "#fff7ea";
+  draw.fillStyle = "#290806";
+  draw.fillRect(0, 0, wide, tall);
+  const text = (words, x, y, font, { alpha = 1, align = "left", room = right - left } = {}) => {
+    draw.font = font;
+    draw.globalAlpha = alpha;
+    draw.fillStyle = cream;
+    draw.textAlign = align;
+    let shown = words;
+    while (shown && draw.measureText(shown === words ? words : shown + "…").width > room) shown = [...shown].slice(0, -1).join("");
+    draw.fillText(shown === words ? words : shown.trimEnd() + "…", x, y);
+    draw.globalAlpha = 1;
+  };
+  const rule = (y) => { draw.globalAlpha = 0.22; draw.fillStyle = cream; draw.fillRect(left, y, right - left, 2); draw.globalAlpha = 1; };
+  const bar = (y, part, color, alpha) => {
+    draw.globalAlpha = alpha;
+    draw.fillStyle = color;
+    draw.beginPath();
+    draw.roundRect(left, y, Math.max(14, (right - left) * part), 14, 7);
+    draw.fill();
+    draw.globalAlpha = 1;
+  };
+  text(picture.kicker.toUpperCase(), left, 112, "400 28px Inter", { alpha: 0.7 });
+  const size = [104, 88, 76, 64, 54].find((px) => { draw.font = `700 ${px}px Fraunces`; return draw.measureText(picture.title).width <= right - left; }) ?? 54;
+  text(picture.title, left, 232, `700 ${size}px Fraunces`);
+  text(picture.sub, left, 296, "400 38px Inter", { alpha: 0.8 });
+  let y = 350;
+  const across = picture.numbers.length === 3 ? 3 : 2, column = (right - left) / across;
+  picture.numbers.forEach((item, i) => {
+    const x = left + (i % across) * column, top = y + Math.floor(i / across) * 200;
+    text(item.value, x, top + 100, "700 112px Fraunces", { room: column - 20 });
+    text(item.label, x, top + 150, "400 34px Inter", { alpha: 0.8, room: column - 20 });
+  });
+  y += Math.ceil(picture.numbers.length / across) * 200;
+  const lines = tall - 130 - picture.lines.length * 78;
+  const step = Math.min(116, (lines - y - 20) / Math.max(1, picture.rows.length + (picture.more ? 0.5 : 0)));
+  for (const row of picture.rows) {
+    text(row.name, left, y + 40, "400 34px Inter", { room: 620 });
+    text(row.value, right, y + 40, "700 34px Inter", { align: "right" });
+    bar(y + 56, 1, cream, 0.22);
+    if (row.part > 0) bar(y + 56, row.part / 100, row.color || cream, 1);
+    y += step;
+  }
+  if (picture.more) text(picture.more, left, y + 26, "400 26px Inter", { alpha: 0.7 });
+  picture.lines.forEach((line, i) => {
+    const top = lines + i * 78;
+    rule(top);
+    text(line.label, left, top + 50, "400 34px Inter", { alpha: 0.75, room: 250 });
+    text(line.value, left + 274, top + 50, "700 34px Inter", { room: right - left - 274 });
+  });
+  rule(tall - 130);
+  text("Scored with Blitzer", left, tall - 72, "400 30px Inter", { alpha: 0.8 });
+  text("blitzer.fun", right, tall - 72, "700 30px Inter", { align: "right" });
+  return new Promise((done) => canvas.toBlob(done, "image/png"));
+}
+
+for (const share of document.querySelectorAll("[data-poster]")) {
+  const [canvas, button, status] = ["canvas", "button", "[role=status]"].map((part) => share.querySelector(part));
+  const { file: name, text, link, counts, scope } = share.dataset;
+  // The share sheet only opens within a moment of the tap, so the picture is drawn beforehand.
+  let file;
+  poster(canvas, JSON.parse(share.dataset.poster)).then((blob) => {
+    file = new File([blob], name, { type: "image/png" });
+    if (scope && !navigator.canShare?.({ files: [file] })) button.textContent = "Save the picture";
+  }).catch(broke);
+  button.addEventListener("click", async () => {
+    try {
+      let method = "download";
+      if (scope && file && !navigator.canShare?.({ files: [file] })) {
+        const save = document.createElement("a");
+        save.href = URL.createObjectURL(file);
+        save.download = name;
+        save.click();
+        setTimeout(() => URL.revokeObjectURL(save.href), 10000);
+      } else method = await send({ text, url: link }, file);
+      if (!method) return;
+      button.textContent = { copy: "Link copied", download: "Saved" }[method] ?? "Shared";
+      tell({ name: counts, facts: { scope, method } });
+    } catch {
+      status.textContent = "Couldn't share. Copy the address from your browser instead.";
+    }
+  });
+}
+
+for (const button of document.querySelectorAll("[data-invites]")) {
+  button.addEventListener("click", async () => {
+    try {
+      const method = await send({ text: button.dataset.text, url: button.dataset.invites });
+      if (!method) return;
+      button.textContent = method === "copy" ? "Copied" : "Sent";
+      tell({ name: "game_over_guest_invite", facts: { method } });
+    } catch {
+      button.textContent = "Couldn't share";
+    }
+  });
+}

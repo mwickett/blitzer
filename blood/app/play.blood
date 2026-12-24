@@ -1,0 +1,178 @@
+/// How the signed-in player plays: form, habits, decks, and their record against one person.
+namespace app
+
+@derive(sql.Row)
+pub struct DeckRecord { pub deck: str, pub games: i64, pub wins: i64 }
+
+/// Finished games by the deck the player used, most games first.
+pub fn deck_records(clerk_id: str) -> Vec<DeckRecord> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT p.deck, count(*) AS games, count(*) FILTER (WHERE g."winnerId" = u.id) AS wins
+        FROM "User" u JOIN "GamePlayers" p ON p."userId" = u.id JOIN "Game" g ON g.id = p."gameId"
+        WHERE u.clerk_user_id = $clerk_id AND p.deck IS NOT NULL AND g.started_at IS NOT NULL AND g.is_finished AND g."winnerId" IS NOT NULL
+        GROUP BY p.deck ORDER BY count(*) DESC, p.deck
+        """.query_as<DeckRecord>()?
+}
+
+/// A deck needs a few games before it can be called lucky.
+priv const LUCKY_GAMES: i64 = 3
+
+pub fn play_page(f: rules.Form, h: rules.Highlights, t: rules.MomentTally, decks: [DeckRecord], met: [Rival], p: Page) -> http.Response {
+    page(p, 200) { b =>
+        b.raw(r#"<h1>How you play</h1><p class="sub">From your latest "#)
+        b.i64(BADGE_GAMES)
+        b.raw(r#" finished games.</p><ul class="card says">"#)
+        for line in f.tell() { b.elem("li", [], line) }
+        b.raw("</ul>")
+        if f.games == 0 { return }
+        win_rates(mut b, "By table size", [("${s.seats} players", s.games.to_i64(), s.wins.to_i64()) for s in f.tables if s.seats > 1])
+        if t.games > 0 {
+            b.raw(r#"<section><h2>Named moments</h2><dl class="tiles">"#)
+            for (label, n, about) in [
+                ("Tornadoes", t.tornadoes, "Three blitzes in a row"), ("U-turns", t.u_turns, "Last to first in one round"),
+                ("Bounce backs", t.bounce_backs, "Won straight after a loss"), ("From behind", t.wins_from_behind, "Trailed, then won"),
+                ("Leads taken", t.leads_taken, "${t.leads_lost} lost"), ("Wildest game", t.wildest, if t.wildest > 0 { "Lead changes, ${full_day(t.wildest_day)}" } else { "Lead changes" }),
+            ] {
+                b.raw(r#"<div class="card tile"><dt class="eyebrow">"#)
+                b.text(label)
+                b.raw(r#"</dt><dd><span class="fig">"#)
+                b.u64(n)
+                b.raw(r#"</span><span class="sub">"#)
+                b.text(about)
+                b.raw("</span></dd></div>")
+            }
+            b.raw("</dl></section>")
+        }
+        highlight_list(mut b, h)
+        if decks.len() > 0 {
+            win_rates(mut b, "By deck", [(rules.deck_name(d.deck), d.games, d.wins) for d in decks])
+            let best: Option<u64> = .None
+            for i in 0..decks.len() {
+                let d = decks[i]
+                if d.games >= LUCKY_GAMES && d.wins > 0 && (best is .None || best is .Some(at) && d.wins * decks[at].games > decks[at].wins * d.games) { best = .Some(i) }
+            }
+            if best is .Some(at) { b.elem("p", [("class", "sub")], "${rules.deck_name(decks[at].deck)} is your lucky deck.") }
+        } else {
+            b.raw(r#"<p class="sub">Choose your deck in <a href="/account">your account</a> to see which one brings you luck.</p>"#)
+        }
+        if met.len() > 0 { rival_list(mut b, "Everyone you’ve played", met) }
+    }
+}
+
+priv fn win_rates(mut b: http.HtmlBuf, title: str, rows: [(str, i64, i64)]) {
+    if rows.len() == 0 { return }
+    b.raw("<section>")
+    b.elem("h2", [], title)
+    b.raw(r#"<ul class="card">"#)
+    for (name, games, wins) in rows {
+        b.raw(r#"<li class="rival"><span class="who">"#)
+        b.elem("span", [("class", "name")], name)
+        b.elem("span", [("class", "sub")], "$wins won of ${count(games.to_u64(), "game")}")
+        b.raw(r#"</span><span class="fig">"#)
+        b.text(percent(wins, games))
+        b.raw("</span></li>")
+    }
+    b.raw("</ul></section>")
+}
+
+/// How past games know this player: by Clerk id with an account, and by their own id as a guest.
+pub fn past_id(player: str) -> str needs { sql.Db } fails { sql.Error } {
+    let clerk: Option<str> = sql"""
+        SELECT clerk_user_id FROM "User" WHERE id = $player
+        """.scalar_opt<str>()?
+    clerk ?? player.clone()
+}
+
+pub fn versus_page(m: rules.Meetings, p: Page) -> http.Response {
+    page(p, 200) { b =>
+        b.elem("p", [("class", "eyebrow")], "Head to head · ${count(m.games.len(), "game")} together")
+        b.elem("h1", [], "You vs ${m.name}")
+        let colors = rules.accents()
+        let marks = rules.marks(["You", m.name.clone()])
+        let decided = m.ahead + m.behind
+        b.raw(r#"<section class="card big"><div class="row versus">"#)
+        mark(mut b, colors[0], marks[0])
+        b.elem("span", [("class", "fig")], "${m.ahead}")
+        b.raw(r#"<span class="eyebrow grow">ahead</span>"#)
+        b.elem("span", [("class", "fig")], "${m.behind}")
+        mark(mut b, colors[1], marks[1])
+        b.raw(r#"</div><span class="lane" aria-hidden="true""#)
+        let _ = b.attr("style", "background:${colors[1]}")
+        b.raw("><i")
+        let _ = b.attr("style", "border-radius:0;background:${colors[0]};width:${if decided == 0 { 50 } else { m.ahead * 100 / decided }}%")
+        b.raw("></i></span>")
+        for line in m.tell() { b.elem("p", [], line) }
+        b.raw("</section>")
+        for (title, at) in [("Your biggest margin", m.my_best), ("${m.name}’s biggest margin", m.their_best)] {
+            if at is .Some(i) {
+                b.raw("<section>")
+                b.elem("h2", [], title)
+                b.raw(r#"<ul class="card">"#)
+                meeting_row(mut b, m, i)
+                b.raw("</ul></section>")
+            }
+        }
+        b.raw(r#"<section><h2>Recent games together</h2><ul class="card">"#)
+        for i in 0..std.num.min(m.games.len(), 10) { meeting_row(mut b, m, i) }
+        b.raw(r#"</ul></section><p><a class="btn paper" href="/stats">How you play</a></p>"#)
+    }
+}
+
+priv fn meeting_row(mut b: http.HtmlBuf, m: rules.Meetings, at: u64) {
+    let g = m.games[at]
+    b.raw(r#"<li class="rival"><span class="who"><a class="name""#)
+    let _ = b.attr_url("href", "/games/${g.game}")
+    b.raw(">")
+    b.text("You ${plain(g.mine)}, ${m.name} ${plain(g.theirs)}")
+    b.raw("</a>")
+    b.elem("span", [("class", "sub")], full_day(g.day))
+    b.raw("</span>")
+    gain(mut b, g.mine - g.theirs)
+    b.raw("</li>")
+}
+
+// The player's own colour and deck
+
+@derive(sql.Row)
+pub struct Look { pub color: Option<str>, pub deck: Option<str> }
+
+pub fn load_look(clerk_id: str) -> Look needs { sql.Db } fails { sql.Error } {
+    let found = sql"""
+        SELECT accent_color AS color, preferred_deck AS deck FROM "User" WHERE clerk_user_id = $clerk_id
+        """.query_opt<Look>()?
+    found ?? Look { color: .None, deck: .None }
+}
+
+/// Saves what the player takes to new games. Anything that isn't on offer counts as no choice.
+pub fn save_look(clerk_id: str, color: str, deck: str) needs { sql.Db } fails { sql.Error } {
+    let c: Option<str> = if rules.accents().contains(color) { .Some(color.clone()) } else { .None }
+    let d: Option<str> = if rules.decks().contains(deck) { .Some(deck.clone()) } else { .None }
+    let _ = sql"""
+        UPDATE "User" SET accent_color = $c, preferred_deck = $d WHERE clerk_user_id = $clerk_id AND deactivated_at IS NULL
+        """.exec()?
+}
+
+pub fn look_section(mut b: http.HtmlBuf, look: Look, saved: bool) {
+    b.raw(r#"<section><h2>Your colour and deck</h2><p class="sub">New games seat you with these. If someone at the table already has your colour, you get another.</p>"#)
+    if saved { b.raw(r#"<p class="notice" role="status">Saved.</p>"#) }
+    b.raw(r#"<form class="stack" method="post" action="/account/look"><fieldset><legend class="eyebrow">Colour</legend><div class="chips wrap">"#)
+    look_choice(mut b, "color", "", "Any", look.color is .None, "")
+    let names = ["Blue", "Red", "Yellow", "Green", "Copper", "Rosewood", "Plum", "Charcoal"]
+    let colors = rules.accents()
+    for i in 0..colors.len() { look_choice(mut b, "color", colors[i], names[i], look.color == .Some(colors[i].clone()), colors[i]) }
+    b.raw(r#"</div></fieldset><fieldset><legend class="eyebrow">Deck</legend><div class="chips wrap">"#)
+    look_choice(mut b, "deck", "", "None", look.deck is .None, "")
+    for d in rules.decks() { look_choice(mut b, "deck", d, rules.deck_name(d), look.deck == .Some(d.clone()), "") }
+    b.raw(r#"</div></fieldset><button class="btn paper small">Save</button></form></section>"#)
+}
+
+priv fn look_choice(mut b: http.HtmlBuf, field: str, value: str, label: str, chosen: bool, color: str) {
+    b.raw(r#"<label class="chip"><input class="sr" type="radio""#)
+    let _ = b.attr("name", field)
+    let _ = b.attr("value", value)
+    if chosen { b.raw(" checked") }
+    b.raw(">")
+    if color.len() > 0 { b.elem("span", [("class", "dot"), ("style", "background:$color")], "") }
+    b.text(label)
+    b.raw("</label>")
+}

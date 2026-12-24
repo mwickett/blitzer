@@ -181,7 +181,7 @@ pub fn insights_off_page(p: Page) -> http.Response {
     message_page(p, 200, "Insights isn’t on for your account yet. It is still being tested with a few players.")
 }
 
-priv fn highlight_list(mut b: http.HtmlBuf, h: rules.Highlights) {
+pub fn highlight_list(mut b: http.HtmlBuf, h: rules.Highlights) {
     b.raw("<section><h2>Highlights</h2>")
     if h.games == 0 {
         b.raw(r#"<p class="notice">Finish a game to start collecting highlights.</p></section>"#)

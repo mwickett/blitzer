@@ -52,13 +52,33 @@ pub fn statuses() -> Vec<(str, str)> {
     [("all", "All"), ("active", "In progress"), ("completed", "Finished"), ("lobby", "In lobby"), ("ended", "No winner"), ("expired", "Expired lobby")]
 }
 
+/// What the list is narrowed to. Empty means everything.
+pub struct Filter {
+    pub status: str = "all"
+    pub tag: str = ""
+    /// Words that must each be in a player's name, the note or the tag.
+    pub search: str = ""
+    /// Only games from before Circles, which belong to nobody's Circle and can't be changed.
+    pub legacy: bool = false
+}
+
+pub fn legacy_count(clerk_id: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT count(DISTINCT g.id) FROM "User" u JOIN "GamePlayers" p ON p."userId" = u.id JOIN "Game" g ON g.id = p."gameId"
+        WHERE u.clerk_user_id = $clerk_id AND g.kind = 'LEGACY'
+        """.scalar<i64>()?
+}
+
 /// Games `viewer` can see, newest first: their active Circle's, and pickup games they sat in. One
 /// query brings the seats along. Asks for one more than a page, so the caller knows if there is
 /// another.
-pub fn list_games(viewer: Viewer, status: str, tag: str, cursor: str, limit: u64) -> Vec<ListedGame>
+pub fn list_games(viewer: Viewer, f: Filter, cursor: str, limit: u64) -> Vec<ListedGame>
     needs { sql.Db } fails { sql.Error }
 {
     let (me, circle) = (viewer.clerk_id.clone(), viewer.circle.clone())
+    let (status, tag, legacy) = (f.status.clone(), f.tag.clone(), f.legacy)
+    // LIKE's own signs are typed text here.
+    let words = std.text.lower(f.search).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     let rows = sql"""
         WITH listed AS (
             SELECT g.*, CASE
@@ -68,13 +88,18 @@ pub fn list_games(viewer: Viewer, status: str, tag: str, cursor: str, limit: u64
                 WHEN g.ended_at IS NOT NULL THEN 'ended'
                 ELSE 'active' END AS status
             FROM "Game" g
-            WHERE (g.kind = 'CIRCLE' AND g.organization_id = $circle)
-               OR (g.kind = 'PICKUP' AND EXISTS (SELECT 1 FROM "GamePlayers" p JOIN "User" u ON u.id = p."userId"
+            WHERE (NOT $legacy AND g.kind = 'CIRCLE' AND g.organization_id = $circle)
+               OR (g.kind = CASE WHEN $legacy THEN 'LEGACY' ELSE 'PICKUP' END::"GameKind" AND EXISTS (SELECT 1 FROM "GamePlayers" p JOIN "User" u ON u.id = p."userId"
                                                  WHERE p."gameId" = g.id AND u.clerk_user_id = $me))
         ), paged AS (
             SELECT * FROM listed
             WHERE ($status = 'all' OR status = $status)
               AND ($tag = '' OR lower(tag) = lower($tag))
+              AND NOT EXISTS (
+                SELECT 1 FROM regexp_split_to_table($words, '[[:space:]]+') AS word
+                WHERE word <> '' AND lower(COALESCE(note, '') || ' ' || COALESCE(tag, '')) NOT LIKE '%' || word || '%'
+                    AND NOT EXISTS (SELECT 1 FROM "GamePlayers" p LEFT JOIN "User" u ON u.id = p."userId" LEFT JOIN "GuestUser" gu ON gu.id = p."guestId"
+                        WHERE p."gameId" = listed.id AND lower(COALESCE(u.username, gu.name, '')) LIKE '%' || word || '%'))
               AND ($cursor = '' OR (to_char(created_at, 'YYYYMMDDHH24MISSMS') || id) < $cursor)
             ORDER BY created_at DESC, id DESC LIMIT $limit
         )
@@ -120,10 +145,10 @@ priv fn listed(r: ListRow) -> ListedGame fails { sql.Error } {
 }
 
 /// The games list with these filters. Empty ones are left out.
-pub fn games_url(status: str, tag: str, cursor: str) -> str {
-    let out = "/games"
+pub fn games_url(f: Filter, cursor: str) -> str {
+    let out = if f.legacy { "/games/legacy" } else { "/games" }
     let joint = "?"
-    for (name, value) in [("status", status.clone()), ("tag", tag.clone()), ("cursor", cursor.clone())] {
+    for (name, value) in [("status", f.status.clone()), ("tag", f.tag.clone()), ("search", f.search.clone()), ("cursor", cursor.clone())] {
         if value.len() == 0 || value == "all" && name == "status" { continue }
         out.push(joint)
         std.url.push_query(mut out, name, value)
@@ -132,24 +157,41 @@ pub fn games_url(status: str, tag: str, cursor: str) -> str {
     out
 }
 
-pub fn games_page(games: [ListedGame], status: str, tag: str, p: Page) -> http.Response {
+pub fn games_page(games: [ListedGame], f: Filter, legacy: i64, p: Page) -> http.Response {
     let shown = std.num.min(games.len(), GAMES_PER_PAGE)
     page(p, 200) { b =>
-        b.raw(r#"<h1>Games</h1><nav class="chips" aria-label="Game status">"#)
-        for (key, label) in statuses() {
-            b.raw(r#"<a class="chip""#)
-            let _ = b.attr_url("href", games_url(key, tag, ""))
-            if key == status { b.raw(r#" aria-current="true""#) }
-            b.raw(">")
-            b.text(label)
-            b.raw("</a>")
+        b.elem("h1", [], if f.legacy { "Legacy games" } else { "Games" })
+        if f.legacy { b.raw(r#"<p>Games from before Circles. They can be read but not changed.</p>"#) }
+        if !f.legacy && legacy > 0 {
+            b.raw(r#"<p class="notice">"#)
+            b.text("You have ${count(legacy.to_u64(), "game")} from before Circles. ")
+            b.raw(r#"<a href="/games/legacy">View legacy games</a></p>"#)
         }
-        b.raw("</nav>")
-        if tag.len() > 0 {
+        b.raw(r#"<form class="row" role="search""#)
+        let _ = b.attr("action", if f.legacy { "/games/legacy" } else { "/games" })
+        b.raw(r#"><input class="field" type="search" name="search" maxlength="100" aria-label="Find games by player, note or tag" placeholder="Player, note or tag""#)
+        let _ = b.attr("value", f.search)
+        b.raw(">")
+        if f.status != "all" { hidden(mut b, "status", f.status) }
+        if f.tag.len() > 0 { hidden(mut b, "tag", f.tag) }
+        b.raw(r#"<button class="btn paper small">Search</button></form>"#)
+        if !f.legacy {
+            b.raw(r#"<nav class="chips" aria-label="Game status">"#)
+            for (key, label) in statuses() {
+                b.raw(r#"<a class="chip""#)
+                let _ = b.attr_url("href", games_url(Filter { status: key.clone(), ..copy_filter(f) }, ""))
+                if key == f.status { b.raw(r#" aria-current="true""#) }
+                b.raw(">")
+                b.text(label)
+                b.raw("</a>")
+            }
+            b.raw("</nav>")
+        }
+        if f.tag.len() > 0 {
             b.raw(r#"<p class="row"><span>Tagged <strong>"#)
-            b.text(tag)
+            b.text(f.tag)
             b.raw("</strong></span><a")
-            let _ = b.attr_url("href", games_url(status, "", ""))
+            let _ = b.attr_url("href", games_url(Filter { tag: "", ..copy_filter(f) }, ""))
             b.raw(">Show every tag</a></p>")
         }
         if shown == 0 { b.raw("<p>No games match these filters.</p>") }
@@ -167,11 +209,13 @@ pub fn games_page(games: [ListedGame], status: str, tag: str, p: Page) -> http.R
         if shown > 0 { b.raw("</ul></section>") }
         if games.len() > shown {
             b.raw(r#"<a class="btn paper""#)
-            let _ = b.attr_url("href", games_url(status, tag, games[shown - 1].cursor))
+            let _ = b.attr_url("href", games_url(f, games[shown - 1].cursor))
             b.raw(">Older games</a>")
         }
     }
 }
+
+priv fn copy_filter(f: Filter) -> Filter { Filter { status: f.status.clone(), tag: f.tag.clone(), search: f.search.clone(), legacy: f.legacy } }
 
 priv fn game_row(mut b: http.HtmlBuf, g: ListedGame) {
     b.raw(r#"<li><a class="game""#)

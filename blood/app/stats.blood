@@ -32,6 +32,7 @@ pub struct RecentGame {
 
 @derive(sql.Row)
 pub struct Rival {
+    pub id: str
     pub name: str
     pub color: Option<str>
     pub games: i64
@@ -97,18 +98,18 @@ pub fn recent_games(clerk_id: str) -> Vec<RecentGame> needs { sql.Db } fails { s
         """.query_as<RecentGame>()?
 }
 
-/// The three people the player has finished the most games with.
-pub fn rivals(clerk_id: str) -> Vec<Rival> needs { sql.Db } fails { sql.Error } {
+/// The people the player has finished the most games with.
+pub fn rivals(clerk_id: str, limit: i64) -> Vec<Rival> needs { sql.Db } fails { sql.Error } {
     sql"""
         WITH me AS (SELECT id FROM "User" WHERE clerk_user_id = $clerk_id)
-        SELECT COALESCE(max(u.username), max(gu.name), 'Unknown player') AS name, max(u.accent_color) AS color, count(*) AS games,
+        SELECT COALESCE(o."userId", o."guestId") AS id, COALESCE(max(u.username), max(gu.name), 'Unknown player') AS name, max(u.accent_color) AS color, count(*) AS games,
             count(*) FILTER (WHERE g."winnerId" = me.id) AS my_wins,
             count(*) FILTER (WHERE g."winnerId" = COALESCE(o."userId", o."guestId")) AS their_wins
         FROM me JOIN "GamePlayers" p ON p."userId" = me.id JOIN "Game" g ON g.id = p."gameId"
         JOIN "GamePlayers" o ON o."gameId" = g.id AND o.id <> p.id
         LEFT JOIN "User" u ON u.id = o."userId" LEFT JOIN "GuestUser" gu ON gu.id = o."guestId"
         WHERE g.started_at IS NOT NULL AND g.is_finished AND g."winnerId" IS NOT NULL AND COALESCE(o."userId", o."guestId") IS NOT NULL
-        GROUP BY COALESCE(o."userId", o."guestId") ORDER BY count(*) DESC, COALESCE(o."userId", o."guestId") LIMIT 3
+        GROUP BY COALESCE(o."userId", o."guestId") ORDER BY count(*) DESC, COALESCE(o."userId", o."guestId") LIMIT $limit
         """.query_as<Rival>()?
 }
 
@@ -153,23 +154,30 @@ pub fn stats_section(mut b: http.HtmlBuf, s: Stats, recent: [RecentGame], rivals
         }
         b.raw("</ol></section>")
     }
-    if rivals.len() > 0 {
-        let names: Vec<str> = [r.name.clone() for r in rivals]
-        let colors = rules.assign_colors([r.color.clone() for r in rivals])
-        let marks = rules.marks(names)
-        b.raw(r#"<section><h2>Rivals</h2><ul class="card">"#)
-        for i in 0..rivals.len() {
-            let r = rivals[i]
-            b.raw(r#"<li class="rival">"#)
-            mark(mut b, colors[i], marks[i])
-            b.raw(r#"<span style="flex:1;min-width:0"><span class="name">"#)
-            b.text(r.name)
-            b.raw(r#"</span><br><span class="sub">"#)
-            b.text(count(r.games.to_u64(), "game"))
-            b.raw(r#" together</span></span><span class="fig">"#)
-            b.text("${r.my_wins}–${r.their_wins}")
-            b.raw("</span></li>")
-        }
-        b.raw("</ul></section>")
+    if rivals.len() > 0 { rival_list(mut b, "Rivals", rivals) }
+    b.raw(r#"<a class="btn paper" href="/stats">How you play</a>"#)
+}
+
+pub fn rival_list(mut b: http.HtmlBuf, title: str, rivals: [Rival]) {
+    let names: Vec<str> = [r.name.clone() for r in rivals]
+    let colors = rules.assign_colors([r.color.clone() for r in rivals])
+    let marks = rules.marks(names)
+    b.raw("<section>")
+    b.elem("h2", [], title)
+    b.raw(r#"<ul class="card">"#)
+    for i in 0..rivals.len() {
+        let r = rivals[i]
+        b.raw(r#"<li class="rival">"#)
+        mark(mut b, colors[i], marks[i])
+        b.raw(r#"<span class="who"><a class="name""#)
+        let _ = b.attr_url("href", "/stats/vs/${r.id}")
+        b.raw(">")
+        b.text(r.name)
+        b.raw(r#"</a><span class="sub">"#)
+        b.text("${count(r.games.to_u64(), "game")} together")
+        b.raw(r#"</span></span><span class="fig">"#)
+        b.text("${r.my_wins}–${r.their_wins}")
+        b.raw("</span></li>")
     }
+    b.raw("</ul></section>")
 }

@@ -127,12 +127,14 @@ priv struct SeenFacts {
     section: Option<str> = .None
     destination: Option<str> = .None
     printable: Option<str> = .None
+    scope: Option<str> = .None
+    method: Option<str> = .None
     player_count: Option<i64> = .None
     round_number: Option<i64> = .None
 }
 
 /// The events a browser may send.
-priv const SEEN_EVENTS: [str; 6] = ["$$pageview", "$$pageleave", "marketing_cta_clicked", "printable_print_clicked", "score_calculator_used", "scoring_enter_next_round"]
+priv const SEEN_EVENTS: [str; 9] = ["$$pageview", "$$pageleave", "marketing_cta_clicked", "printable_print_clicked", "score_calculator_used", "scoring_enter_next_round", "game_result_shared", "year_in_blitz_shared", "game_over_guest_invite"]
 
 /// Passes on what a page reported, as the signed-in player or an anonymous visitor. Gives whether
 /// it was something a page sends.
@@ -157,7 +159,7 @@ pub fn page_report(site: Site, viewer: Option<Viewer>, body: str) -> bool needs 
     let facts: Vec<(str, Fact)> = [("$$current_url", .Text("${site.origin}$path")), ("$$pathname", .Text(path.clone())), ("$$lib", .Text("blitzer-web"))]
     if is_uuid(said.visit) { facts.push(("$$session_id", .Text(said.visit.clone()))) }
     let f = said.facts
-    for (name, text) in [("$$referring_domain", Option.Some(said.from.clone())), ("$$device_type", Option.Some(said.device.clone())), ("section", f.section.clone()), ("destination", f.destination.clone()), ("printable", f.printable.clone())] {
+    for (name, text) in [("$$referring_domain", Option.Some(said.from.clone())), ("$$device_type", Option.Some(said.device.clone())), ("section", f.section.clone()), ("destination", f.destination.clone()), ("printable", f.printable.clone()), ("scope", f.scope.clone()), ("method", f.method.clone())] {
         if text is .Some(t) && t.len() > 0 { facts.push((name.clone(), .Text(short(scrub(t), 100)))) }
     }
     for (name, number) in [("player_count", f.player_count), ("round_number", f.round_number)] {

@@ -19,7 +19,7 @@ test "a player's stats count every finished game once" {
             assert recent.len() == 1
             assert recent[0].won == .Some(true)
             assert [recent[0].score, recent[0].place, recent[0].players] == [45, 1, 2]
-            let others = rivals(me)?
+            let others = rivals(me, 3)?
             assert others.len() == 1
             assert others[0].name == "Ben"
             assert [others[0].games, others[0].my_wins, others[0].their_wins] == [1, 1, 0]
@@ -35,7 +35,7 @@ test "a player with no games yet has empty stats" {
         provide { sql.pg.Pooled(pool), Jobs.Off, Reports.Off } {
             let .Some(s) = load_stats("nobody")? else { fail std.NotFound {} }
             assert [s.games, s.rounds, s.best_run, s.run] == [0, 0, 0, 0]
-            assert recent_games("nobody")?.len() == 0 && rivals("nobody")?.len() == 0
+            assert recent_games("nobody")?.len() == 0 && rivals("nobody", 3)?.len() == 0
         }
     }
 }
