@@ -1,0 +1,173 @@
+/// Recording and correcting rounds.
+namespace app
+
+/// A round as submitted: new, or a correction of the revision the player was looking at.
+pub enum Target {
+    New { number: i64 }
+    Edit { round_id: str, revision: i64 }
+}
+
+/// A write that was turned away. Nothing was saved.
+pub struct Rejection { pub reason: Reason }
+
+@derive(Eq, Show)
+pub enum Reason {
+    Missing
+    Forbidden
+    Invalid { reason: str }
+    Taken { number: i64 }
+    Stale { next: i64 }
+    RoundGone
+    Changed
+    Finished
+}
+
+pub fn Reason.message(r: Reason) -> str {
+    match r {
+        .Missing => "Game not found",
+        .Forbidden => "You can't score this game.",
+        .Invalid(reason) => reason.clone(),
+        .Taken(number) => "Round $number was already recorded. Refresh to review its scores.",
+        .Stale(next) => "The next round is $next. Refresh to see the current scores.",
+        .RoundGone => "This round is no longer available. Refresh to see the current scores.",
+        .Changed => "This round changed while you were editing. Review the latest scores before saving again.",
+        .Finished => "This game has finished. Edit a recorded round to correct its scores.",
+    }
+}
+
+@derive(std.Json)
+priv struct ScoreJson {
+    player: str
+    guest: bool
+    blitz: Option<i64>
+    played: Option<i64>
+    typed: Option<i64>
+}
+
+/// Saves one hand a seat, in roster order, and settles whether the game is over.
+///
+/// The game row is locked first, so creates, corrections and completion happen one at a time, and
+/// access is checked again inside the lock. Sending the same scores twice is a success, so a retry
+/// after a lost response never makes a second round.
+pub fn write_round(game_id: str, viewer: Option<Viewer>, target: Target, hands: [rules.Hand])
+    needs { sql.Db } fails { sql.Error, Rejection }
+{
+    rules.check_round(hands) catch { why => fail Rejection { reason: .Invalid(why.message()) } }
+    sql.tx_write({ mut tx =>
+        let _ = tx.scalar_opt<str>(sql"""
+        SELECT id FROM "Game" WHERE id = $game_id FOR UPDATE
+        """)?
+        provide { sql.InTx(tx.id()) } { write_locked(game_id, viewer, target, hands)? }
+    })?
+}
+
+priv fn write_locked(game_id: str, viewer: Option<Viewer>, target: Target, hands: [rules.Hand])
+    needs { sql.Db } fails { sql.Error, Rejection }
+{
+    let .Some(game) = load_game(game_id)? else { fail Rejection { reason: .Missing } }
+    if !game.scored_by(viewer) { fail Rejection { reason: .Forbidden } }
+    if hands.len() != game.seats.len() {
+        fail Rejection { reason: .Invalid("Scores must match the players in this game.") }
+    }
+    let at = find_round(game, target)
+    let history = game.hands()
+    let entered: Vec<Option<rules.Hand>> = [.Some(h) for h in hands]
+    if at is .Some(i) && history[i].hands == entered {
+        settle(game, history)?
+        return
+    }
+    let scores = std.json.encode(score_rows(game.seats, hands))
+    match target {
+        .New { number } => {
+            if at is .Some(_) { fail Rejection { reason: .Taken(number) } }
+            if game.finished { fail Rejection { reason: .Finished } }
+            if number != game.next_round() { fail Rejection { reason: .Stale(game.next_round()) } }
+            insert_round(game.id, number, scores)?
+            history.push(rules.Round { hands: entered })
+        }
+        .Edit { round_id, revision } => {
+            let .Some(i) = at else { fail Rejection { reason: .RoundGone } }
+            if game.rounds[i].revision != revision { fail Rejection { reason: .Changed } }
+            for h in history[i].hands {
+                if h is .None {
+                    fail Rejection { reason: .Invalid("This round has incomplete scores and needs to be repaired before editing.") }
+                }
+            }
+            update_round(round_id, scores)?
+            history[i] = rules.Round { hands: entered }
+        }
+    }
+    settle(game, history)?
+}
+
+priv fn find_round(game: Game, target: Target) -> Option<u64> {
+    for i in 0..game.rounds.len() {
+        let hit = match target {
+            .New { number } => game.rounds[i].number == number,
+            .Edit { round_id, .. } => game.rounds[i].id == round_id,
+        }
+        if hit { return .Some(i) }
+    }
+    .None
+}
+
+priv fn score_rows(seats: [Seat], hands: [rules.Hand]) -> Vec<ScoreJson> {
+    let out: Vec<ScoreJson> = []
+    for i in 0..seats.len() {
+        let row = ScoreJson { player: seats[i].id.clone(), guest: seats[i].guest, blitz: .None, played: .None, typed: .None }
+        match hands[i] {
+            .Cards { blitz, played } => {
+                row.blitz = .Some(blitz)
+                row.played = .Some(played)
+            }
+            .Total(points) => { row.typed = .Some(points) }
+        }
+        out.push(row)
+    }
+    out
+}
+
+priv fn insert_round(game_id: str, number: i64, scores: str) needs { sql.Db } fails { sql.Error } {
+    let round_id: str = sql"""
+        INSERT INTO "Round" (id, "gameId", round)
+        VALUES (gen_random_uuid()::text, $game_id, $number) RETURNING id
+        """.scalar<str>()?
+    let _ = sql"""
+        INSERT INTO "Score" (id, "roundId", "userId", "guestId", "blitzPileRemaining", "totalCardsPlayed", typed_score)
+        SELECT gen_random_uuid()::text, $round_id, CASE WHEN NOT s.guest THEN s.player END, CASE WHEN s.guest THEN s.player END,
+        s.blitz, s.played, s.typed
+        FROM json_to_recordset($scores::json) AS s(player text, guest boolean, blitz int, played int, typed int)
+        """.exec()?
+}
+
+/// Every correction sets all three score columns, so changing how a round was entered clears the
+/// other form.
+priv fn update_round(round_id: str, scores: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        UPDATE "Round" SET revision = revision + 1 WHERE id = $round_id
+        """.exec()?
+    let _ = sql"""
+        UPDATE "Score" t SET "blitzPileRemaining" = s.blitz, "totalCardsPlayed" = s.played, typed_score = s.typed,
+        updated_at = now() AT TIME ZONE 'utc'
+        FROM json_to_recordset($scores::json) AS s(player text, guest boolean, blitz int, played int, typed int)
+        WHERE t."roundId" = $round_id AND COALESCE(t."userId", t."guestId") = s.player
+        """.exec()?
+}
+
+/// Brings the finished flag, winner and end time in line with the rounds. A correction can finish
+/// a game, change who won, or reopen it.
+priv fn settle(game: Game, history: [rules.Round]) needs { sql.Db } fails { sql.Error } {
+    let ids: Vec<str> = [s.id.clone() for s in game.seats]
+    let id = game.id.clone()
+    let winner: Option<str> = match rules.winner(ids, history, game.target) {
+        .Some(seat) => .Some(ids[seat].clone()),
+        .None => .None,
+    }
+    let finished = winner is .Some(_)
+    if finished == game.finished && winner == game.winner_id { return }
+    let _ = sql"""
+        UPDATE "Game" SET is_finished = $finished, "winnerId" = $winner,
+        ended_at = CASE WHEN $finished THEN COALESCE(ended_at, now() AT TIME ZONE 'utc') END
+        WHERE id = $id
+        """.exec()?
+}

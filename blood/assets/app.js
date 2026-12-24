@@ -1,0 +1,106 @@
+// Connects the score pad page to the Blood rules in pad.wasm. Every decision (which box is next,
+// what a digit does, whether the round can be saved) is made there; this only moves values.
+document.documentElement.classList.add("js");
+
+const EMPTY = -1000, HEAD = 4;
+const KEYS = { Backspace: 10, Delete: 10, Enter: 11, "-": 12, "−": 12 };
+const START = 13, TAP = 100;
+
+async function pad(form) {
+  const { instance } = await WebAssembly.instantiateStreaming(fetch(form.dataset.wasm));
+  const wasm = instance.exports;
+  const issues = JSON.parse(form.dataset.issues);
+  const target = Number(form.dataset.target);
+  const save = form.querySelector("[type=submit]"), status = form.querySelector(".status");
+  const rows = [...form.querySelectorAll("li")];
+  const show = (n) => String(n).replace("-", "−");
+  const parse = (text) => (/^\s*[-−]?\d{1,2}\s*$/.test(text) ? Number(text.replace("−", "-")) : EMPTY);
+  let boxes, state, ptr = 0, size = 0, untouched = "revision" in form.dataset;
+
+  const view = () => new Int32Array(wasm.memory.buffer, ptr, size);
+  const press = (key) => { wasm.pad_press(ptr, size, key); if (key < START) untouched = false; draw(); };
+
+  // Switching between cards and totals starts a fresh buffer from that mode's boxes.
+  function load() {
+    const total = form.elements.mode.value === "total";
+    boxes = [...form.querySelectorAll(total ? ".t.box" : ".c.box")];
+    if (ptr) wasm.blood_free(ptr, size * 4);
+    size = HEAD + boxes.length;
+    ptr = wasm.blood_alloc(size * 4, 16) >>> 0;
+    view().set([total ? 1 : 0, EMPTY, 0, 0, ...boxes.map((box) => parse(box.value))]);
+    form.querySelector("[data-key='12']").disabled = !total;
+    press(START);
+  }
+
+  function draw() {
+    state = view();
+    const at = state[1];
+    boxes.forEach((box, i) => {
+      const value = state[HEAD + i];
+      box.value = value !== EMPTY ? show(value) : i === at && state[3] ? "−" : "";
+      box.classList.toggle("on", i === at);
+      box.classList.toggle("neg", value !== EMPTY && value < 0);
+      box.classList.toggle("zero", value === 0 && box.name.startsWith("b"));
+    });
+    rows.forEach((row, seat) => {
+      const points = wasm.pad_points(ptr, size, seat), known = points !== EMPTY;
+      const gets = row.querySelector(".gets"), then = row.querySelector(".then");
+      gets.textContent = known ? (points > 0 ? "+" : "") + show(points) : "·";
+      gets.className = "gets fig c " + (known ? (points < 0 ? "neg" : "pos") : "");
+      const next = Number(row.dataset.total) + points;
+      then.textContent = known ? ` → ${show(next)}${next >= target ? " ⚑" : ""}` : "";
+    });
+    const issue = wasm.pad_issue(ptr, size);
+    const left = boxes.filter((_, i) => state[HEAD + i] === EMPTY).length;
+    status.textContent = issue > 1 ? issues[issue] : at === EMPTY && untouched ? "Tap a box to change a score" : "";
+    status.classList.toggle("neg", issue > 1);
+    save.disabled = issue !== 0 || untouched;
+    save.textContent = save.dataset.label + (left ? ` · ${left} ${left === 1 ? "box" : "boxes"} to go` : "");
+    if (at !== EMPTY && document.activeElement !== boxes[at]) boxes[at].focus({ preventScroll: true });
+    if (at !== EMPTY) boxes[at].scrollIntoView({ block: "nearest" });
+    else if (boxes.includes(document.activeElement)) save.focus({ preventScroll: true });
+  }
+
+  form.querySelectorAll(".box").forEach((box) => {
+    box.inputMode = "none";
+    box.addEventListener("focus", () => {
+      const i = boxes.indexOf(box);
+      if (i >= 0 && state[1] !== i) press(TAP + i);
+    });
+    box.addEventListener("input", () => { view()[HEAD + boxes.indexOf(box)] = parse(box.value); untouched = false; draw(); });
+    box.addEventListener("keydown", (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const key = /^\d$/.test(event.key) ? Number(event.key) : KEYS[event.key];
+      if (key === undefined) return;
+      event.preventDefault();
+      if (event.key === "Enter" && !save.disabled) form.requestSubmit(save);
+      else press(key);
+    });
+  });
+  form.querySelector(".grid").addEventListener("pointerdown", (event) => event.preventDefault());
+  form.querySelector(".grid").addEventListener("click", (event) => {
+    const key = event.target.closest("[data-key]");
+    if (key) press(Number(key.dataset.key));
+  });
+  form.addEventListener("change", (event) => { if (event.target.name === "mode") load(); });
+  form.addEventListener("submit", () => {
+    for (const box of form.querySelectorAll(".box")) box.value = box.value.replace("−", "-");
+    save.disabled = true;
+    save.textContent = "Saving round…";
+  });
+  load();
+}
+
+// A game open on several phones follows the one that is scoring.
+function follow(url, seen) {
+  setInterval(async () => {
+    if (document.hidden) return;
+    const now = await fetch(url).then((r) => (r.ok ? r.text() : seen), () => seen);
+    if (now !== seen) location.reload();
+  }, 5000);
+}
+
+const form = document.querySelector("form[data-wasm]");
+if (form) pad(form);
+const live = document.querySelector("[data-follow]");
+if (live) follow(live.dataset.follow, live.dataset.version);

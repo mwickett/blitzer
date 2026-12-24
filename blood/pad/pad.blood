@@ -1,0 +1,97 @@
+/// The score pad as three WebAssembly calls over one buffer the page owns.
+///
+/// The buffer holds `[mode, active box, typing, minus, box, box, ...]`, with `EMPTY` for no active
+/// box or an unfilled one. The key rules live in `rules.Pad`; this only carries them across.
+namespace pad
+
+priv const EMPTY: i32 = -1000
+priv const HEAD: u64 = 4
+
+/// Keys 0 to 9 are digits.
+priv const BACKSPACE: i32 = 10
+priv const NEXT: i32 = 11
+priv const SIGN: i32 = 12
+/// Puts the cursor on the first empty box.
+priv const START: i32 = 13
+/// `TAP + n` taps box `n`.
+priv const TAP: i32 = 100
+
+priv fn read(state: [i32]) -> rules.Pad {
+    let boxes: Vec<Option<i64>> = [opt(state[i]) for i in HEAD..state.len()]
+    rules.Pad {
+        mode: if state[0] == 0 { .Cards } else { .Total },
+        boxes,
+        cursor: rules.Cursor {
+            at: if state[1] == EMPTY { .None } else { .Some(state[1].to_u64()) },
+            typing: state[2] == 1,
+            minus: state[3] == 1,
+        },
+    }
+}
+
+priv fn opt(v: i32) -> Option<i64> { if v == EMPTY { .None } else { .Some(v.to_i64()) } }
+
+priv fn flag(b: bool) -> i32 { if b { 1 } else { 0 } }
+
+priv fn write(p: rules.Pad, mut state: [i32]) {
+    state[1] = match p.cursor.at {
+        .Some(at) => at.to_i32(),
+        .None => EMPTY,
+    }
+    state[2] = flag(p.cursor.typing)
+    state[3] = flag(p.cursor.minus)
+    for i in 0..p.boxes.len() {
+        state[HEAD + i] = match p.boxes[i] {
+            .Some(v) => v.to_i32(),
+            .None => EMPTY,
+        }
+    }
+}
+
+/// Applies one key to the buffer.
+@export("pad_press")
+pub fn press(mut state: [i32], key: i32) {
+    let p = read(state)
+    if key >= TAP {
+        p.tap((key - TAP).to_u64())
+    } else if key == START {
+        p.start()
+    } else if key == BACKSPACE {
+        p.press(.Backspace)
+    } else if key == NEXT {
+        p.press(.Next)
+    } else if key == SIGN {
+        p.press(.Sign)
+    } else {
+        p.press(.Digit(key.to_i64()))
+    }
+    write(p, mut state)
+}
+
+/// The points in `seat`'s boxes, or `EMPTY` until they are filled.
+@export("pad_points")
+pub fn points(state: [i32], seat: i32) -> i32 {
+    match read(state).hand(seat.to_u64()) {
+        .Some(h) => h.points().to_i32(),
+        .None => EMPTY,
+    }
+}
+
+/// `0` when the round can be saved, `1` while boxes are empty, and otherwise the refusal: `2` nobody
+/// blitzed, `3` a player blitzed on too few cards, `4` a pasted number is out of range.
+@export("pad_issue")
+pub fn issue(state: [i32]) -> i32 {
+    let p = read(state)
+    let seats = if p.mode is .Cards { p.boxes.len() / 2 } else { p.boxes.len() }
+    let hands: Vec<rules.Hand> = []
+    for seat in 0..seats {
+        let .Some(h) = p.hand(seat) else { return 1 }
+        hands.push(h)
+    }
+    match (try rules.check_round(hands)) {
+        .Ok(_) => 0,
+        .Err(.NoBlitz) => 2,
+        .Err(.ShortBlitz) => 3,
+        .Err(_) => 4,
+    }
+}

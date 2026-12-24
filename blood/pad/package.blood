@@ -1,0 +1,9 @@
+/// The browser side of the score pad, compiled to WebAssembly.
+Package {
+    name: "pad"
+    caps: []
+    ffi: Ffi { symbols: ["pad_*"] }
+    deps: [
+        Dep { name: "rules" }
+    ]
+}

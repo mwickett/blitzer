@@ -1,0 +1,13 @@
+namespace pad
+
+test "a round typed through the buffer matches the pad rules" {
+    let state: Vec<i32> = [0, 0, 0, 0, EMPTY, EMPTY, EMPTY, EMPTY]
+    for key in [0i32, 2, 1, 3, 1] { press(mut state, key) }
+    assert issue(state) == 0
+    assert points(state, 0) == 21
+    press(mut state, 4)
+    assert state == [0, EMPTY, 0, 0, 0, 21, 3, 14]
+    press(mut state, TAP)
+    press(mut state, 1)
+    assert issue(state) == 2
+}

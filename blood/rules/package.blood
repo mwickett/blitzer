@@ -1,0 +1,5 @@
+/// The Dutch Blitz rules and statistics. No I/O, so the server and the browser share it.
+Package {
+    name: "rules"
+    caps: []
+}

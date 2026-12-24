@@ -1,0 +1,105 @@
+/// Score writes against a real Postgres. Run them with `./test.sh`, which makes a throwaway one.
+namespace app
+
+priv fn connect() -> sql.pg.Pool needs { std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Fs } fails { sql.Error, std.NotFound } {
+    let url = std.sys.Env.var("BLITZER_TEST_DATABASE_URL") ?? fail std.NotFound {}
+    sql.pg.Pool.open_url(url)?
+}
+
+/// Ana's Clerk id in a game is `ana-` and the game's id, so tests never share a player.
+priv fn ana(game: str, circle: Option<str>) -> Option<Viewer> {
+    .Some(Viewer { clerk_id: "ana-$game", circle: circle.clone() })
+}
+
+/// A new game for Ana, a member, and Ben, a guest.
+priv fn seed_game(kind: str, target: i64) -> str needs { sql.Db } fails { sql.Error } {
+    let game: str = sql"""
+        INSERT INTO "Game" (id, organization_id, win_threshold, kind)
+        VALUES (gen_random_uuid()::text, 'org_1', $target, $kind::"GameKind") RETURNING id
+        """.scalar<str>()?
+    let ana: str = sql"""
+        INSERT INTO "User" (id, email, clerk_user_id, username)
+        VALUES (gen_random_uuid()::text, 'ana-' || $game, 'ana-' || $game, 'ana-' || $game) RETURNING id
+        """.scalar<str>()?
+    let ben: str = sql"""
+        INSERT INTO "GuestUser" (id, name, "createdById") VALUES (gen_random_uuid()::text, 'Ben', $ana) RETURNING id
+        """.scalar<str>()?
+    let _ = sql"""
+        INSERT INTO "GamePlayers" (id, "gameId", "userId", "guestId")
+        VALUES ('a-' || $game, $game, $ana, NULL), ('b-' || $game, $game, NULL, $ben)
+        """.exec()?
+    game
+}
+
+priv fn cards(a: (i64, i64), b: (i64, i64)) -> Vec<rules.Hand> {
+    [.Cards { blitz: a.0, played: a.1 }, .Cards { blitz: b.0, played: b.1 }]
+}
+
+/// `"saved"`, or the message the player would see.
+priv fn attempt(game: str, viewer: Option<Viewer>, target: Target, hands: [rules.Hand]) -> str needs { sql.Db } {
+    try {
+        write_round(game, viewer, target, hands)?
+        "saved"
+    } catch {
+        Rejection { reason } => reason.message(),
+        e => "database: $e",
+    }
+}
+
+test "a round is saved once, however often it is sent" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool) } {
+            let game = seed_game("CIRCLE", 75)?
+            let hands = cards((0, 21), (3, 14))
+            assert attempt(game, ana(game, .Some("org_1")), .New { number: 1 }, hands) == "saved"
+            assert attempt(game, ana(game, .Some("org_1")), .New { number: 1 }, hands) == "saved"
+            assert attempt(game, ana(game, .Some("org_1")), .New { number: 1 }, cards((0, 9), (3, 14))) == "Round 1 was already recorded. Refresh to review its scores."
+            assert attempt(game, ana(game, .Some("org_1")), .New { number: 3 }, hands) == "The next round is 2. Refresh to see the current scores."
+            let .Some(saved) = load_game(game)? else { fail std.NotFound {} }
+            assert saved.rounds.len() == 1
+            assert rules.totals(2, saved.hands()) == [21, 8]
+        }
+    }
+}
+
+test "only the game's Circle may score it" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool) } {
+            let hands = cards((0, 21), (3, 14))
+            let game = seed_game("CIRCLE", 75)?
+            assert attempt(game, .None, .New { number: 1 }, hands) == "You can't score this game."
+            assert attempt(game, ana(game, .Some("org_2")), .New { number: 1 }, hands) == "You can't score this game."
+            let legacy = seed_game("LEGACY", 75)?
+            assert attempt(legacy, ana(legacy, .Some("org_1")), .New { number: 1 }, hands) == "You can't score this game."
+            let pickup = seed_game("PICKUP", 75)?
+            assert attempt(pickup, .Some(Viewer { clerk_id: "stranger" }), .New { number: 1 }, hands) == "You can't score this game."
+            assert attempt(pickup, ana(pickup, .None), .New { number: 1 }, hands) == "saved"
+        }
+    }
+}
+
+test "a correction needs the latest revision and can reopen a finished game" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool) } {
+            let game = seed_game("CIRCLE", 25)?
+            assert attempt(game, ana(game, .Some("org_1")), .New { number: 1 }, cards((0, 30), (3, 14))) == "saved"
+            let .Some(won) = load_game(game)? else { fail std.NotFound {} }
+            assert won.finished && won.winner_id == .Some(won.seats[0].id.clone())
+            assert attempt(game, ana(game, .Some("org_1")), .New { number: 2 }, cards((0, 9), (3, 14))) == "This game has finished. Edit a recorded round to correct its scores."
+            let round = won.rounds[0].id.clone()
+            let typed: Vec<rules.Hand> = [.Total(12), .Total(8)]
+            assert attempt(game, ana(game, .Some("org_1")), .Edit { round_id: round.clone(), revision: 4 }, typed) == "This round changed while you were editing. Review the latest scores before saving again."
+            assert attempt(game, ana(game, .Some("org_1")), .Edit { round_id: round, revision: 0 }, typed) == "saved"
+            let .Some(open) = load_game(game)? else { fail std.NotFound {} }
+            assert !open.finished && open.winner_id == .None
+            assert open.rounds[0].revision == 1
+            assert open.rounds[0].hands.hands == [.Some(.Total(12)), .Some(.Total(8))]
+        }
+    }
+}

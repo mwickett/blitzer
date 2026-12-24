@@ -1,0 +1,57 @@
+/// Starts the server from its environment. See `blood/README.md` for the variables.
+namespace app
+
+/// A setting that is missing or wrong, in words for whoever is deploying.
+pub struct BadSetting { pub message: str }
+
+priv fn setting(name: str) -> str needs { std.sys.Env } fails { BadSetting } {
+    std.sys.Env.var(name) ?? fail BadSetting { message: "$name is not set" }
+}
+
+priv fn load_site(dir: str, wasm: str, sign_in_url: str) -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
+    let assets: Vec<Asset> = []
+    let all = ""
+    for (name, kind) in [
+        ("app.css", "text/css; charset=utf-8"), ("app.js", "text/javascript; charset=utf-8"),
+        ("inter.woff2", "font/woff2"), ("fraunces.woff2", "font/woff2"),
+    ] {
+        assets.push(Asset { name: name.clone(), kind: kind.clone(), bytes: std.sys.Fs.read("$dir/$name")? })
+    }
+    assets.push(Asset { name: "pad.wasm", kind: "application/wasm", bytes: std.sys.Fs.read(wasm)? })
+    for a in assets { std.enc.push_hex(mut all, std.crypto.sha256(a.bytes), 32) }
+    let version = ""
+    std.enc.push_hex(mut version, std.crypto.sha256(std.bytes.of_str(all)), 6)
+    Site { assets, version, sign_in_url: sign_in_url.clone() }
+}
+
+priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots }
+    fails { BadSetting, sql.Error, std.sys.IoError, http.RouteConflict }
+{
+    let port_text = std.sys.Env.var("PORT") ?? "8080"
+    let .Some(port) = whole(port_text) else { fail BadSetting { message: "PORT must be a number" } }
+    let site = load_site(std.sys.Env.var("BLITZER_ASSETS") ?? "assets", std.sys.Env.var("BLITZER_WASM") ?? "dist/pad.wasm", std.sys.Env.var("BLITZER_SIGN_IN_URL") ?? "/")?
+    let pool = sql.pg.Pool.open_url(setting("DATABASE_URL")?)?
+    defer pool.close()
+    provide { sql.pg.Pooled(pool), Accounts.Local, Blitzer(move site) } {
+        std.sys.Stdio.eprintln("Blitzer is on http://localhost:$port")
+        http.serve(port.to_u16())?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            run()?
+            0
+        } catch {
+            BadSetting { message } => {
+                std.sys.Stdio.eprintln("Blitzer can't start: $message")
+                2
+            }
+            _ => {
+                std.sys.Stdio.eprintln("Blitzer can't start: check the database, the port and the asset folder")
+                1
+            }
+        }
+    }
+}

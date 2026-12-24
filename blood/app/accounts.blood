@@ -1,0 +1,135 @@
+/// Who is signed in, and who is in their Circle. Clerk owns both.
+namespace app
+
+/// Clerk could not answer, so nothing that depends on membership may go ahead.
+pub struct AccountsUnavailable {}
+
+pub service Accounts {
+    /// The player holding this session token, or `None` when it is missing, forged or expired.
+    fn viewer(token: str) -> Option<Viewer>;
+    /// The Clerk ids of everyone in a Circle.
+    fn members(circle: str) -> Vec<str> fails { AccountsUnavailable };
+}
+
+/// The parts of a Clerk session token the app reads. Version 2 tokens carry the active Circle in
+/// `o`, version 1 tokens in `org_id`.
+@derive(std.Json)
+priv struct SessionClaims {
+    sub: str
+    azp: Option<str> = .None
+    sts: Option<str> = .None
+    org_id: Option<str> = .None
+    o: Option<ActiveOrg> = .None
+}
+
+@derive(std.Json)
+priv struct ActiveOrg { id: str }
+
+pub struct ClerkConfig {
+    /// The RSA modulus of the instance's signing key, from `rsa_modulus`.
+    pub modulus: Vec<u8>
+    /// The site's own origin. A token issued to any other site is refused.
+    pub origin: str
+    pub secret_key: str
+}
+
+/// The public exponent every Clerk key uses, 65537.
+priv const EXPONENT: [u8; 3] = [1, 0, 1]
+/// How far Clerk's clock and this one may disagree, as Clerk's own SDKs allow.
+priv const LEEWAY_SECONDS: u64 = 5
+/// A 2048-bit RSA public key in PEM is always this long, with the modulus in the same place.
+priv const KEY_DER_LEN: u64 = 294
+priv const MODULUS_AT: u64 = 33
+priv const MODULUS_LEN: u64 = 256
+
+/// The modulus of a 2048-bit RSA public key in PEM, which is how Clerk shows its JWT key.
+pub fn rsa_modulus(pem: str) -> Vec<u8> fails { std.Malformed } {
+    let body = ""
+    for line in pem.lines() {
+        if !line.starts_with("-----") { body.push(line.trim()) }
+    }
+    let der = std.enc.base64_decode_vec(std.bytes.of_str(body), .Standard)?
+    if der.len() != KEY_DER_LEN || der[289] != 2 || der[290] != 3 || der[291..294] != EXPONENT {
+        fail std.Malformed { at: 0 }
+    }
+    der[MODULUS_AT..MODULUS_AT + MODULUS_LEN].to_vec()
+}
+
+/// Checks a session token's signature, expiry and origin.
+pub fn read_session(token: str, config: ClerkConfig, now: i64) -> Option<Viewer> {
+    let policy = jwt.Validation {
+        allowed_algorithms: jwt.AlgorithmSet.empty(),
+        now,
+        leeway: LEEWAY_SECONDS,
+        require_nbf: true,
+        require_sub: true,
+    }
+    let verified = jwt.verify_with(token, ["RS256"], policy, MODULUS_LEN) { _, signed, sig =>
+        try {
+            tls.rsa_pkcs1_verify(config.modulus, EXPONENT, .Sha256, std.crypto.sha256(signed), sig)?
+            true
+        } catch { _ => false }
+    } catch { _ => return .None }
+    let claims = std.json.decode<SessionClaims>(verified.payload_json) catch { _ => return .None }
+    if claims.azp is .Some(party) && party != config.origin { return .None }
+    if claims.sts is .Some(state) && state != "active" { return .None }
+    let circle: Option<str> = match claims.o {
+        .Some(org) => .Some(org.id.clone()),
+        .None => claims.org_id.clone(),
+    }
+    .Some(Viewer { clerk_id: claims.sub.clone(), circle })
+}
+
+@derive(std.Json)
+priv struct MemberPage { data: Vec<Member>, total_count: u64 }
+
+@derive(std.Json)
+priv struct Member { public_user_data: MemberUser }
+
+@derive(std.Json)
+priv struct MemberUser { user_id: str }
+
+priv const MEMBERS_PER_PAGE: u64 = 100
+
+/// Clerk: tokens are checked here with its public key, members are asked for over its API.
+pub layer Accounts.Clerk(move config: ClerkConfig): Accounts needs { http.Client, std.sys.Clock } {
+    fn viewer(token: str) -> Option<Viewer> {
+        read_session(token, config, std.sys.Clock.wall().ns / 1_000_000_000)
+    }
+
+    fn members(circle: str) -> Vec<str> fails { AccountsUnavailable } {
+        let out: Vec<str> = []
+        let id = ""
+        std.url.encode_component(mut id, circle)
+        loop {
+            let found = try {
+                let url = "https://api.clerk.com/v1/organizations/$id/memberships?limit=$MEMBERS_PER_PAGE&offset=${out.len()}"
+                let req = http.ClientRequest.get(url).with_bearer(config.secret_key)?
+                http.Client.execute(req)?.filter_status_ok()?.json<MemberPage>()?
+            } catch { _ => fail AccountsUnavailable {} }
+            for m in found.data { out.push(m.public_user_data.user_id.clone()) }
+            if found.data.len() == 0 || out.len() >= found.total_count { break }
+        }
+        out
+    }
+}
+
+/// Development only: the token is `<clerk id>` or `<clerk id>:<circle>`, unsigned, and every
+/// player in the database is a member of every Circle. `main` refuses it off loopback.
+pub layer Accounts.Local: Accounts needs { sql.Db } {
+    fn viewer(token: str) -> Option<Viewer> {
+        if token.len() == 0 { return .None }
+        let pair = token.split_once(":") catch { std.NotFound {} => return .Some(Viewer { clerk_id: token.clone() }) }
+        .Some(Viewer { clerk_id: pair.before, circle: .Some(pair.after) })
+    }
+
+    fn members(_circle: str) -> Vec<str> fails { AccountsUnavailable } {
+        let ids = sql"""
+            SELECT clerk_user_id AS id FROM "User" WHERE deactivated_at IS NULL ORDER BY username LIMIT 50
+            """.query_as<IdRow>() catch { _ => fail AccountsUnavailable {} }
+        [r.id.clone() for r in ids]
+    }
+}
+
+@derive(sql.Row)
+priv struct IdRow { id: str }

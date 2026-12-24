@@ -1,0 +1,184 @@
+/// Setting up a Circle game: who is playing, and to how many points.
+namespace app
+
+@derive(sql.Row)
+pub struct RosterRow {
+    pub id: str
+    pub name: str
+    pub color: Option<str>
+}
+
+pub struct Roster {
+    pub members: Vec<RosterRow>
+    /// Guests who have played in this Circle, one a name, most recent first.
+    pub guests: Vec<RosterRow>
+    /// Who sat at the latest table, as `user:<id>` or `guest:<id>`, ready to play again.
+    pub last: Vec<str>
+}
+
+@derive(sql.Row)
+priv struct KeyRow { key: str }
+
+pub fn load_roster(circle: str, member_ids: [str]) -> Roster needs { sql.Db } fails { sql.Error } {
+    let clerk_ids = std.json.encode<Vec<str>>([id.clone() for id in member_ids])
+    let members = sql"""
+        SELECT id, username AS name, accent_color AS color FROM "User"
+        WHERE deactivated_at IS NULL AND clerk_user_id IN (SELECT json_array_elements_text($clerk_ids::json)) ORDER BY username
+        """.query_as<RosterRow>()?
+    let guests = sql"""
+        SELECT id, name, NULL::text AS color FROM (
+            SELECT DISTINCT ON (lower(trim(g.name))) g.id, trim(g.name) AS name, games.created_at
+            FROM "GuestUser" g JOIN "GamePlayers" p ON p."guestId" = g.id JOIN "Game" games ON games.id = p."gameId"
+            WHERE games.organization_id = $circle AND games.kind = 'CIRCLE' ORDER BY lower(trim(g.name)), games.created_at DESC
+        ) latest ORDER BY created_at DESC LIMIT 12
+        """.query_as<RosterRow>()?
+    let last = sql"""
+        SELECT CASE WHEN p."userId" IS NOT NULL THEN 'user:' || p."userId" ELSE 'guest:' || p."guestId" END AS key
+        FROM "GamePlayers" p WHERE p."gameId" =
+            (SELECT id FROM "Game" WHERE organization_id = $circle AND kind = 'CIRCLE' ORDER BY created_at DESC LIMIT 1)
+        """.query_as<KeyRow>()?
+    Roster { members, guests, last: [k.key.clone() for k in last] }
+}
+
+/// A new table as submitted: roster keys, names of first-time guests, and the target.
+pub struct Setup {
+    pub players: Vec<str>
+    pub new_guests: Vec<str>
+    pub target: i64
+}
+
+/// Why a game was not created, in words for the player.
+pub struct SetupProblem { pub message: str }
+
+@derive(std.Json)
+priv struct SeatJson { user_id: Option<str>, guest_id: Option<str>, name: Option<str>, color: str }
+
+/// Creates the game, its new guests and its seats together.
+pub fn create_game(viewer: Viewer, circle: str, setup: Setup) -> str
+    needs { sql.Db, Accounts } fails { sql.Error, SetupProblem, AccountsUnavailable }
+{
+    let count = setup.players.len() + setup.new_guests.len()
+    if count < 2 { fail SetupProblem { message: "A game needs at least 2 players." } }
+    if count > rules.MAX_PLAYERS { fail SetupProblem { message: "A game seats up to ${rules.MAX_PLAYERS} players." } }
+    if setup.target < rules.MIN_TARGET || setup.target > rules.MAX_TARGET {
+        fail SetupProblem { message: "Enter a target between ${rules.MIN_TARGET} and ${rules.MAX_TARGET}." }
+    }
+    // Only people on the roster this Circle was offered can be seated.
+    let roster = load_roster(circle, Accounts.members(circle)?)?
+    let seats: Vec<SeatJson> = []
+    let wanted: Vec<Option<str>> = []
+    for i in 0..setup.players.len() {
+        let key = setup.players[i].clone()
+        for j in 0..i {
+            if setup.players[j] == key { fail SetupProblem { message: "Each player can only be included once." } }
+        }
+        let .Some((guest, row)) = on_roster(roster, key) else {
+            fail SetupProblem { message: "One or more players are no longer available." }
+        }
+        wanted.push(row.color.clone())
+        seats.push(if guest {
+            SeatJson { user_id: .None, guest_id: .Some(row.id.clone()), name: .None, color: "" }
+        } else {
+            SeatJson { user_id: .Some(row.id.clone()), guest_id: .None, name: .None, color: "" }
+        })
+    }
+    for name in setup.new_guests {
+        if name.char_count() > 50 { fail SetupProblem { message: "Guest names must contain 1–50 characters." } }
+        wanted.push(.None)
+        seats.push(SeatJson { user_id: .None, guest_id: .None, name: .Some(name.clone()), color: "" })
+    }
+    let colors = rules.assign_colors(wanted)
+    for i in 0..seats.len() { seats[i].color = colors[i].clone() }
+    insert_game(viewer.clerk_id, circle, setup.target, std.json.encode(seats))?
+}
+
+priv fn on_roster(r: Roster, key: str) -> Option<(bool, RosterRow)> {
+    for m in r.members {
+        if key == "user:${m.id}" { return .Some((false, copy_row(m))) }
+    }
+    for g in r.guests {
+        if key == "guest:${g.id}" { return .Some((true, copy_row(g))) }
+    }
+    .None
+}
+
+priv fn copy_row(r: RosterRow) -> RosterRow { RosterRow { id: r.id.clone(), name: r.name.clone(), color: r.color.clone() } }
+
+/// One statement, so the game cannot be left without its players.
+priv fn insert_game(clerk_id: str, circle: str, target: i64, seats: str) -> str needs { sql.Db } fails { sql.Error } {
+    sql"""
+        WITH game AS (
+            INSERT INTO "Game" (id, organization_id, win_threshold) VALUES (gen_random_uuid()::text, $circle, $target) RETURNING id
+        ), seat AS MATERIALIZED (
+            SELECT s.user_id, COALESCE(s.guest_id, CASE WHEN s.name IS NOT NULL THEN gen_random_uuid()::text END) AS guest_id, s.name, s.color
+            FROM json_to_recordset($seats::json) AS s(user_id text, guest_id text, name text, color text)
+        ), guests AS (
+            INSERT INTO "GuestUser" (id, name, "createdById", organization_id)
+            SELECT seat.guest_id, seat.name, u.id, $circle FROM seat JOIN "User" u ON u.clerk_user_id = $clerk_id WHERE seat.name IS NOT NULL
+            RETURNING id
+        ), players AS (
+            INSERT INTO "GamePlayers" (id, "gameId", "userId", "guestId", accent_color)
+            SELECT gen_random_uuid()::text, game.id, seat.user_id, seat.guest_id, seat.color FROM seat, game RETURNING id
+        )
+        SELECT id FROM game
+        """.scalar<str>()?
+}
+
+/// Starts a new game with the same table, leaving out anyone who has since deleted their account.
+/// `None` when the game is not this Circle's or fewer than two players are left.
+pub fn rematch(game_id: str, circle: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        WITH old AS (
+            SELECT id, win_threshold FROM "Game" WHERE id = $game_id AND organization_id = $circle
+        ), seat AS MATERIALIZED (
+            SELECT p."userId", p."guestId", p.accent_color, p.deck FROM "GamePlayers" p JOIN old ON old.id = p."gameId"
+            LEFT JOIN "User" u ON u.id = p."userId" WHERE u.deactivated_at IS NULL
+        ), game AS (
+            INSERT INTO "Game" (id, organization_id, win_threshold)
+            SELECT gen_random_uuid()::text, $circle, old.win_threshold FROM old WHERE (SELECT count(*) FROM seat) >= 2 RETURNING id
+        ), players AS (
+            INSERT INTO "GamePlayers" (id, "gameId", "userId", "guestId", accent_color, deck)
+            SELECT gen_random_uuid()::text, game.id, seat."userId", seat."guestId", seat.accent_color, seat.deck FROM seat, game RETURNING id
+        )
+        SELECT id FROM game
+        """.scalar_opt<str>()?
+}
+
+/// The table on one screen. The last table is already ticked, so a repeat night is one tap.
+pub fn new_game_page(r: Roster, problem: str, status: u16, p: Page) -> http.Response {
+    page(p, status) { b =>
+        b.raw(r#"<h1>New game</h1><form method="post" action="/games" style="display:contents">"#)
+        if problem.len() > 0 { b.elem("p", [("class", "notice bad"), ("role", "alert")], problem) }
+        b.raw(r#"<fieldset><legend class="eyebrow">Who’s playing</legend><div class="card">"#)
+        for m in r.members { seat_choice(mut b, "user:${m.id}", m, "", r.last) }
+        for g in r.guests { seat_choice(mut b, "guest:${g.id}", g, "Guest", r.last) }
+        b.raw(r#"</div></fieldset><fieldset><legend class="eyebrow">New guests</legend>"#)
+        for i in 1..4 {
+            b.void_elem("input", [("class", "field"), ("name", "guest"), ("aria-label", "New guest $i"), ("placeholder", "Name"), ("maxlength", "50"), ("autocomplete", "off")])
+        }
+        b.raw(r#"</fieldset><fieldset><legend class="eyebrow">Playing to</legend><div class="chips">"#)
+        for t in ["50", "75", "100"] {
+            b.raw(r#"<label class="chip"><input class="sr" type="radio" name="target""#)
+            let _ = b.attr("value", t)
+            if t == "75" { b.raw(" checked") }
+            b.raw(">")
+            b.text(t)
+            b.raw("</label>")
+        }
+        b.raw(r#"<input class="field" style="width:110px;flex:none" name="other" inputmode="numeric" maxlength="3" aria-label="Another target" placeholder="Other"></div></fieldset><div class="sticky"><button class="btn" style="width:100%">Start game</button></div></form>"#)
+    }
+}
+
+priv fn seat_choice(mut b: http.HtmlBuf, key: str, r: RosterRow, kind: str, last: [str]) {
+    b.raw(r#"<label class="item pick">"#)
+    mark(mut b, r.color.clone() ?? "#8b5e3c", rules.marks([r.name.clone()])[0])
+    b.raw(r#"<span class="grow" style="flex:1;min-width:0">"#)
+    b.elem("span", [("class", "name")], r.name)
+    if kind.len() > 0 { b.elem("div", [("class", "sub")], kind) }
+    b.raw(r#"</span><input type="checkbox" name="player""#)
+    let _ = b.attr("value", key)
+    for k in last {
+        if k == key { b.raw(" checked") }
+    }
+    b.raw("></label>")
+}
