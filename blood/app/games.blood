@@ -211,7 +211,7 @@ priv fn outcome(g: ListedGame) -> str {
 }
 
 /// Home leads with the table: the game being played, or the last one to play again.
-pub fn home_page(active: Option<Game>, last: Option<ListedGame>, stats: Option<Stats>, recent: [RecentGame], rivals: [Rival], badges: BadgeCase, recap: Option<(i64, bool)>, p: Page) -> http.Response {
+pub fn home_page(active: Option<Game>, last: Option<ListedGame>, stats: Option<Stats>, recent: [RecentGame], rivals: [Rival], badges: BadgeCase, recap: Option<(i64, bool)>, assisted: bool, p: Page) -> http.Response {
     page(p, 200) { b =>
         if recap is .Some(r) { recap_link(mut b, r, false) }
         b.raw(r#"<section class="card big">"#)
@@ -231,6 +231,7 @@ pub fn home_page(active: Option<Game>, last: Option<ListedGame>, stats: Option<S
         }
         b.raw("</section>")
         if stats is .Some(s) && s.games > 0 { stats_section(mut b, s, recent, rivals) }
+        if assisted { b.raw(r#"<a class="btn paper" href="/insights">Insights: highlights and questions</a>"#) }
         badge_shelf(mut b, badges)
     }
 }

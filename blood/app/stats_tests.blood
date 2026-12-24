@@ -4,7 +4,7 @@ test "a player's stats count every finished game once" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(site()) } {
             let game = seed_game("CIRCLE", 40)?
             let me = "ana-$game"
             let viewer: Option<Viewer> = .Some(Viewer { clerk_id: me.clone(), circle: .Some("org_1") })

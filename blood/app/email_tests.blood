@@ -13,7 +13,7 @@ test "players hear once when a game is won, and not about later corrections" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic } {
         let pool = connect()?
         defer pool.close()
-        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool) } {
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool), Assistant.Off } {
             let waiting: std.sync.Channel<Job> = std.sync.Channel.new(10)
             defer waiting.close_drain({ move _job => })
             provide { Jobs.Queue(waiting) } {
@@ -46,7 +46,7 @@ test "only being told to slow down is worth another try" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic } {
         let pool = connect()?
         defer pool.close()
-        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool) } {
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool), Assistant.Off } {
             let game = seed_game("CIRCLE", 40)?
             for (status, tries) in [(429u16, 3u64), (500u16, 1u64)] {
                 provide { http.Client.Stub(.empty()) } {
@@ -62,6 +62,24 @@ test "only being told to slow down is worth another try" {
                 """.exec()?
             send_welcome("ana-$game", post())?
             assert http.ClientStubCtrl.request_count() == 0
+        }
+    }
+}
+
+test "a player who asked for a style gets their own story" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic } {
+        let pool = connect()?
+        defer pool.close()
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool), Jobs.Off, Assistant.Fake("") } {
+            http.ClientStubCtrl.on_post(RESEND, 200, "{}")
+            let game = seed_game("CIRCLE", 40)?
+            assert attempt(game, ana(game, .Some("org_1")), .New { number: 1 }, cards((0, 40), (5, 10))) == "saved"
+            let _ = save_style("ana-$game", "Like a pirate")?
+            let .Some(g) = load_game(game)? else { fail std.NotFound {} }
+            send_results(game, g.winner_id.clone() ?? "", post())?
+            let mail = http.ClientStubCtrl.requests()
+            assert mail.len() == 1 && sent(mail[0]).contains("The story of this game") && sent(mail[0]).contains("Like a pirate")
+            assert !(tell_story(g)? ?? "").contains("Like a pirate")
         }
     }
 }

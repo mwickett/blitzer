@@ -50,8 +50,13 @@ priv const YEAR_INDEX: u32 = 29
 priv const YEAR: u32 = 30
 priv const CIRCLE_YEAR: u32 = 31
 priv const NOTE: u32 = 32
+priv const STORY: u32 = 33
+priv const RECAP: u32 = 34
+priv const INSIGHTS: u32 = 35
+priv const ASK: u32 = 36
+priv const STYLE: u32 = 37
 
-pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, Jobs, std.sys.Stdio, std.sys.Clock } {
+pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, Assistant, Jobs, std.sys.Stdio, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b, .Buffer {})? }
 
     fn handle(mut req: http.Request) -> http.Response { secured(site, respond(site, req)) }
@@ -73,6 +78,11 @@ pub fn add_routes(mut b: http.RouterBuilder, pages: http.BodyPlan) fails { http.
     b.add_with_plan(.Post, "/games/{id}/rounds/{number}", SAVE_FIXED_ROUND, pages)?
     b.add_with_plan(.Post, "/games/{id}/rematch", REMATCH, pages)?
     b.add_with_plan(.Post, "/games/{id}/note", NOTE, pages)?
+    b.add_with_plan(.Get, "/games/{id}/story", STORY, pages)?
+    b.add_with_plan(.Post, "/games/{id}/recap", RECAP, pages)?
+    b.add_with_plan(.Get, "/insights", INSIGHTS, pages)?
+    b.add_with_plan(.Post, "/insights/ask", ASK, pages)?
+    b.add_with_plan(.Post, "/insights/style", STYLE, pages)?
     b.add_with_plan(.Get, "/circles", CIRCLE, pages)?
     b.add_with_plan(.Get, "/badges", BADGES, pages)?
     b.add_with_plan(.Get, "/year", YEAR_INDEX, pages)?
@@ -94,7 +104,7 @@ pub fn add_routes(mut b: http.RouterBuilder, pages: http.BodyPlan) fails { http.
     b.add_with_plan(.Get, "/healthz", HEALTH, pages)?
 }
 
-priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, Jobs, std.sys.Stdio, std.sys.Clock } {
+priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, Assistant, Jobs, std.sys.Stdio, std.sys.Clock } {
     if http.unmatched_response(req) is .Some(answer) { return answer }
     if req.route_id == ASSET { return asset(site, req.param(0) ?? "") }
     if req.route_id == WEBHOOK { return webhook(site, req) }
@@ -153,7 +163,7 @@ priv fn settle_account(viewer: Viewer) -> str needs { sql.Db, Accounts } fails {
 }
 
 priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) -> http.Response
-    needs { sql.Db, Accounts, Jobs } fails { sql.Error, AccountsUnavailable }
+    needs { sql.Db, Accounts, Assistant, Jobs } fails { sql.Error, AccountsUnavailable }
 {
     let id = req.param(0) ?? ""
     match req.route_id {
@@ -179,7 +189,9 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
             }
             if req.route_id == GAME_VERSION { return http.Response.text(200, game_version(g)) }
             let won: Vec<(rules.Badge, str)> = if viewer is .Some(v) && g.finished && g.seats_player(v) { badges_from(v.clerk_id, id)? } else { [] }
-            game_page(g, g.scored_by(viewer), won, Page { title: "Game", section: "/games", ..p.clone() })
+            // Asked only when the page has something to show for it.
+            let assisted_here = g.rounds.len() > 0 && viewer is .Some(v) && (g.finished || g.scored_by(viewer)) && assisted(v.clerk_id)?
+            game_page(g, g.scored_by(viewer), won, assisted_here, Page { title: "Game", section: "/games", ..p.clone() })
         }
         CODE_FORM => code_page("", 200, Page { title: "Join a pickup game", ..p.clone() }),
         JOIN_FORM => {
@@ -206,7 +218,7 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
 }
 
 priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.Response
-    needs { sql.Db, Accounts, Jobs } fails { sql.Error, AccountsUnavailable }
+    needs { sql.Db, Accounts, Assistant, Jobs } fails { sql.Error, AccountsUnavailable }
 {
     match req.route_id {
         DASHBOARD => {
@@ -214,7 +226,7 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
             let active: Option<Game> = if playing.len() > 0 { load_game(playing[0].id)? } else { .None }
             let done = if active is .None { list_games(viewer, "completed", "", "", 1)? } else { [] }
             let me = viewer.clerk_id
-            home_page(active, (try done.pop()).ok(), load_stats(me)?, recent_games(me)?, rivals(me)?, load_badges(me)?, season(today()?), Page { title: "Home", section: "/dashboard", ..p.clone() })
+            home_page(active, (try done.pop()).ok(), load_stats(me)?, recent_games(me)?, rivals(me)?, load_badges(me)?, season(today()?), assisted(me)?, Page { title: "Home", section: "/dashboard", ..p.clone() })
         }
         GAMES => {
             let status = known_status(query(req, "status"))
@@ -243,6 +255,8 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
             let .Some(circle) = viewer.circle.clone() else { return message_page(own, 200, "Choose an active Circle to see its year.") }
             circle_year_page(year, year < latest, past_games(Which { circle, from: "$year-01-01", until, limit: YEAR_GAMES })?, own)
         }
+        STORY | RECAP => written(viewer, id, req.route_id == STORY)?,
+        INSIGHTS | ASK | STYLE => insights(req, viewer, p)?,
         ACCOUNT => account_page("", 200, Page { title: "Your account", ..p.clone() }),
         SIGN_OUT => {
             Accounts.end(viewer.session)?
@@ -277,8 +291,44 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
     }
 }
 
+/// The story of a finished game, or the recap of one still going. The page shows what comes back.
+priv fn written(viewer: Viewer, id: str, story: bool) -> http.Response needs { sql.Db, Assistant } fails { sql.Error } {
+    if !assisted(viewer.clerk_id)? { return http.Response.text(403, "This isn't on for your account.") }
+    let .Some(g) = load_game(id)? else { return http.Response.text(404, "Game not found.") }
+    if story {
+        let told = tell_story(g)?
+        return http.Response.text(if told is .Some(_) { 200 } else { 503 }, told ?? "")
+    }
+    if !g.scored_by(.Some(viewer.clone())) { return http.Response.text(404, "Game not found.") }
+    if g.finished || g.rounds.len() == 0 { return http.Response.text(409, "Recaps are available between rounds.") }
+    let said = round_recap(g)?
+    http.Response.text(if said is .Some(_) { 200 } else { 503 }, said ?? "Couldn't write a recap. Please try again.")
+}
+
+priv fn insights(req: http.Request, viewer: Viewer, p: Page) -> http.Response needs { sql.Db, Assistant } fails { sql.Error } {
+    let own = Page { title: "Insights", section: "/dashboard", ..p.clone() }
+    if viewer.circle is .None { return message_page(own, if req.route_id == INSIGHTS { 200 } else { 403 }, "Insights needs an active Circle.") }
+    let me = viewer.clerk_id
+    if !assisted(me)? {
+        return if req.route_id == INSIGHTS { insights_off_page(own) } else { http.Response.text(403, "This isn't on for your account.") }
+    }
+    if req.route_id == ASK {
+        let .Some(turns) = read_chat(std.bytes.to_str(req.body_bytes()) ?? "") else {
+            return http.Response.text(400, "This conversation is too long. Reload the page to start a new one.")
+        }
+        let said = answer(me, turns)?
+        return http.Response.text(if said is .Some(_) { 200 } else { 503 }, said ?? "Couldn't get an answer. Please try again.")
+    }
+    let games = rules.highlights(insight_games(me)?, me)
+    if req.route_id == INSIGHTS { return insights_page(games, story_style(me)?, "", 200, own) }
+    let style = field(form(req), "style")
+    let problem = save_style(me, style)?
+    if problem.len() > 0 { return insights_page(games, style, problem, 422, own) }
+    insights_page(games, story_style(me)?, if style.trim().len() > 0 { "Saved. Your next game email will use it." } else { "Back to the standard story." }, 200, own)
+}
+
 priv fn new_game(req: http.Request, viewer: Viewer, p: Page) -> http.Response
-    needs { sql.Db, Accounts, Jobs } fails { sql.Error, AccountsUnavailable }
+    needs { sql.Db, Accounts, Assistant, Jobs } fails { sql.Error, AccountsUnavailable }
 {
     let own = Page { title: "New game", section: "/games/new", ..p.clone() }
     let .Some(circle) = viewer.circle.clone() else {

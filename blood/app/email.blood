@@ -18,6 +18,8 @@ pub struct Letter {
     pub subject: str
     pub title: str
     pub lines: Vec<str>
+    /// How the game went, for players who get stories.
+    pub story: str = ""
     pub action: str
     pub link: str
     /// Resend sends one email per key, however often it is asked.
@@ -28,7 +30,7 @@ pub struct Letter {
 priv struct LetterJson { from: str, to: Vec<str>, subject: str, html: str, text: str }
 
 @derive(sql.Row)
-priv struct Reader { id: str, email: str, username: str }
+priv struct Recipient { id: str, clerk_id: str, email: str, username: str, style: str }
 
 /// The current app makes its keys the same way, so moving over can't send anything twice.
 pub fn letter_key(scope: str, about: str) -> str {
@@ -65,8 +67,8 @@ priv fn pause(ms: i64) needs { std.tasks.Tasks } {
 pub fn send_welcome(clerk_id: str, post: Post) needs { sql.Db, http.Client, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error } {
     if post.key.len() == 0 { return }
     let found = sql"""
-        SELECT id, email, username FROM "User" WHERE clerk_user_id = $clerk_id AND deactivated_at IS NULL
-        """.query_opt<Reader>()?
+        SELECT id, clerk_user_id AS clerk_id, email, username, '' AS style FROM "User" WHERE clerk_user_id = $clerk_id AND deactivated_at IS NULL
+        """.query_opt<Recipient>()?
     let .Some(r) = found else { return }
     let _ = deliver(Letter {
         to: r.email.clone(),
@@ -82,27 +84,54 @@ pub fn send_welcome(clerk_id: str, post: Post) needs { sql.Db, http.Client, std.
     }, post)
 }
 
-/// Tells everyone with an account who won. Read just before sending, so someone who has since
-/// deleted their account gets nothing, and nor does anyone if a correction changed the result.
-pub fn send_results(game: str, winner: str, post: Post) needs { sql.Db, http.Client, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error } {
+/// The players with an account to write to.
+priv fn recipients(game: str) -> Vec<Recipient> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT u.id, u.clerk_user_id AS clerk_id, u.email, u.username, COALESCE(u.story_prompt, '') AS style
+        FROM "GamePlayers" p JOIN "User" u ON u.id = p."userId"
+        WHERE p."gameId" = $game AND u.deactivated_at IS NULL ORDER BY p.id
+        """.query_as<Recipient>()?
+}
+
+/// Each player's story by user id: their own version when they asked for a style, and otherwise the
+/// shared one. Players without the feature have none.
+priv fn stories(g: Game, players: [Recipient]) -> Vec<(str, str)> needs { sql.Db, Assistant } fails { sql.Error } {
+    let out: Vec<(str, str)> = []
+    let shared: Option<str> = .None
+    for r in players {
+        if !Assistant.allows(Reader { clerk_id: r.clerk_id.clone(), email: r.email.clone(), username: r.username.clone() }) { continue }
+        if shared is .None { shared = .Some(tell_story(g)? ?? "") }
+        let own: Option<str> = if r.style.len() > 0 { personal_story(g, r.username, r.style) } else { .None }
+        out.push((r.id.clone(), own ?? shared.clone() ?? ""))
+    }
+    out
+}
+
+/// Tells everyone with an account who won, unless a correction has changed the result since.
+pub fn send_results(game: str, winner: str, post: Post) needs { sql.Db, http.Client, Assistant, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error } {
     if post.key.len() == 0 { return }
     let .Some(g) = load_game(game)? else { return }
     if !g.finished || g.winner_id != .Some(winner.clone()) { return }
-    let .Some(seat) = seat_of(g.seats, winner) else { return }
-    let name = g.seats[seat].name.clone()
-    let readers = sql"""
-        SELECT u.id, u.email, u.username FROM "GamePlayers" p JOIN "User" u ON u.id = p."userId"
-        WHERE p."gameId" = $game AND u.deactivated_at IS NULL ORDER BY p.id
-        """.query_as<Reader>()?
-    for i in 0..readers.len() {
+    let told = stories(g, recipients(game)?)?
+    // Stories take a while. Someone who has deleted their account since then gets nothing.
+    let players = recipients(game)?
+    let .Some(now) = load_game(game)? else { return }
+    let .Some(seat) = seat_of(now.seats, winner) else { return }
+    let name = now.seats[seat].name.clone()
+    for i in 0..players.len() {
         if i > 0 { pause(post.pause_ms) }
-        let r = readers[i]
+        let r = players[i]
         let won = r.id == winner
+        let story = ""
+        for (id, text) in told {
+            if id == r.id { story = text.clone() }
+        }
         let _ = deliver(Letter {
             to: r.email.clone(),
             subject: if won { "You won at Dutch Blitz" } else { "$name won at Dutch Blitz" },
             title: "Game over",
             lines: ["Hi ${r.username},", if won { "You won the game." } else { "$name won the game." }],
+            story,
             action: "See the final scores",
             link: "${post.origin}/games/$game",
             key: letter_key("game-complete", "$game:${r.email}"),
@@ -111,7 +140,8 @@ pub fn send_results(game: str, winner: str, post: Post) needs { sql.Db, http.Cli
 }
 
 priv fn letter_text(l: Letter) -> str {
-    "${l.title}\n\n${std.text.join(l.lines, "\n\n")}\n\n${l.action}: ${l.link}\n\nReplies to this address aren't read.\n"
+    let story = if l.story.len() > 0 { "\n\nThe story of this game\n\n${l.story}" } else { "" }
+    "${l.title}\n\n${std.text.join(l.lines, "\n\n")}$story\n\n${l.action}: ${l.link}\n\nReplies to this address aren't read.\n"
 }
 
 /// Mail programs ignore style sheets, so every style is on its element.
@@ -123,6 +153,11 @@ priv fn letter_html(l: Letter, origin: str) -> str {
     b.text(l.title)
     b.raw("</h1>")
     for line in l.lines { b.elem("p", [("style", "margin:0 0 12px;font-size:16px;line-height:26px")], line) }
+    if l.story.len() > 0 {
+        b.raw(r#"<div style="margin:24px 0;padding:16px 20px;border-radius:12px;background:#faf5ed"><p style="margin:0 0 8px;font-size:14px;font-weight:600">The story of this game</p>"#)
+        b.elem("p", [("style", "margin:0;font-size:16px;line-height:26px;white-space:pre-wrap")], l.story)
+        b.raw("</div>")
+    }
     b.raw(r#"<p style="margin:32px 0;text-align:center"><a style="display:inline-block;padding:14px 32px;border-radius:8px;background:#290806;color:#fff;font-size:17px;font-weight:600;text-decoration:none""#)
     let _ = b.attr_url("href", l.link)
     b.raw(">")

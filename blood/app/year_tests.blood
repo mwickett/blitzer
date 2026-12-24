@@ -4,7 +4,7 @@ test "a finished game brings badges and a year" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(site()) } {
             let game = seed_game("CIRCLE", 40)?
             let me = "ana-$game"
             let circle = "org-$game"

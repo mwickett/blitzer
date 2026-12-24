@@ -2,8 +2,9 @@
 /// slow query or a slow provider holds up only the person who asked.
 namespace app
 
-/// How many pages may be made at once.
-const PAGE_WORKERS: u64 = 8
+/// How many pages may be made at once. Most take a millisecond, but a story can hold one for
+/// several seconds while the language model writes.
+const PAGE_WORKERS: u64 = 24
 
 /// Answers files and wrong addresses straight away. Everything else is a page, made by a worker.
 priv layer Front(site: Site): http.Exchange {
@@ -17,7 +18,7 @@ priv layer Front(site: Site): http.Exchange {
 pub enum Sign { Clerk { config: ClerkConfig }, Local }
 
 priv layer Pages(site: Site, pool: sql.pg.Pool, sign: Sign): http.WorkerHandler
-    needs { Jobs, http.Client, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio }
+    needs { Assistant, Jobs, http.Client, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio }
 {
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         provide { sql.pg.Pooled(pool) } {
@@ -32,7 +33,7 @@ priv layer Pages(site: Site, pool: sql.pg.Pool, sign: Sign): http.WorkerHandler
 
 /// Serves until the process is told to stop, then finishes the requests and emails in hand.
 pub fn serve(site: Site, pool: sql.pg.Pool, sign: Sign, post: Post, port: u16, everywhere: bool)
-    needs { http.Client, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals }
+    needs { Assistant, http.Client, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals }
     fails { BadSetting, std.sys.IoError, http.WorkerLimitExceeded }
 {
     let workers = http.WorkerPool.new(http.WorkerConfig { workers: std.num.min(PAGE_WORKERS, http.WorkerPool.max_workers()) })?
