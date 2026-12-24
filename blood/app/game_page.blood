@@ -25,6 +25,11 @@ pub fn game_page(g: Game, may_score: bool, won: [(rules.Badge, str)], assisted: 
         }
         b.raw("</div>")
         standings(mut b, g, rounds, sums, order)
+        if !g.finished && g.started && g.seats.len() > 0 {
+            b.raw(r#"<section hidden"#)
+            let _ = b.attr("data-odds", "/games/${g.id}/odds?v=${game_version(g)}")
+            b.raw("></section>")
+        }
         if assisted {
             if g.finished { story_section(mut b, g) } else { recap_section(mut b, g) }
         }

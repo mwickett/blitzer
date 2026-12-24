@@ -1,0 +1,272 @@
+/// The pages anyone can read: home, the guide, the policies, and what search engines ask for.
+///
+/// Their words are plain HTML in `assets/pages`, one file a page. A `<!-- name -->` line in one is
+/// filled in from here when the server starts, so after that a page is only copied out.
+namespace app
+
+/// A page made ready at startup.
+pub struct Text { pub slug: str, pub html: str }
+
+priv struct Topic { slug: str, label: str, title: str, about: str, blurb: str }
+
+priv fn topics() -> Vec<Topic> {
+    [
+        Topic {
+            slug: "getting-started", label: "Getting started", title: "Getting started",
+            about: "Run your first Dutch Blitz game in Blitzer: set up the table, enter scores round by round, and finish the game.",
+            blurb: "Your first game, from opening the app to a final score.",
+        },
+        Topic {
+            slug: "how-scoring-works", label: "How scoring works", title: "How Dutch Blitz scoring works",
+            about: "Dutch Blitz scoring explained: cards played minus twice your remaining Blitz pile, and how Blitzer tracks it round by round.",
+            blurb: "The Dutch Blitz math, and what Blitzer does with it.",
+        },
+        Topic {
+            slug: "score-calculator", label: "Score calculator", title: "Dutch Blitz score calculator",
+            about: "Score a round of Dutch Blitz in seconds: type each player’s Blitz cards left and cards played, and the calculator does the minus-twos. Free, no account needed.",
+            blurb: "Score one round in seconds, no account needed.",
+        },
+        Topic {
+            slug: "circles-and-pickup-games", label: "Circles & pickup games", title: "Circles & pickup games",
+            about: "The difference between a pickup game and a Circle in Blitzer, and which one to use.",
+            blurb: "Two ways to play. Which one you want depends on how often.",
+        },
+        Topic {
+            slug: "reading-your-stats", label: "Reading your stats", title: "Reading your stats",
+            about: "What batting average means in Blitzer, how the in-game win odds are calculated, and what the charts show.",
+            blurb: "Batting average, win odds, and the charts during a game.",
+        },
+        Topic {
+            slug: "play-with-claude-and-chatgpt", label: "Claude & ChatGPT", title: "Play with Claude or ChatGPT",
+            about: "Connect Blitzer to Claude or ChatGPT, then keep score out loud: start a game, call out each round, and ask who’s winning.",
+            blurb: "Keep score out loud and ask your assistant who’s winning.",
+        },
+        Topic {
+            slug: "score-sheet", label: "Printable score sheet", title: "Printable Dutch Blitz score sheet",
+            about: "A free printable Dutch Blitz score sheet that does the doubling for you, plus a card for the box with a code to score your next game on one phone.",
+            blurb: "A paper sheet that does the doubling, and a card for the box.",
+        },
+        Topic {
+            slug: "why-blitzer", label: "Why Blitzer", title: "Why Blitzer",
+            about: "Why a scorekeeping app for Dutch Blitz exists at all, written by the person who built it.",
+            blurb: "Why this exists at all.",
+        },
+    ]
+}
+
+priv const OTHERS: [str; 5] = ["home", "guide", "start", "privacy", "terms"]
+
+/// Reads every page and fills in the parts that are worked out.
+pub fn load_texts(dir: str, version: str, origin: str, mcp_url: str) -> Vec<Text> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = [t.slug.clone() for t in topics()]
+    for name in OTHERS { names.push(name.clone()) }
+    let parts: Vec<(str, str)> = [
+        ("odds", part({ mut b => demo_odds(mut b) })),
+        ("topics", part({ mut b => topic_cards(mut b) })),
+        ("address", part({ mut b => copy_box(mut b, if mcp_url.len() > 0 { mcp_url } else { "$origin/mcp" }) })),
+        ("calculator", part({ mut b => calculator(mut b, version) })),
+        ("code", part({ mut b => start_code(mut b, origin) })),
+        ("sheet", part({ mut b => score_sheet(mut b, origin) })),
+        ("cards", part({ mut b => box_cards(mut b, origin) })),
+    ]
+    let out: Vec<Text> = []
+    for name in names {
+        let html = std.bytes.to_str(std.sys.Fs.read("$dir/pages/$name.html")?) ?? ""
+        for (key, value) in parts { html = html.replace("<!-- $key -->", value) }
+        out.push(Text { slug: name.clone(), html })
+    }
+    out
+}
+
+priv fn part(draw: (mut http.HtmlBuf) -> ()) -> str {
+    let b = http.HtmlBuf.new()
+    draw(mut b)
+    b.finish().into_str()
+}
+
+priv fn text_of(site: Site, slug: str) -> str {
+    for t in site.texts {
+        if t.slug == slug { return t.html.clone() }
+    }
+    ""
+}
+
+pub fn landing_page(site: Site, p: Page) -> http.Response {
+    let share = Share { origin: site.origin.clone(), path: "/", about: "Nobody has to do the math. Blitzer does the Dutch Blitz minus-twos, keeps the totals, and tells you who’s actually going to win." }
+    page(Page { title: "Blitzer — scoring and stats for Dutch Blitz", share: .Some(share), ..p.clone() }, 200) { b => b.raw(text_of(site, "home")) }
+}
+
+/// Where the printed codes lead: a new game, or for someone new what they are about to do.
+pub fn start_page(site: Site, p: Page) -> http.Response {
+    let share = Share { origin: site.origin.clone(), path: "/start", about: "One person enters each round for the whole table. Blitzer does the minus-twos, keeps the totals and calls the winner.", listed: false }
+    page(Page { title: "Score this Dutch Blitz game on one phone", share: .Some(share), ..p.clone() }, 200) { b => b.raw(text_of(site, "start")) }
+}
+
+pub fn policy_page(site: Site, slug: str, p: Page) -> http.Response {
+    let (title, about) = if slug == "privacy" { ("Privacy Policy", "How Blitzer collects, uses and shares your information.") } else { ("Terms of Service", "The terms for using Blitzer.") }
+    let share = Share { origin: site.origin.clone(), path: "/$slug", about }
+    page(Page { title, share: .Some(share), ..p.clone() }, 200) { b =>
+        b.raw(r#"<article class="prose">"#)
+        b.raw(text_of(site, slug))
+        b.raw("</article>")
+    }
+}
+
+/// A page of the guide, or the overview when `slug` is empty. `None` when there is no such page.
+pub fn guide_page(site: Site, slug: str, p: Page) -> Option<http.Response> {
+    let title = "The Blitzer guide"
+    let about = "How to use Blitzer: starting a game, entering scores, Circles and pickup games, playing with Claude or ChatGPT, and what the stats mean."
+    if slug.len() > 0 {
+        let known = false
+        for t in topics() {
+            if t.slug == slug {
+                known = true
+                title = t.title.clone()
+                about = t.about.clone()
+            }
+        }
+        if !known { return .None }
+    }
+    let share = Share { origin: site.origin.clone(), path: if slug.len() > 0 { "/guide/$slug" } else { "/guide" }, about }
+    .Some(page(Page { title, section: "/guide", share: .Some(share), ..p.clone() }, 200) { b =>
+        b.raw(r#"<div class="guide"><nav class="chips" aria-label="Guide">"#)
+        guide_link(mut b, "", "Overview", slug)
+        for t in topics() { guide_link(mut b, t.slug, t.label, slug) }
+        b.raw(r#"</nav><article class="prose">"#)
+        b.raw(text_of(site, if slug.len() > 0 { slug } else { "guide" }))
+        b.raw(r#"<aside class="card big"><h2>Ready for the next deal?</h2><a class="btn" href="/games/new">Start a game</a></aside></article></div>"#)
+    })
+}
+
+priv fn guide_link(mut b: http.HtmlBuf, slug: str, label: str, here: str) {
+    b.raw(r#"<a class="chip""#)
+    let _ = b.attr_url("href", if slug.len() > 0 { "/guide/$slug" } else { "/guide" })
+    if slug == here { b.raw(r#" aria-current="page""#) }
+    b.raw(">")
+    b.text(label)
+    b.raw("</a>")
+}
+
+priv fn topic_cards(mut b: http.HtmlBuf) {
+    b.raw(r#"<div class="tiles">"#)
+    for t in topics() {
+        b.raw(r#"<a class="card tile""#)
+        let _ = b.attr_url("href", "/guide/${t.slug}")
+        b.raw(">")
+        b.elem("h2", [], t.label)
+        b.elem("p", [], t.blurb)
+        b.raw("</a>")
+    }
+    b.raw("</div>")
+}
+
+/// The odds in the example game that the home page follows, after round 4.
+priv fn demo_odds(mut b: http.HtmlBuf) {
+    let rounds: Vec<Vec<i64>> = [[18, 6, 20, 14], [9, 21, 7, 17], [14, 3, 16, 9], [4, 12, 6, 8]]
+    let racers: Vec<rules.Racer> = []
+    for points in rounds {
+        let total: i64 = 0
+        for p in points { total += p }
+        racers.push(rules.Racer { total, tonight: [.Total(p) for p in points] })
+    }
+    b.raw(r#"<section class="demo">"#)
+    odds_card(mut b, ["Dana", "Mike", "Priya", "Tom"], ["#8f6a0a", "#c44536", "#2f7a45", "#356f9f"], 4, rules.forecast(racers, rules.POINTS_TO_WIN))
+    b.raw("</section>")
+}
+
+priv fn copy_box(mut b: http.HtmlBuf, url: str) {
+    b.raw(r#"<p class="card row copy"><code class="grow">"#)
+    b.text(url)
+    b.raw(r#"</code><button class="btn small" type="button" data-copy"#)
+    b.raw(">Copy</button></p>")
+}
+
+/// One round's sums. The page's script adds them up with the score pad's own rules.
+priv fn calculator(mut b: http.HtmlBuf, version: str) {
+    b.raw(r#"<section class="calc""#)
+    let _ = b.attr("data-calc", "/assets/pad.wasm?v=$version")
+    b.raw(r#" aria-label="Score a round"><noscript><p class="notice">The calculator needs JavaScript. The sum is below.</p></noscript><div class="row"><h2 class="grow">Score a round</h2><span class="sub" id="seats">Players</span><button class="btn paper small" type="button" data-fewer aria-label="Remove a player">−</button><output class="fig">4</output><button class="btn paper small" type="button" data-more aria-label="Add a player">+</button></div><div class="cols" aria-hidden="true"><span>Blitz left</span><span>Cards</span><span>Round</span></div><ol class="card">"#)
+    for seat in 1..rules.MAX_PLAYERS + 1 {
+        b.raw(if seat > 4 { "<li hidden>" } else { "<li>" })
+        b.void_elem("input", [("class", "who field"), ("aria-label", "Player $seat name"), ("placeholder", "Player $seat"), ("maxlength", "24"), ("autocomplete", "off")])
+        for (what, most) in [("Blitz cards left", rules.MAX_BLITZ_PILE), ("cards played", rules.MAX_CARDS_PLAYED)] {
+            b.void_elem("input", [("class", "box"), ("aria-label", "Player $seat: $what"), ("data-most", "$most"), ("inputmode", "numeric"), ("autocomplete", "off"), ("placeholder", " "), ("maxlength", "2")])
+        }
+        b.raw(r#"<output class="gets fig"></output></li>"#)
+    }
+    b.raw(r#"</ol><div class="row"><p class="sub grow" role="status"></p><button class="btn paper small" type="button" data-clear>Clear the round</button></div></section>"#)
+}
+
+// What gets printed
+
+priv fn start_code(mut b: http.HtmlBuf, origin: str) {
+    if rules.qr("$origin/start") is .Some(code) { qr_picture(mut b, code, "QR code that opens Blitzer") }
+}
+
+/// The address under the code, short enough to type from paper.
+priv fn start_label(origin: str) -> str {
+    let host = origin.split_once("://") catch { std.NotFound {} => std.text.Pair { before: "", after: origin.clone() } }
+    "${host.after.replace("www.", "")}/start"
+}
+
+/// A one-page sheet for four players, for US Letter and A4. The strip at the top does the doubling.
+priv fn score_sheet(mut b: http.HtmlBuf, origin: str) {
+    b.raw(r#"<div class="paper" data-print="sheet"><div class="sheet-page"><header><div><p><b>BLITZER</b></p><h2>Dutch Blitz score sheet</h2><p>Date <i class="blank"></i> &nbsp; Playing to <i class="blank short"></i> (75 is standard)</p></div><div class="scan"><p>Skip the pencil next time: scan to score the game on one phone.<br><b>"#)
+    b.text(start_label(origin))
+    b.raw("</b></p>")
+    start_code(mut b, origin)
+    b.raw(r#"</div></header><table class="doubling"><caption><b>The doubling, done:</b> find the cards left in a Blitz pile, then take off the number under it.</caption><tbody><tr><th scope="row">Blitz pile left</th>"#)
+    for left in 0..rules.MAX_BLITZ_PILE + 1 { b.elem("td", [], "$left") }
+    b.raw(r#"</tr><tr><th scope="row">Take off</th>"#)
+    for left in 0..rules.MAX_BLITZ_PILE + 1 { b.elem("td", [], "${left * rules.BLITZ_PENALTY}") }
+    b.raw(r#"</tr></tbody></table><table class="rounds"><thead><tr><td></td>"#)
+    for _ in 0..4 { b.raw(r#"<th colspan="4" scope="colgroup">Player <i class="blank"></i></th>"#) }
+    b.raw(r#"</tr><tr><th scope="col">Round</th>"#)
+    for _ in 0..4 { b.raw(r#"<th scope="col">+<br>Played</th><th scope="col">−<br>Take off</th><th scope="col">=<br>Round</th><th scope="col"><br>Total</th>"#) }
+    b.raw("</tr></thead><tbody>")
+    for round in 1..15 {
+        b.raw(r#"<tr><th scope="row">"#)
+        b.text("$round")
+        b.raw("</th>")
+        for _ in 0..16 { b.raw("<td></td>") }
+        b.raw("</tr>")
+    }
+    b.raw(r#"</tbody></table><p><b>Each round:</b> count the cards you played to the Dutch piles in the middle, then take off 2 for every card left in your Blitz pile. Add the round to your total. Play rounds until someone reaches 75 (or your target); the highest total wins.</p><p>Blitzer is an unofficial companion app, not affiliated with Dutch Blitz Games Company. For more players, print a second sheet.</p></div></div>"#)
+}
+
+/// Six cards the size of a bridge card, to keep with the decks.
+priv fn box_cards(mut b: http.HtmlBuf, origin: str) {
+    b.raw(r#"<div class="paper" data-print="cards"><div class="sheet-page"><div class="box-cards">"#)
+    for i in 0..6 {
+        // One is enough for a screen reader.
+        b.raw(if i == 0 { "<div>" } else { r#"<div aria-hidden="true">"# })
+        b.raw("<h3>Blitzer</h3><p>Keep score on one phone</p>")
+        start_code(mut b, origin)
+        b.raw("<p><b>Scan to start a game</b><br>")
+        b.text(start_label(origin))
+        b.raw("</p><p>Each round: +1 for every card you played to the middle, −2 for every card left in your Blitz pile. Play to 75; the highest total wins.</p></div>")
+    }
+    b.raw("</div><p>Cut along the dashed lines. Each card is 2¼ × 3½ inches, the size of a bridge card.</p></div></div>")
+}
+
+// For search engines and home screens
+
+pub fn sitemap(origin: str) -> http.Response {
+    let paths: Vec<str> = ["/", "/guide"]
+    for t in topics() { paths.push("/guide/${t.slug}") }
+    paths.push("/privacy")
+    paths.push("/terms")
+    let out = r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">"#
+    for path in paths { out = "$out<url><loc>$origin$path</loc></url>" }
+    http.Response.text(200, "$out</urlset>").with_content_type("application/xml")
+}
+
+pub fn robots(origin: str) -> http.Response {
+    http.Response.text(200, "User-Agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: $origin/sitemap.xml\n")
+}
+
+/// Lets a phone keep Blitzer on its home screen, with no browser bars around the score pad.
+pub fn manifest() -> http.Response {
+    http.Response.text(200, r##"{"name":"Blitzer","short_name":"Blitzer","description":"Scores and statistics for Dutch Blitz","start_url":"/dashboard","display":"standalone","background_color":"#fff7ea","theme_color":"#fff7ea","icons":[{"src":"/assets/icon-192.png","sizes":"192x192","type":"image/png"},{"src":"/assets/icon-256.png","sizes":"256x256","type":"image/png"}]}"##)
+        .with_content_type("application/manifest+json")
+}

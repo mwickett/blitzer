@@ -1,0 +1,270 @@
+/// Who is likely to win, found by playing the rest of the game out many times.
+namespace rules
+
+/// How many times the game is played out. The odds card says it in words.
+pub const PLAYOUTS: u64 = 10_000
+/// Rounds needed tonight, or from one player's past games, before there is a forecast.
+priv const ROUNDS_TONIGHT: u64 = 3
+priv const ROUNDS_PAST: u64 = 5
+/// Rounds played out before a game counts as still open.
+priv const FURTHEST: u64 = 50
+priv const SWING: i64 = 20
+
+/// One player going into the forecast.
+pub struct Racer {
+    pub total: i64
+    pub tonight: Vec<Hand>
+    /// Rounds from the player's earlier games. Fewer than five are ignored.
+    pub past: Vec<Hand> = []
+}
+
+/// The rounds in which something is likely, from the quarter mark to the three-quarter mark.
+@derive(Copy, Eq, Show)
+pub struct Span { pub from: u64, pub to: u64 }
+
+/// One player's chances, in percent.
+@derive(Copy, Show)
+pub struct Odds {
+    pub wins: i64
+    pub wins_next: i64
+    /// Wins next round by calling Blitz.
+    pub blitzes_out: i64
+    /// Takes 20 or more next round.
+    pub swings: i64
+    pub around: Option<Span>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Confidence { Low, Medium, High }
+
+pub struct Forecast {
+    /// In the order the players were given.
+    pub players: Vec<Odds>
+    pub ends: Option<Span>
+    /// The chance that nobody has won after another 50 rounds.
+    pub open: i64
+    pub confidence: Confidence
+    /// How many past rounds it leans on.
+    pub past: u64
+    /// Whether it plays out cards and Blitz piles, and not only scores.
+    pub cards: bool
+}
+
+@derive(Copy)
+priv struct Spread { mean: f64, dev: f64 }
+
+/// How a player's counted cards tend to fall. `left` covers the rounds they didn't blitz.
+@derive(Copy)
+priv struct Habits { blitzes: f64, played: Spread, left: Spread }
+
+@derive(Copy)
+priv struct Style { score: Spread, habits: Option<Habits> }
+
+priv fn spread(xs: [f64]) -> Spread {
+    if xs.len() == 0 { return Spread { mean: 0.0, dev: 0.0 } }
+    let n = xs.len().to_f64()
+    let mean = 0.0
+    for x in xs { mean += x / n }
+    if xs.len() < 2 { return Spread { mean, dev: 0.0 } }
+    let off = 0.0
+    for x in xs { off += (x - mean) * (x - mean) }
+    Spread { mean, dev: (off / (n - 1.0)).sqrt() }
+}
+
+priv fn style(hands: [Hand]) -> Style {
+    let score = spread([h.points().to_f64() for h in hands])
+    // One round says nothing about how much a player varies.
+    if hands.len() == 1 { score.dev = score.mean.abs() * 0.5 }
+    let played: Vec<f64> = []
+    let left: Vec<f64> = []
+    for h in hands {
+        if h is .Cards { blitz, played: cards } {
+            played.push(cards.to_f64())
+            if blitz > 0 { left.push(blitz.to_f64()) }
+        }
+    }
+    if played.len() == 0 { return Style { score, habits: .None } }
+    let blitzes = 1.0 - left.len().to_f64() / played.len().to_f64()
+    if left.len() == 0 { left.push(1.0) }
+    Style { score, habits: .Some(Habits { blitzes, played: spread(played), left: spread(left) }) }
+}
+
+/// Mixes two spreads, with `w` the share of the first. Means that disagree widen the result.
+priv fn Spread.mix(a: Spread, b: Spread, w: f64) -> Spread {
+    let mean = a.mean * w + b.mean * (1.0 - w)
+    let da = a.mean - mean
+    let db = b.mean - mean
+    Spread { mean, dev: (w * (a.dev * a.dev + da * da) + (1.0 - w) * (b.dev * b.dev + db * db)).sqrt() }
+}
+
+/// Tonight counts for more as the game goes on, and always for something once it has begun.
+priv fn blend(r: Racer) -> Style {
+    let now = style(r.tonight)
+    if r.past.len() < ROUNDS_PAST { return now }
+    let before = style(r.past)
+    if r.tonight.len() == 0 { return before }
+    let n = r.tonight.len().to_f64()
+    let w = std.num.min(0.85, std.num.max(0.35, n / (n + 8.0)))
+    let habits: Option<Habits> = match (now.habits, before.habits) {
+        (.Some(a), .Some(b)) => .Some(Habits { blitzes: a.blitzes * w + b.blitzes * (1.0 - w), played: a.played.mix(b.played, w), left: a.left.mix(b.left, w) }),
+        (.Some(a), .None) => .Some(a),
+        (_, b) => b,
+    }
+    Style { score: now.score.mix(before.score, w), habits }
+}
+
+priv fn draw(mut rng: std.rand.Rng, s: Spread, lowest: i64, highest: i64) -> i64 {
+    std.num.min(highest, std.num.max(lowest, (s.mean + s.dev * rng.normal() + 0.5).floor().to_i64()))
+}
+
+/// Decides who calls Blitz in one round. Somebody has to, when anyone's cards were counted.
+priv fn call_blitz(mut rng: std.rand.Rng, styles: [Style], mut called: [bool]) {
+    let chance = 0.0
+    for s in styles {
+        if s.habits is .Some(h) { chance += std.num.max(h.blitzes, 0.01) }
+    }
+    if chance == 0.0 { return }
+    for _ in 0..25 {
+        let anyone = false
+        for i in 0..styles.len() {
+            called[i] = styles[i].habits is .Some(h) && rng.unit() < h.blitzes
+            anyone = anyone || called[i]
+        }
+        if anyone { return }
+    }
+    let pick = rng.unit() * chance
+    let last: u64 = 0
+    for i in 0..styles.len() {
+        if styles[i].habits is .Some(h) {
+            last = i
+            pick -= std.num.max(h.blitzes, 0.01)
+            if pick <= 0.0 { break }
+        }
+    }
+    called[last] = true
+}
+
+priv fn deal(mut rng: std.rand.Rng, s: Style, called: bool) -> i64 {
+    let .Some(h) = s.habits else { return draw(mut rng, s.score, MIN_ROUND_SCORE, MAX_ROUND_SCORE) }
+    if called { return draw(mut rng, h.played, MIN_CARDS_FOR_BLITZ, MAX_CARDS_PLAYED) }
+    let played = draw(mut rng, h.played, 0, MAX_CARDS_PLAYED)
+    std.num.max(MIN_ROUND_SCORE, played - BLITZ_PENALTY * draw(mut rng, h.left, 1, MAX_BLITZ_PILE))
+}
+
+/// How many rounds on the `rank`th game ended, where `counts[i]` ended `i + 1` rounds on.
+priv fn mark_at(counts: [u64], rank: u64) -> u64 {
+    let seen: u64 = 0
+    for i in 0..counts.len() {
+        seen += counts[i]
+        if seen > rank { return i + 1 }
+    }
+    counts.len()
+}
+
+priv fn span(counts: [u64], played: u64) -> Option<Span> {
+    let n: u64 = 0
+    for c in counts { n += c }
+    if n == 0 { return .None }
+    .Some(Span { from: played + mark_at(counts, (n - 1) / 4), to: played + mark_at(counts, (n - 1) * 3 / 4) })
+}
+
+/// Whole percentages that add up to 100, giving the leftovers to the largest fractions.
+priv fn shares(counts: [f64]) -> Vec<i64> {
+    let exact: Vec<f64> = [c * 100.0 / PLAYOUTS.to_f64() for c in counts]
+    let out: Vec<i64> = [x.floor().to_i64() for x in exact]
+    let sum: i64 = 0
+    for x in out { sum += x }
+    while sum < 100 {
+        let most: u64 = 0
+        for i in 0..out.len() {
+            if exact[i] - out[i].to_f64() > exact[most] - out[most].to_f64() { most = i }
+        }
+        out[most] += 1
+        sum += 1
+    }
+    out
+}
+
+priv fn percent(count: f64) -> i64 { (count * 100.0 / PLAYOUTS.to_f64() + 0.5).floor().to_i64() }
+
+/// The forecast after the rounds in `racers`, or `None` while there is too little to go on. The same
+/// game always gives the same answer.
+pub fn forecast(racers: [Racer], target: i64) -> Option<Forecast> {
+    let seats = racers.len()
+    if seats == 0 { return .None }
+    let played = racers[0].tonight.len()
+    let past: u64 = 0
+    let deep = true
+    for r in racers {
+        if r.past.len() >= ROUNDS_PAST { past += r.past.len() }
+        deep = deep && r.past.len() >= 12
+    }
+    if played < ROUNDS_TONIGHT && past == 0 { return .None }
+    let styles: Vec<Style> = [blend(r) for r in racers]
+    let seed = target.to_u64()
+    for r in racers { seed = std.rand.splitmix_mix(seed ^ (r.total + 100_000).to_u64()) }
+    let rng = std.rand.seeded(seed)
+
+    let wins: Vec<f64> = Vec.filled(seats + 1, 0.0)
+    let next: Vec<f64> = Vec.filled(seats, 0.0)
+    let out: Vec<f64> = Vec.filled(seats, 0.0)
+    let swings: Vec<f64> = Vec.filled(seats, 0.0)
+    let when: Vec<Vec<u64>> = [Vec.filled(FURTHEST, 0) for _ in 0..seats]
+    let ends: Vec<u64> = Vec.filled(FURTHEST, 0)
+    let totals: Vec<i64> = Vec.filled(seats, 0)
+    let called: Vec<bool> = Vec.filled(seats, false)
+    for _ in 0..PLAYOUTS {
+        for i in 0..seats { totals[i] = racers[i].total }
+        let over = false
+        for ahead in 0..FURTHEST {
+            call_blitz(mut rng, styles, mut called)
+            let best = target
+            let level: u64 = 0
+            for i in 0..seats {
+                let points = deal(mut rng, styles[i], called[i])
+                if ahead == 0 && points >= SWING { swings[i] += 1.0 }
+                totals[i] += points
+                if totals[i] > best {
+                    best = totals[i]
+                    level = 1
+                } else if totals[i] == best {
+                    level += 1
+                }
+            }
+            if level == 0 { continue }
+            let share = 1.0 / level.to_f64()
+            for i in 0..seats {
+                if totals[i] != best { continue }
+                wins[i] += share
+                when[i][ahead] += 1
+                if ahead == 0 {
+                    next[i] += share
+                    if called[i] { out[i] += share }
+                }
+            }
+            ends[ahead] += 1
+            over = true
+            break
+        }
+        if !over { wins[seats] += 1.0 }
+    }
+
+    let chances = shares(wins)
+    let open = chances[seats]
+    let players: Vec<Odds> = [
+        Odds {
+            wins: chances[i], wins_next: std.num.min(percent(next[i]), chances[i]), blitzes_out: std.num.min(percent(out[i]), chances[i]),
+            swings: percent(swings[i]), around: span(when[i], played),
+        } for i in 0..seats
+    ]
+    let confidence: Confidence = if played < 5 || open >= 25 {
+        .Low
+    } else if open < 10 && (deep || played >= 8) {
+        .High
+    } else {
+        .Medium
+    }
+    let cards = false
+    for s in styles { cards = cards || s.habits is .Some(_) }
+    .Some(Forecast { players, ends: span(ends, played), open, confidence, past, cards })
+}

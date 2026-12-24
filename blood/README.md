@@ -8,6 +8,8 @@ A rewrite of Blitzer in [Blood](https://github.com/anomalyco/blood), growing bes
 | `pad` | The score pad compiled to WebAssembly. `assets/app.js` only passes it key presses and draws the result. |
 | `app` | The server: pages, score writes, Clerk sessions, and the MCP server agents use. |
 
+The words of the home page, the guide and the policies are plain HTML in `assets/pages`, read once at startup. A new guide page is a file there and an entry in `topics` in `app/guide.blood`.
+
 ## Run it
 
 Install Blood 0.0.22. Building the score pad also needs `wasm-ld`, which comes with LLVM's `lld`. Then:
@@ -33,4 +35,5 @@ Agents connect to `/mcp` with a Clerk access token issued for that address, whic
 - Up to 24 pages are made at once (`app/serve.blood`), so 24 slow queries or stories would hold up everyone else.
 - Stories, recaps and Insights are tested against a stand-in for OpenAI and PostHog, not the real services. Insights shows each answer when it is complete, where the current app shows it as it is written.
 - The MCP server's token checks are tested against a stand-in for Clerk, and no real agent has connected. Its tools say the same sentences and numbers as the current app's, but give dates as days and name some fields differently, mostly in Year in Blitz. Clerk's tool-use reports and feedback tool are not ported.
-- Not ported: pictures for sharing a year, photos, forecasts, guides, dashboard customising, analytics and error reporting.
+- Win odds stay within 1 point of the current app's when only tonight's rounds count, in 5 made-up games. With past games they were up to 5 points apart in 7, because these use how much each player's past rounds really varied, where the current app estimates it.
+- Not ported: pictures for sharing a year, photos, dashboard customising, analytics and error reporting.

@@ -6,6 +6,8 @@ pub struct Asset { pub name: str, pub kind: str, pub bytes: Vec<u8> }
 
 pub struct Site {
     pub assets: Vec<Asset>
+    /// The pages anyone can read, ready to send.
+    pub texts: Vec<Text> = []
     /// Changes with any asset, so they can be cached for good.
     pub version: str
     pub sign_in_url: str
@@ -57,10 +59,19 @@ priv const RECAP: u32 = 34
 priv const INSIGHTS: u32 = 35
 priv const ASK: u32 = 36
 priv const STYLE: u32 = 37
-// Each method needs an id of its own, so these run on: MCP takes four, the others two.
-priv const MCP: u32 = 38
-priv const MCP_RESOURCE: u32 = 42
-priv const MCP_SIGN_IN: u32 = 44
+priv const ODDS: u32 = 38
+priv const GUIDE: u32 = 39
+priv const GUIDE_TOPIC: u32 = 40
+priv const SCANNED: u32 = 41
+priv const PRIVACY: u32 = 42
+priv const TERMS: u32 = 43
+priv const SITEMAP: u32 = 44
+priv const ROBOTS: u32 = 45
+priv const MANIFEST: u32 = 46
+// Agents' addresses come last. Each method needs an id of its own: MCP takes four, the others two.
+priv const MCP: u32 = 100
+priv const MCP_RESOURCE: u32 = 104
+priv const MCP_SIGN_IN: u32 = 106
 
 pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, Assistant, Jobs, std.sys.Stdio, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b, .Buffer {})? }
@@ -78,6 +89,7 @@ pub fn add_routes(mut b: http.RouterBuilder, pages: http.BodyPlan) fails { http.
     b.add_with_plan(.Get, "/games/new", NEW_GAME, pages)?
     b.add_with_plan(.Get, "/games/{id}", GAME, pages)?
     b.add_with_plan(.Get, "/games/{id}/version", GAME_VERSION, pages)?
+    b.add_with_plan(.Get, "/games/{id}/odds", ODDS, pages)?
     b.add_with_plan(.Get, "/games/{id}/rounds/new", NEW_ROUND, pages)?
     b.add_with_plan(.Post, "/games/{id}/rounds/new", SAVE_NEW_ROUND, pages)?
     b.add_with_plan(.Get, "/games/{id}/rounds/{number}", FIX_ROUND, pages)?
@@ -104,6 +116,14 @@ pub fn add_routes(mut b: http.RouterBuilder, pages: http.BodyPlan) fails { http.
     b.add_with_plan(.Post, "/join/{token}", JOIN, pages)?
     b.add_with_plan(.Get, "/account", ACCOUNT, pages)?
     b.add_with_plan(.Post, "/account", DELETE_ACCOUNT, pages)?
+    b.add_with_plan(.Get, "/guide", GUIDE, pages)?
+    b.add_with_plan(.Get, "/guide/{topic}", GUIDE_TOPIC, pages)?
+    b.add_with_plan(.Get, "/start", SCANNED, pages)?
+    b.add_with_plan(.Get, "/privacy", PRIVACY, pages)?
+    b.add_with_plan(.Get, "/terms", TERMS, pages)?
+    b.add_with_plan(.Get, "/sitemap.xml", SITEMAP, pages)?
+    b.add_with_plan(.Get, "/robots.txt", ROBOTS, pages)?
+    b.add_with_plan(.Get, "/manifest.webmanifest", MANIFEST, pages)?
     b.add_with_plan(.Post, "/api/webhooks", WEBHOOK, pages)?
     b.add_with_plan(.Post, "/mcp", MCP, pages)?
     b.add_with_plan(.Get, "/mcp", MCP + 1, pages)?
@@ -184,7 +204,14 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
 {
     let id = req.param(0) ?? ""
     match req.route_id {
-        HOME => landing_page(p),
+        HOME => landing_page(site, p),
+        GUIDE | GUIDE_TOPIC => guide_page(site, id, p) ?? message_page(p, 404, "There is no such page in the guide."),
+        SCANNED => if p.signed_in { redirect("/games/new") } else { start_page(site, p) },
+        PRIVACY => policy_page(site, "privacy", p),
+        TERMS => policy_page(site, "terms", p),
+        SITEMAP => sitemap(site.origin),
+        ROBOTS => robots(site.origin),
+        MANIFEST => manifest(),
         HEALTH => {
             let _ = sql"SELECT 1".scalar<i64>()?
             http.Response.text(200, "ok")
@@ -209,6 +236,14 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
             // Asked only when the page has something to show for it.
             let assisted_here = g.rounds.len() > 0 && viewer is .Some(v) && (g.finished || g.scored_by(viewer)) && assisted(v.clerk_id)?
             game_page(g, g.scored_by(viewer), won, assisted_here, Page { title: "Game", section: "/games", ..p.clone() })
+        }
+        ODDS => {
+            let .Some(g) = load_game(id)? else { return http.Response.text(404, "") }
+            if g.finished || g.in_lobby() { return http.Response.text(404, "") }
+            let b = http.HtmlBuf.new()
+            odds_card(mut b, [s.name.clone() for s in g.seats], [s.color.clone() for s in g.seats], g.rounds.len(), rules.forecast(racers(g, viewer)?, g.target))
+            // The page asks with the game's version, so a new round is a new address.
+            http.Response.html(200, b.finish()).with_header("cache-control", "private, max-age=86400")
         }
         CODE_FORM => code_page("", 200, Page { title: "Join a pickup game", ..p.clone() }),
         JOIN_FORM => {
@@ -564,12 +599,4 @@ priv fn secured(site: Site, move r: http.Response) -> http.Response {
     r.with_header("content-security-policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'$clerk")
         .with_header("x-content-type-options", "nosniff")
         .with_header("referrer-policy", "strict-origin-when-cross-origin")
-}
-
-priv fn landing_page(p: Page) -> http.Response {
-    page(p, 200) { b =>
-        b.raw(r#"<section class="card big"><p class="eyebrow">Dutch Blitz scorekeeper</p><h1>Keep score without losing the table.</h1><p>Tap in each round, see who leads, and settle who won last time.</p>"#)
-        b.raw(if p.signed_in { r#"<a class="btn" href="/dashboard">Open Blitzer</a>"# } else { r#"<a class="btn" href="/sign-in">Sign in</a>"# })
-        b.raw("</section>")
-    }
 }
