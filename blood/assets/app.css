@@ -9,7 +9,7 @@
 html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
 body { min-height: 100dvh; display: flex; flex-direction: column; background: var(--cream); color: var(--body);
   font: 15px/1.45 Inter, system-ui, sans-serif; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
-a { color: inherit; } ul, ol { list-style: none; } button, input { font: inherit; color: inherit; }
+a { color: inherit; } ul, ol { list-style: none; } button, input, textarea { font: inherit; color: inherit; }
 a, button, label, input { touch-action: manipulation; } button { cursor: pointer; user-select: none; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -117,3 +117,4 @@ a.tile { display: grid; align-content: start; gap: 4px; text-decoration: none; c
 .badge { align-items: flex-start; scroll-margin-top: 72px; } .badge:target { background: #fdf3df; } .badge p { font-size: 14px; } .badge .sub { font-size: 12px; } h3 { font-size: 15px; color: var(--ink); }
 .recap { display: grid; gap: 4px; padding: 16px; border-radius: 16px; background: var(--ink); color: var(--cream); font-size: 14px; text-decoration: none; } .recap .fig { font-size: 22px; color: inherit; } .recap .eyebrow { color: inherit; opacity: .75; }
 section > .sub + .card { margin-top: 10px; }
+summary { font-weight: 600; cursor: pointer; } details form { display: grid; gap: 8px; } textarea.field { height: auto; padding: 10px 12px; resize: vertical; }

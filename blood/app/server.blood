@@ -49,6 +49,7 @@ priv const BADGES: u32 = 28
 priv const YEAR_INDEX: u32 = 29
 priv const YEAR: u32 = 30
 priv const CIRCLE_YEAR: u32 = 31
+priv const NOTE: u32 = 32
 
 pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.Stdio, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -65,6 +66,7 @@ pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.S
         b.add(.Get, "/games/{id}/rounds/{number}", FIX_ROUND)?
         b.add(.Post, "/games/{id}/rounds/{number}", SAVE_FIXED_ROUND)?
         b.add(.Post, "/games/{id}/rematch", REMATCH)?
+        b.add(.Post, "/games/{id}/note", NOTE)?
         b.add(.Get, "/circles", CIRCLE)?
         b.add(.Get, "/badges", BADGES)?
         b.add(.Get, "/year", YEAR_INDEX)?
@@ -205,16 +207,17 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
 {
     match req.route_id {
         DASHBOARD => {
-            let playing = list_games(viewer, "active", "", 1)?
+            let playing = list_games(viewer, "active", "", "", 1)?
             let active: Option<Game> = if playing.len() > 0 { load_game(playing[0].id)? } else { .None }
-            let done = if active is .None { list_games(viewer, "completed", "", 1)? } else { [] }
+            let done = if active is .None { list_games(viewer, "completed", "", "", 1)? } else { [] }
             let me = viewer.clerk_id
             home_page(active, (try done.pop()).ok(), load_stats(me)?, recent_games(me)?, rivals(me)?, load_badges(me)?, season(today()?), Page { title: "Home", section: "/dashboard", ..p.clone() })
         }
         GAMES => {
             let status = known_status(query(req, "status"))
-            let games = list_games(viewer, status, query(req, "cursor"), GAMES_PER_PAGE + 1)?
-            games_page(games, status, Page { title: "Games", section: "/games", ..p.clone() })
+            let tag = tidy_tag(query(req, "tag"))
+            let games = list_games(viewer, status, tag, query(req, "cursor"), GAMES_PER_PAGE + 1)?
+            games_page(games, status, tag, Page { title: "Games", section: "/games", ..p.clone() })
         }
         CIRCLE => {
             let own = Page { title: "Circle standings", section: "/circles", ..p.clone() }
@@ -253,6 +256,13 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
             signed_out()
         }
         NEW_GAME | CREATE_GAME => new_game(req, viewer, p)?,
+        NOTE => {
+            let .Some(g) = load_game(id)? else { return message_page(p, 404, "Game not found.") }
+            if !g.scored_by(.Some(viewer.clone())) { return message_page(p, 403, "You can't write on this game.") }
+            let fields = form(req)
+            let problem = save_note(id, field(fields, "note"), field(fields, "tag"))?
+            if problem.len() > 0 { message_page(p, 422, problem) } else { redirect("/games/$id") }
+        }
         REMATCH => {
             let .Some(circle) = viewer.circle.clone() else { return message_page(p, 403, "No active circle.") }
             match rematch(id, circle)? {

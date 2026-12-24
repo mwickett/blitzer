@@ -55,7 +55,7 @@ pub fn statuses() -> Vec<(str, str)> {
 /// Games `viewer` can see, newest first: their active Circle's, and pickup games they sat in. One
 /// query brings the seats along. Asks for one more than a page, so the caller knows if there is
 /// another.
-pub fn list_games(viewer: Viewer, status: str, cursor: str, limit: u64) -> Vec<ListedGame>
+pub fn list_games(viewer: Viewer, status: str, tag: str, cursor: str, limit: u64) -> Vec<ListedGame>
     needs { sql.Db } fails { sql.Error }
 {
     let (me, circle) = (viewer.clerk_id.clone(), viewer.circle.clone())
@@ -74,6 +74,7 @@ pub fn list_games(viewer: Viewer, status: str, cursor: str, limit: u64) -> Vec<L
         ), paged AS (
             SELECT * FROM listed
             WHERE ($status = 'all' OR status = $status)
+              AND ($tag = '' OR lower(tag) = lower($tag))
               AND ($cursor = '' OR (to_char(created_at, 'YYYYMMDDHH24MISSMS') || id) < $cursor)
             ORDER BY created_at DESC, id DESC LIMIT $limit
         )
@@ -118,19 +119,39 @@ priv fn listed(r: ListRow) -> ListedGame fails { sql.Error } {
     }
 }
 
-pub fn games_page(games: [ListedGame], status: str, p: Page) -> http.Response {
+/// The games list with these filters. Empty ones are left out.
+pub fn games_url(status: str, tag: str, cursor: str) -> str {
+    let out = "/games"
+    let joint = "?"
+    for (name, value) in [("status", status.clone()), ("tag", tag.clone()), ("cursor", cursor.clone())] {
+        if value.len() == 0 || value == "all" && name == "status" { continue }
+        out.push(joint)
+        std.url.push_query(mut out, name, value)
+        joint = "&"
+    }
+    out
+}
+
+pub fn games_page(games: [ListedGame], status: str, tag: str, p: Page) -> http.Response {
     let shown = std.num.min(games.len(), GAMES_PER_PAGE)
     page(p, 200) { b =>
         b.raw(r#"<h1>Games</h1><nav class="chips" aria-label="Game status">"#)
         for (key, label) in statuses() {
             b.raw(r#"<a class="chip""#)
-            let _ = b.attr_url("href", if key == "all" { "/games" } else { "/games?status=$key" })
+            let _ = b.attr_url("href", games_url(key, tag, ""))
             if key == status { b.raw(r#" aria-current="true""#) }
             b.raw(">")
             b.text(label)
             b.raw("</a>")
         }
         b.raw("</nav>")
+        if tag.len() > 0 {
+            b.raw(r#"<p class="row"><span>Tagged <strong>"#)
+            b.text(tag)
+            b.raw("</strong></span><a")
+            let _ = b.attr_url("href", games_url(status, "", ""))
+            b.raw(">Show every tag</a></p>")
+        }
         if shown == 0 { b.raw("<p>No games match these filters.</p>") }
         let month = ""
         for i in 0..shown {
@@ -146,7 +167,7 @@ pub fn games_page(games: [ListedGame], status: str, p: Page) -> http.Response {
         if shown > 0 { b.raw("</ul></section>") }
         if games.len() > shown {
             b.raw(r#"<a class="btn paper""#)
-            let _ = b.attr_url("href", "/games?status=$status&cursor=${games[shown - 1].cursor}")
+            let _ = b.attr_url("href", games_url(status, tag, games[shown - 1].cursor))
             b.raw(">Older games</a>")
         }
     }

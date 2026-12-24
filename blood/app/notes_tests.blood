@@ -1,0 +1,29 @@
+namespace app
+
+test "whoever scores a game can note and tag it, and find it by tag" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Blitzer(site()) } {
+            let game = seed_game("CIRCLE", 75)?
+            let circle = "org-$game"
+            let _ = sql"""
+                UPDATE "Game" SET organization_id = $circle WHERE id = $game
+                """.exec()?
+            let ana = "ana-$game:$circle"
+            let words = "note=Gran+%3Cwon%3E&tag=+Boxing++Day+"
+            assert send(.Post, "/games/$game/note", ana, "same-origin", words).status == 303
+            let page = shown(send(.Get, "/games/$game", ana, "none", ""))?
+            assert page.contains("Gran &lt;won&gt;") && page.contains("#Boxing Day") && page.contains("Edit the note or tag")
+            assert shown(send(.Get, "/games?tag=boxing%20day", ana, "none", ""))?.contains("/games/$game")
+            assert !shown(send(.Get, "/games?tag=other", ana, "none", ""))?.contains("/games/$game")
+
+            assert send(.Post, "/games/$game/note", "ana-$game:org_2", "same-origin", "note=x").status == 403
+            assert !shown(send(.Get, "/games/$game", "", "none", ""))?.contains("Edit the note")
+            assert send(.Post, "/games/$game/note", ana, "same-origin", "tag=${"x".repeat(25)}").status == 422
+            assert send(.Post, "/games/$game/note", ana, "same-origin", "note=&tag=").status == 303
+            let .Some(g) = load_game(game)? else { fail std.NotFound {} }
+            assert g.note is .None && g.tag is .None
+        }
+    }
+}
