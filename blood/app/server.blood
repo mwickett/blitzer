@@ -26,6 +26,7 @@ priv const SAVE_FIXED_ROUND: u32 = 11
 priv const REMATCH: u32 = 12
 priv const SIGN_IN: u32 = 13
 priv const HEALTH: u32 = 14
+priv const CIRCLE: u32 = 15
 
 pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.Stdio } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -42,6 +43,7 @@ pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.S
         b.add(.Get, "/games/{id}/rounds/{number}", FIX_ROUND)?
         b.add(.Post, "/games/{id}/rounds/{number}", SAVE_FIXED_ROUND)?
         b.add(.Post, "/games/{id}/rematch", REMATCH)?
+        b.add(.Get, "/circles", CIRCLE)?
         b.add(.Get, "/sign-in", SIGN_IN)?
         b.add(.Get, "/healthz", HEALTH)?
     }
@@ -106,6 +108,11 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
             let status = known_status(query(req, "status"))
             let games = list_games(viewer, status, query(req, "cursor"), GAMES_PER_PAGE + 1)?
             games_page(games, status, Page { title: "Games", section: "/games", ..p.clone() })
+        }
+        CIRCLE => {
+            let own = Page { title: "Circle standings", section: "/circles", ..p.clone() }
+            let .Some(circle) = viewer.circle.clone() else { return message_page(own, 200, "Choose an active Circle to see its standings.") }
+            circle_page(circle_standings(circle)?, circle_records(circle)?, head_to_head(circle)?, own)
         }
         NEW_GAME | CREATE_GAME => new_game(req, viewer, p)?,
         REMATCH => {

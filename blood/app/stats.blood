@@ -113,7 +113,7 @@ pub fn rivals(clerk_id: str) -> Vec<Rival> needs { sql.Db } fails { sql.Error } 
 }
 
 /// `part` of `whole` as a rounded percentage.
-priv fn percent(part: i64, whole: i64) -> str {
+pub fn percent(part: i64, whole: i64) -> str {
     if whole == 0 { "0%" } else { "${(part * 200 + whole) / (whole * 2)}%" }
 }
 
