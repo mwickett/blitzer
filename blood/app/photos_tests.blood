@@ -1,0 +1,41 @@
+/// Photos, against a stand-in for the Blob store.
+namespace app
+
+test "only a real picture from someone at the table is kept, and only they may take it down" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool), Jobs.Off, Reports.Off } {
+            http.ClientStubCtrl.on_put("/", 200, r#"{"url":"https://s.public.blob.vercel-storage.com/a-x1.jpg","pathname":"a-x1.jpg"}"#)
+            http.ClientStubCtrl.on_post("/delete", 200, "null")
+            provide { Photos.Blob("vercel_blob_rw_store9_secret", "https://blob.example.test") } {
+                let game = seed_game("CIRCLE", 40)?
+                let ana = Viewer { clerk_id: "ana-$game", circle: .Some("org_1") }
+                let stranger = Viewer { clerk_id: "zed", circle: .Some("org_2") }
+                let .Some(g) = load_game(game)? else { fail std.NotFound {} }
+                let picture: Vec<u8> = [0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]
+                assert add_photo(g, stranger, picture, "", "")?.0 == 404
+                assert add_photo(g, ana, std.bytes.of_str("<svg onload=alert(1)>"), "", "")?.0 == 415
+                assert add_photo(g, ana, picture, "", "7")?.0 == 400
+                assert http.ClientStubCtrl.request_count() == 0
+
+                assert add_photo(g, ana, picture, " Grandpa <3 ", "")? == (201, "")
+                let sent = http.ClientStubCtrl.requests()
+                assert sent.len() == 1 && sent[0].headers.get("x-vercel-blob-store-id") == .Some("store9")
+                assert sent[0].url.contains("pathname=key-moments") && sent[0].headers.get("x-content-type") == .Some("image/jpeg")
+                let kept = photos_of(game, .Some(stranger.clone()))?
+                assert kept.len() == 1 && !kept[0].mine && kept[0].caption == .Some("Grandpa <3")
+                assert remove_photo(game, kept[0].id, stranger)?.0 == 404
+                assert remove_photo(game, kept[0].id, ana)?.0 == 200
+                assert photos_of(game, .None)?.len() == 0
+
+                // A game that is full drops nothing into the store.
+                let _ = sql"""
+                    INSERT INTO "KeyMoment" (id, game_id, url, pathname) SELECT gen_random_uuid()::text, $game, 'u', 'p' FROM generate_series(1, 30)
+                    """.exec()?
+                assert add_photo(g, ana, picture, "", "")?.0 == 409
+                assert http.ClientStubCtrl.request_count() == 2
+            }
+        }
+    }
+}

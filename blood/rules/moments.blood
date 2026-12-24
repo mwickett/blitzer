@@ -1,0 +1,192 @@
+/// The parts of a finished game people talk about afterwards. Players are seats.
+namespace rules
+
+@derive(Eq, Show)
+pub enum Moment {
+    /// Led after every round.
+    WireToWire { seat: u64 }
+    /// Won after being this far behind.
+    Comeback { seat: u64, deficit: i64, round: u64 }
+    /// How often the lead passed to someone else.
+    Seesaw { changes: u64 }
+    PhotoFinish { margin: i64 }
+    /// The only player to score in a round where everyone else went negative.
+    Snipe { seat: u64, round: u64 }
+    BlitzStreak { seat: u64, length: u64 }
+    /// The winner was alone in last while the leader, who finished last, was in front.
+    Tornado { seat: u64, victim: u64, round: u64 }
+    /// Alone in last before a round and alone in front after it.
+    UTurn { seat: u64, round: u64 }
+    /// A full-length game won in very few rounds.
+    ShortFuse { seat: u64, rounds: u64 }
+    /// Finished below zero.
+    Shortcoming { seat: u64, points: i64 }
+}
+
+priv const COMEBACK_POINTS: i64 = 15
+priv const PHOTO_FINISH_POINTS: i64 = 5
+priv const STREAK_ROUNDS: u64 = 3
+priv const SHORT_FUSE_ROUNDS: u64 = 4
+priv const FULL_TARGET: i64 = 75
+
+/// The seat alone in front, or alone in last with `last` set. `None` when it is shared.
+priv fn alone(sums: [i64], last: bool) -> Option<u64> {
+    let best: u64 = 0
+    let shared = false
+    for i in 1..sums.len() {
+        if sums[i] == sums[best] {
+            shared = true
+        } else if (sums[i] < sums[best]) == last {
+            best = i
+            shared = false
+        }
+    }
+    if shared || sums.len() == 0 { .None } else { .Some(best) }
+}
+
+/// The lead passing from one seat to another, after this round.
+@derive(Eq, Show)
+pub struct LeadChange { pub round: u64, pub to: u64, pub from: u64 }
+
+/// Every change of lead. A tie keeps whoever was in front, so passing through one is no change.
+pub fn lead_changes(seats: u64, history: [Round]) -> Vec<LeadChange> {
+    let out: Vec<LeadChange> = []
+    let front: Option<u64> = .None
+    for r in 0..history.len() {
+        let .Some(leader) = alone(totals(seats, history[0..r + 1]), false) else { continue }
+        if front is .Some(from) && from != leader { out.push(LeadChange { round: r + 1, to: leader, from }) }
+        front = .Some(leader)
+    }
+    out
+}
+
+/// The seat that went from alone in last to alone in front in the latest round.
+pub fn turned_around(seats: u64, history: [Round]) -> Option<u64> {
+    let n = history.len()
+    if n < 2 || seats < 3 { return .None }
+    let last = alone(totals(seats, history[0..n - 1]), true)
+    if last is .Some(_) && last == alone(totals(seats, history), false) { last } else { .None }
+}
+
+/// Every moment in a finished game, given the winning seat.
+pub fn moments(seats: u64, history: [Round], winner: u64, target: i64) -> Vec<Moment> {
+    let out: Vec<Moment> = []
+    let rounds = history.len()
+    if rounds == 0 || seats < 2 { return out }
+    // Totals after each round.
+    let after: Vec<Vec<i64>> = [totals(seats, history[0..r + 1]) for r in 0..rounds]
+    let leaders: Vec<Option<u64>> = [alone(sums, false) for sums in after]
+    let trailers: Vec<Option<u64>> = [alone(sums, true) for sums in after]
+
+    let led_all = rounds >= 3
+    for leader in leaders {
+        if leader != .Some(winner) { led_all = false }
+    }
+    if led_all { out.push(.WireToWire { seat: winner }) }
+
+    let deficit: i64 = 0
+    let deepest: u64 = 0
+    for r in 0..rounds {
+        for points in after[r] {
+            if points - after[r][winner] > deficit {
+                deficit = points - after[r][winner]
+                deepest = r + 1
+            }
+        }
+    }
+    if deficit >= COMEBACK_POINTS { out.push(.Comeback { seat: winner, deficit, round: deepest }) }
+    let changes = lead_changes(seats, history).len()
+    if changes >= 2 { out.push(.Seesaw { changes }) }
+
+    let finals = after[rounds - 1].clone()
+    let order = ranking(finals)
+    let margin = finals[order[0]] - finals[order[1]]
+    if margin <= PHOTO_FINISH_POINTS { out.push(.PhotoFinish { margin }) }
+
+    if seats >= 3 {
+        if sniper(seats, history) is .Some(found) { out.push(.Snipe { seat: found.0, round: found.1 }) }
+    }
+    if best_streak(seats, history) is .Some(found) { out.push(.BlitzStreak { seat: found.0, length: found.1 }) }
+
+    // With two players these are only a change of lead.
+    if seats >= 3 {
+        for back in 1..rounds {
+            let r = rounds - 1 - back
+            let .Some(leader) = leaders[r] else { continue }
+            if leader != winner && trailers[r] == .Some(winner) && trailers[rounds - 1] == .Some(leader) {
+                out.push(.Tornado { seat: winner, victim: leader, round: r + 1 })
+                break
+            }
+        }
+        for r in 1..rounds {
+            let .Some(seat) = trailers[r - 1] else { continue }
+            if leaders[r] == .Some(seat) {
+                out.push(.UTurn { seat, round: r + 1 })
+                break
+            }
+        }
+    }
+    if rounds <= SHORT_FUSE_ROUNDS && target >= FULL_TARGET { out.push(.ShortFuse { seat: winner, rounds }) }
+    let lowest: u64 = 0
+    for i in 0..seats {
+        if finals[i] < finals[lowest] { lowest = i }
+    }
+    if finals[lowest] < 0 { out.push(.Shortcoming { seat: lowest, points: finals[lowest] }) }
+    out
+}
+
+/// The first round where one player scored and everyone else went negative, as seat and round.
+priv fn sniper(seats: u64, history: [Round]) -> Option<(u64, u64)> {
+    for r in 0..history.len() {
+        let gains = totals(seats, history[r..r + 1])
+        let up: u64 = 0
+        let down: u64 = 0
+        let seat: u64 = 0
+        for i in 0..seats {
+            if gains[i] > 0 {
+                up += 1
+                seat = i
+            }
+            if gains[i] < 0 { down += 1 }
+        }
+        if up == 1 && down == seats - 1 { return .Some((seat, r + 1)) }
+    }
+    .None
+}
+
+/// The longest run of blitzes, as seat and length, when it is long enough to mention.
+priv fn best_streak(seats: u64, history: [Round]) -> Option<(u64, u64)> {
+    let best: Option<(u64, u64)> = .None
+    let longest = STREAK_ROUNDS - 1
+    for seat in 0..seats {
+        let run: u64 = 0
+        for round in history {
+            run = if round.hands[seat] is .Some(.Cards { blitz: 0, .. }) { run + 1 } else { 0 }
+            if run > longest {
+                longest = run
+                best = .Some((seat, run))
+            }
+        }
+    }
+    best
+}
+
+/// A moment's name and what happened, with the players' names filled in.
+pub fn Moment.tell(m: Moment, names: [str]) -> (str, str) {
+    match m {
+        .WireToWire { seat } => ("Wire to wire", "${names[seat]} led after every round."),
+        .Comeback { seat, deficit, round } => ("Comeback", "${names[seat]} was $deficit points back after round $round and still won."),
+        .Seesaw { changes } => ("Seesaw", "The lead changed hands $changes times."),
+        .PhotoFinish { margin } => ("Photo finish", if margin == 0 {
+            "Level on points; decided on the tiebreak."
+        } else {
+            "Won by just $margin ${if margin == 1 { "point" } else { "points" }}."
+        }),
+        .Snipe { seat, round } => ("Snipe", "In round $round, ${names[seat]} was the only one to score. Everyone else went negative."),
+        .BlitzStreak { seat, length } => (if length == 3 { "Triple blitz" } else { "On fire" }, "${names[seat]} blitzed $length rounds in a row."),
+        .Tornado { seat, victim, round } => ("Tornado", "${names[seat]} climbed from dead last after round $round to the win, while ${names[victim]}, leading then, finished last."),
+        .UTurn { seat, round } => ("U-turn", "${names[seat]} went from last to first in round $round."),
+        .ShortFuse { seat, rounds } => ("Short fuse", "${names[seat]} won in just $rounds ${if rounds == 1 { "round" } else { "rounds" }}."),
+        .Shortcoming { seat, points } => ("Shortcoming", "${names[seat]} finished on −${-points} points."),
+    }
+}

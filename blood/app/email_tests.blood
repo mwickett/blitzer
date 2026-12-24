@@ -1,0 +1,89 @@
+/// Email, against a stand-in for Resend. Nothing here reaches a real address.
+namespace app
+
+const RESEND: str = "/emails"
+
+priv fn post() -> Post { Post { key: "re_test", origin: "https://blitzer.test", pause_ms: 0 } }
+
+priv fn sent(r: http.ClientRequest) -> str {
+    match r.body { .Json { data } | .Text { data } => data.clone(), _ => "" }
+}
+
+test "players hear once when a game is won, and not about later corrections" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic } {
+        let pool = connect()?
+        defer pool.close()
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool), Assistant.Off } {
+            let waiting: std.sync.Channel<Job> = std.sync.Channel.new(10)
+            defer waiting.close_drain({ move _job => })
+            provide { Jobs.Queue(waiting), Reports.Off } {
+            http.ClientStubCtrl.on_post(RESEND, 200, "{\"id\":\"1\"}")
+            let game = seed_game("CIRCLE", 40)?
+            let me = ana(game, .Some("org_1"))
+            assert attempt(game, me, .New { number: 1 }, cards((0, 30), (5, 10))) == "saved"
+            assert waiting.len() == 0
+            assert attempt(game, me, .New { number: 2 }, cards((0, 20), (5, 10))) == "saved"
+            let second: str = sql"""
+                SELECT id FROM "Round" WHERE "gameId" = $game AND round = 2
+                """.scalar<str>()?
+            assert attempt(game, me, .Edit { round_id: second, revision: 0 }, cards((0, 21), (5, 10))) == "saved"
+            assert waiting.len() == 1
+            waiting.close()
+            work_through(waiting, post())
+            // Ben is a guest with no address, so there is one email.
+            let mail = http.ClientStubCtrl.requests()
+            assert mail.len() == 1
+            let text = sent(mail[0])
+            assert text.contains("You won at Dutch Blitz") && text.contains("https://blitzer.test/games/$game")
+            assert mail[0].headers.get("idempotency-key") == .Some(letter_key("game-complete", "$game:ana-$game"))
+            assert mail[0].headers.get("authorization") == .Some("Bearer re_test")
+            }
+        }
+    }
+}
+
+test "only being told to slow down is worth another try" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic } {
+        let pool = connect()?
+        defer pool.close()
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool), Assistant.Off, Reports.Off } {
+            let game = seed_game("CIRCLE", 40)?
+            for (status, tries) in [(429u16, 3u64), (500u16, 1u64)] {
+                provide { http.Client.Stub(.empty()), Reports.Off } {
+                    http.ClientStubCtrl.on_post(RESEND, status, "{}")
+                    send_welcome("ana-$game", post())?
+                    assert http.ClientStubCtrl.request_count() == tries
+                }
+            }
+            // Without a key, and for someone who has left, nothing is sent.
+            send_welcome("ana-$game", Post { key: "", ..post() })?
+            let _ = sql"""
+                UPDATE "User" SET deactivated_at = now() WHERE clerk_user_id = 'ana-' || $game
+                """.exec()?
+            send_welcome("ana-$game", post())?
+            assert http.ClientStubCtrl.request_count() == 0
+        }
+    }
+}
+
+test "a player who asked for a style gets their own story" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic } {
+        let pool = connect()?
+        defer pool.close()
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool), Jobs.Off, Reports.Off, Assistant.Fake("") } {
+            http.ClientStubCtrl.on_post(RESEND, 200, "{}")
+            let game = seed_game("CIRCLE", 40)?
+            assert attempt(game, ana(game, .Some("org_1")), .New { number: 1 }, cards((0, 40), (5, 10))) == "saved"
+            let _ = save_style("ana-$game", "Like a pirate")?
+            let .Some(g) = load_game(game)? else { fail std.NotFound {} }
+            send_results(game, g.winner_id.clone() ?? "", post())?
+            let mail = http.ClientStubCtrl.requests()
+            assert mail.len() == 1 && sent(mail[0]).contains("The story of this game") && sent(mail[0]).contains("Like a pirate")
+            assert !(tell_story(g)? ?? "").contains("Like a pirate")
+        }
+    }
+}
+
+test "the keys match the ones the current app makes" {
+    assert letter_key("welcome-email", "abc") == "welcome-email/ba7816bf8f01cfea414140de5dae2223"
+}

@@ -1,0 +1,165 @@
+/// The language model that writes stories, recaps and answers, and who may use it. Only players
+/// with the `llm-features` flag in PostHog see any of it.
+namespace app
+
+@derive(std.Json)
+pub struct Turn { pub role: str, pub content: str }
+
+/// Whoever the flag is being checked for. PostHog can target people by email or name.
+pub struct Reader { pub clerk_id: str, pub email: str, pub username: str }
+
+pub shareable service Assistant {
+    /// Whether this player has the feature. Anything unclear counts as no.
+    fn allows(who: Reader) -> bool;
+    /// What the model says next, or `None` when it can't be reached or takes too long.
+    fn reply(rules: str, turns: [Turn], tokens: i64) -> Option<str>;
+}
+
+pub layer Assistant.Off: Assistant {
+    fn allows(_who: Reader) -> bool { false }
+    fn reply(_rules: str, _turns: [Turn], _tokens: i64) -> Option<str> { .None }
+}
+
+pub struct AssistantConfig {
+    pub openai_key: str
+    pub openai_url: str
+    /// PostHog's public project key.
+    pub flags_key: str
+    pub flags_url: str
+}
+
+pub const MODEL: str = "gpt-6-luna"
+priv const FLAG_SECONDS: i64 = 60
+/// An outage is asked about again sooner, but not on every page.
+priv const FLAG_RETRY_SECONDS: i64 = 10
+priv const FLAGS_KEPT: u64 = 1_000
+
+pub struct FlagSeen { pub clerk_id: str, pub on: bool, pub until: i64 }
+
+@derive(std.Json)
+priv struct Thinking { effort: str }
+@derive(std.Json)
+priv struct AskJson { model: str, instructions: str, input: Vec<Turn>, max_output_tokens: i64, reasoning: Thinking, store: bool }
+@derive(std.Json)
+priv struct AnswerJson { output: Vec<AnswerItem>, usage: TokensJson = TokensJson {} }
+@derive(std.Json)
+priv struct TokensJson { input_tokens: i64 = 0, output_tokens: i64 = 0 }
+@derive(std.Json)
+priv struct AnswerItem { content: Vec<AnswerPart> = [] }
+@derive(std.Json)
+priv struct AnswerPart { text: str = "" }
+
+@derive(std.Json)
+priv struct Person { email: str, username: str }
+@derive(std.Json)
+priv struct FlagsAsk { token: str, distinct_id: str, person_properties: Person }
+@derive(std.Json)
+priv struct FlagsAnswer { flags: FlagSet }
+/// The one flag the app reads, `llm-features`.
+@derive(std.Json)
+@std.Json(rename_all: "kebab-case")
+priv struct FlagSet { llm_features: Option<FlagState> = .None }
+@derive(std.Json)
+priv struct FlagState { enabled: bool, variant: Option<str> = .None }
+
+pub layer Assistant.Live(config: AssistantConfig, seen: std.sync.Shared<std.sync.Mutex<Vec<FlagSeen>>>): Assistant
+    needs { http.Client, Reports, std.sys.Clock, std.sys.Stdio }
+{
+    fn allows(who: Reader) -> bool {
+        if config.openai_key.len() == 0 || config.flags_key.len() == 0 { return false }
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        let known: Option<bool> = seen.with_mutex({ mut all =>
+            let hit: Option<bool> = .None
+            for f in all {
+                if f.clerk_id == who.clerk_id && f.until > now { hit = .Some(f.on) }
+            }
+            hit
+        })
+        if known is .Some(on) { return on }
+        let answer = ask_flag(config, who)
+        let entry = FlagSeen { clerk_id: who.clerk_id.clone(), on: answer ?? false, until: now + if answer is .Some(_) { FLAG_SECONDS } else { FLAG_RETRY_SECONDS } }
+        seen.with_mutex({ mut all =>
+            all.retain({ f => f.until > now && f.clerk_id != entry.clerk_id })
+            if all.len() < FLAGS_KEPT { all.push(entry) }
+        })
+        answer ?? false
+    }
+
+    fn reply(rules: str, turns: [Turn], tokens: i64) -> Option<str> {
+        if config.openai_key.len() == 0 { return .None }
+        let body = std.json.encode(AskJson {
+            model: MODEL, instructions: rules.clone(), input: turns.to_vec(), max_output_tokens: tokens,
+            // These are short texts, and thinking would use up their token limit.
+            reasoning: Thinking { effort: "none" }, store: false,
+        })
+        let req = http.ClientRequest.post("${config.openai_url}/responses").with_json_body(body)
+            .with_timeout(http.ClientTimeout { total_ms: 25_000 }).with_bearer(config.openai_key) catch { _ => return .None }
+        let from = std.sys.Clock.now()
+        let answer = try { http.Client.execute(req)?.filter_status_ok()?.json<AnswerJson>()? } catch {
+            e => {
+                report("blitzer-server", "llm_error", [("error_type", .Text(reason(e)))])
+                std.sys.Stdio.eprintln("The language model did not answer: ${reason(e)}")
+                return .None
+            }
+        }
+        // What was asked and answered stays out.
+        report("blitzer-server", "$$ai_generation", [
+            ("$$ai_model", .Text(MODEL)), ("$$ai_provider", .Text("openai")), ("$$ai_input_tokens", .Number(answer.usage.input_tokens)),
+            ("$$ai_output_tokens", .Number(answer.usage.output_tokens)), ("$$ai_latency", .Seconds((std.sys.Clock.now() - from).to_f64() / 1e9)),
+        ])
+        let text = ""
+        for item in answer.output {
+            for part in item.content { text.push(part.text) }
+        }
+        let said = text.trim()
+        if said.len() == 0 { .None } else { .Some(said) }
+    }
+}
+
+/// A variant is not a plain yes, so only an enabled flag without one counts.
+priv fn ask_flag(config: AssistantConfig, who: Reader) -> Option<bool> needs { http.Client, std.sys.Stdio } {
+    let body = std.json.encode(FlagsAsk {
+        token: config.flags_key.clone(), distinct_id: who.clerk_id.clone(),
+        person_properties: Person { email: who.email.clone(), username: who.username.clone() },
+    })
+    try {
+        let req = http.ClientRequest.post("${config.flags_url}/flags/?v=2").with_json_body(body)
+            .with_timeout(http.ClientTimeout { connect_ms: 1_000, headers_ms: 1_500, total_ms: 1_500 })
+        let found = http.Client.execute(req)?.filter_status_ok()?.json<FlagsAnswer>()?
+        .Some(found.flags.llm_features is .Some(f) && f.enabled && f.variant is .None)
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("The feature flags could not be read: ${reason(e)}")
+            .None
+        }
+    }
+}
+
+/// Why a request failed, without the address, headers or body.
+priv fn reason(e: http.ClientError) -> str {
+    match e { .Request { kind, .. } => "$kind", .Response { status, kind, .. } => "$status $kind" }
+}
+
+@derive(sql.Row)
+priv struct ReaderRow { email: str, username: str }
+
+/// Whether the signed-in player has the feature, by the name and email on their local account.
+pub fn assisted(clerk_id: str) -> bool needs { sql.Db, Assistant } fails { sql.Error } {
+    let found = sql"""
+        SELECT email, username FROM "User" WHERE clerk_user_id = $clerk_id AND deactivated_at IS NULL
+        """.query_opt<ReaderRow>()?
+    let .Some(r) = found else { return false }
+    Assistant.allows(Reader { clerk_id: clerk_id.clone(), email: r.email.clone(), username: r.username.clone() })
+}
+
+/// How every line the model writes should sound.
+pub const PLAIN_VOICE: str = """
+    Sound like a friend at the table, not a press release or a highlight reel.
+    Say what happened and who did it, in plain, specific words.
+    Avoid stock phrases such as "nail-biting", "edge of their seats", "a testament to", "emerged victorious", "a true", "showdown for the ages", "when the dust settled" and "in the end".
+    Don't build sentences as "it wasn't just X, it was Y", don't ask rhetorical questions, and don't close with a moral or a summing-up line.
+    Use commas and full stops instead of em dashes.
+    """
+
+/// A name or other typed text as the model should read it: in quotes, as data.
+pub fn quoted(text: str) -> str { std.json.encode(text) }

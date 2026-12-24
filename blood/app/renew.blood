@@ -1,0 +1,126 @@
+/// Keeps a Clerk session going. Its tokens last a minute, so a page opened later is sent through
+/// Clerk's own address, which knows whether the player is still signed in and sends them back with
+/// fresh cookies. Pages already open renew their token from `app.js`.
+namespace app
+
+/// The Clerk instance players sign in to, from its publishable key.
+pub struct ClerkSite {
+    /// Where the browser reaches Clerk, such as `clerk.blitzer.fun`.
+    pub host: str
+    /// Development instances live on another domain, so they carry the browser's identity in the URL.
+    pub development: bool
+}
+
+priv const TOKEN: str = "__clerk_handshake"
+priv const NONCE: str = "__clerk_handshake_nonce"
+pub const DEV_BROWSER: str = "__clerk_db_jwt"
+priv const REDIRECTS: str = "__clerk_redirect_count"
+/// The Clerk API version these requests were written against.
+priv const API_VERSION: str = "2026-05-12"
+/// Give up after this many trips in a row, which means the keys don't match.
+priv const MAX_REDIRECTS: i64 = 3
+
+/// A publishable key is `pk_live_` or `pk_test_` and then the host with a `$` after it, in base64.
+pub fn clerk_site(key: str) -> ClerkSite fails { std.Malformed } {
+    let development = key.starts_with("pk_test_")
+    if !development && !key.starts_with("pk_live_") { fail std.Malformed { at: 0 } }
+    let encoded = key[8..key.len()].clone()
+    while encoded.len() % 4 != 0 { encoded.push("=") }
+    let host = std.bytes.to_str(std.enc.base64_decode_vec(std.bytes.of_str(encoded), .Standard)?)?
+    if host.len() < 2 || !host.ends_with("$$") { fail std.Malformed { at: 8 } }
+    ClerkSite { host: host[0..host.len() - 1].clone(), development }
+}
+
+/// Clerk's hosted sign-in page for an instance.
+pub fn ClerkSite.sign_in_page(c: ClerkSite) -> str { c.hosted_page("sign-in") }
+
+/// One of the pages Clerk hosts for an instance.
+pub fn ClerkSite.hosted_page(c: ClerkSite, name: str) -> str {
+    let suffix = ".clerk.accounts.dev"
+    if c.host.ends_with(suffix) { return "https://${c.host[0..c.host.len() - suffix.len()]}.accounts.dev/$name" }
+    if c.host.starts_with("clerk.") { return "https://accounts.${c.host[6..c.host.len()]}/$name" }
+    "/"
+}
+
+/// The trip to or from Clerk this request needs before it can be answered, if any.
+pub fn renewal(site: Site, req: http.Request, signed_in: bool) -> Option<http.Response> needs { Accounts } {
+    let clerk = site.clerk.clone()?
+    if !(req.method() is .Get) || !opens_page(req) { return .None }
+    let cookies = req.header("cookie") ?? ""
+    let raw: str = std.bytes.to_str(req.query()) ?? ""
+
+    let token = given(raw, cookies, TOKEN)
+    let nonce = given(raw, cookies, NONCE)
+    if token.len() > 0 || nonce.len() > 0 {
+        // A trip that can't be read leaves the visitor signed out rather than sending them round again.
+        let fresh = Accounts.renewed(token, nonce) catch { AccountsUnavailable {} => return .None }
+        let back = redirect(here(site, req, raw)).with_header("cache-control", "no-store")
+        for line in fresh { back = (move back).with_added_header("set-cookie", line) }
+        for name in [TOKEN, NONCE] {
+            back = (move back).with_added_header("set-cookie", "$name=; Path=/; Max-Age=0; Secure; SameSite=Lax")
+        }
+        return .Some(back)
+    }
+
+    let arriving = clerk.development && query(req, DEV_BROWSER).len() > 0
+    if signed_in && !arriving { return .None }
+    let browser = given(raw, cookies, DEV_BROWSER)
+    let since = cookie(cookies, "__client_uat")
+    let session = cookie(cookies, "__session")
+    let known = (since.len() > 0 && since != "0") || session.len() > 0
+    if !known && !arriving && !(clerk.development && browser.len() == 0) { return .None }
+    let trips = whole(cookie(cookies, REDIRECTS)) ?? 0
+    if trips >= MAX_REDIRECTS { return .None }
+
+    .Some(clerk_trip(clerk, cookies, browser, here(site, req, raw), if session.len() > 0 { "session-token-expired" } else { "session-token-missing" }, "", trips + 1))
+}
+
+/// Sends the browser through Clerk and on to `back`, with fresh cookies. `circle` becomes the active
+/// Circle on the way, unless it is empty.
+pub fn clerk_trip(clerk: ClerkSite, cookies: str, browser: str, back: str, reason: str, circle: str, trips: i64) -> http.Response {
+    let session = cookie(cookies, "__session")
+    let asks: Vec<(str, str)> = [
+        ("redirect_url", back.clone()), ("__clerk_api_version", API_VERSION), ("suffixed_cookies", "false"), ("__clerk_hs_reason", reason.clone()), ("format", "nonce"),
+    ]
+    if session.len() > 0 { asks.push(("__session", session.clone())) }
+    if circle.len() > 0 { asks.push(("organization_id", circle.clone())) }
+    if clerk.development && browser.len() > 0 { asks.push((DEV_BROWSER, browser.clone())) }
+    let to = "https://${clerk.host}/v1/client/handshake"
+    let joint = "?"
+    for (name, value) in asks {
+        to.push(joint)
+        std.url.push_query(mut to, name, value)
+        joint = "&"
+    }
+    redirect(to).with_header("cache-control", "no-store")
+        .with_header("set-cookie", "$REDIRECTS=$trips; Path=/; Max-Age=2; HttpOnly; Secure; SameSite=Lax")
+}
+
+/// Whether the browser is opening a page, as opposed to a script asking for something.
+priv fn opens_page(req: http.Request) -> bool {
+    if req.header("sec-fetch-dest") is .Some(dest) { return dest == "document" }
+    (req.header("accept") ?? "").starts_with("text/html")
+}
+
+pub fn cookie(cookies: str, name: str) -> str {
+    if http.Cookie.get(cookies, name) is .Some(v) { v.clone() } else { "" }
+}
+
+/// Clerk hands values back in the URL or, on a live instance, in a cookie.
+priv fn given(raw: str, cookies: str, name: str) -> str {
+    let from_url = std.url.query_param(raw, name) ?? ""
+    if from_url.len() > 0 { from_url } else { cookie(cookies, name) }
+}
+
+/// This page's address without anything Clerk added to it. The origin is always our own.
+priv fn here(site: Site, req: http.Request, raw: str) -> str {
+    let out = "${site.origin}${std.bytes.to_str(req.path()) ?? "/"}"
+    let joint = "?"
+    for part in raw.split("&") {
+        if part.len() == 0 || part.starts_with("__clerk_") { continue }
+        out.push(joint)
+        out.push(part)
+        joint = "&"
+    }
+    out
+}

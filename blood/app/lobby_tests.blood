@@ -1,0 +1,82 @@
+namespace app
+
+/// Another signed-in player, named after `tag` so tests never share one.
+priv fn add_player(tag: str) -> str needs { sql.Db } fails { sql.Error } {
+    sql"""
+        INSERT INTO "User" (id, email, clerk_user_id, username) VALUES (gen_random_uuid()::text, $tag, $tag, $tag) RETURNING clerk_user_id
+        """.scalar<str>()?
+}
+
+priv fn problem_joining(who: str, token: str) -> str needs { sql.Db } {
+    try {
+        let _ = join_pickup(Viewer { clerk_id: who.clone() }, token)?
+        "seated"
+    } catch {
+        LobbyProblem { message } => message.clone(),
+        e => "database: $e",
+    }
+}
+
+test "a pickup game goes from lobby to first round" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
+            let tag = seed_game("CIRCLE", 75)?
+            let (host, friend) = ("ana-$tag", add_player("friend-$tag")?)
+            let opened = send(.Post, "/pickup", host, "same-origin", "guest=&target=75")
+            assert opened.status == 303
+            let lobby_url = opened.header("location") ?? ""
+            let game = lobby_url["/games/".len()..lobby_url.len() - "/lobby".len()].clone()
+            let .Some(lobby) = lobby_of(game)? else { fail std.NotFound {} }
+            let (token, code) = (lobby.token.clone() ?? "", lobby.code.clone() ?? "")
+            assert token.len() == 32 && code.len() == 6
+            let screen = shown(send(.Get, lobby_url, host, "none", ""))?
+            assert screen.contains(code) && screen.contains("<svg") && screen.contains("Waiting for one more player")
+
+            // Nobody outside the lobby can find the game, and nobody can score it yet.
+            assert send(.Get, "/games/$game", "", "none", "").status == 404
+            assert send(.Get, "/games/$game/version", friend, "none", "").status == 404
+            assert send(.Get, lobby_url, friend, "none", "").status == 404
+            assert send(.Post, "/games/$game/rounds/new", host, "same-origin", "number=1&mode=total&t0=5").status == 403
+            assert send(.Post, "/games/$game/start", host, "same-origin", "").status == 422
+
+            let typed = " ${code[0..3]}-${code[3..6]} "
+            assert send(.Post, "/join", friend, "same-origin", "code=${std.text.lower(typed)}").header("location") == .Some("/join/$token")
+            assert shown(send(.Get, "/join/$token", "", "none", ""))?.contains("1 player is waiting")
+            assert send(.Post, "/join/$token", friend, "same-origin", "").header("location") == .Some(lobby_url.clone())
+            assert problem_joining(friend, token) == "seated"
+            assert send(.Post, "/games/$game/start", friend, "same-origin", "").status == 422
+            assert send(.Post, "/games/$game/start", host, "same-origin", "").header("location") == .Some("/games/$game")
+
+            let .Some(started) = load_game(game)? else { fail std.NotFound {} }
+            assert started.started && started.seats.len() == 2
+            assert problem_joining("ana-$tag", token) == "This lobby link is invalid or has expired."
+            assert send(.Post, "/games/$game/rounds/new", friend, "same-origin", "number=1&mode=total&t0=5&t1=9").status == 303
+            assert send(.Get, "/games/$game", "", "none", "").status == 200
+        }
+    }
+}
+
+test "a lobby closes when it is full or twelve hours old" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Jobs.Off, Reports.Off } {
+            let tag = seed_game("CIRCLE", 75)?
+            let host = Viewer { clerk_id: "ana-$tag" }
+            let friend = add_player("late-$tag")?
+            let full = create_pickup(host, ["A", "B", "C", "D", "E", "F", "G"], 75)?
+            let .Some(lobby) = lobby_of(full)? else { fail std.NotFound {} }
+            assert problem_joining(friend, lobby.token.clone() ?? "") == "This lobby is full (8 players maximum)."
+            assert problem_joining(host.clerk_id, lobby.token.clone() ?? "") == "seated"
+
+            let old = create_pickup(host, [], 75)?
+            let _ = sql"""
+                UPDATE "Game" SET created_at = created_at - interval '13 hours' WHERE id = $old
+                """.exec()?
+            let .Some(stale) = lobby_of(old)? else { fail std.NotFound {} }
+            assert problem_joining(friend, stale.token.clone() ?? "") == "This lobby has expired. Ask the host for a new one."
+        }
+    }
+}

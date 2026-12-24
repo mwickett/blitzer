@@ -1,0 +1,116 @@
+/// Trips through Clerk, with a key and tokens made for these tests.
+namespace app
+
+priv const RENEW_KEY: str = """
+    -----BEGIN PUBLIC KEY-----
+    MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1Z7aJpSV1O9xCxuFJnM4
+    kcwEFUOixdjXuDU2/tBuxsaFXyyKmDd5Rbw00iJn4J7/M1A3Oh9SCgXKVkdJeTHk
+    wuucCrPKNJTk1PFRhqxB+jDX/Xas4yXUJDBW3BAlbuJogCHhgxNQLMJUaPBx5gn1
+    q/2xX2pZf+8hgU53ZF4STKfEEUGQyEn/ACHkKECSfGoRkz6ZhgP2q/1iRn6SUbnO
+    +ZJ1B0hD0epVfc3TJOB3TVFOzuPowNEzl8oxaL2I+ZMSwq0ryyLmcLOP/x4GhOuD
+    P943VQtZLZye2Za91jNQUtTuaOB1CpebDvINFqm/9FxnvCPqVwWEUHUnhYJ5RqCy
+    vQIDAQAB
+    -----END PUBLIC KEY-----
+    """
+/// Sets `__session=fresh` and `__client_uat=1000`.
+priv const TRIP: str = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6Imluc190ZXN0In0.eyJoYW5kc2hha2UiOlsiX19zZXNzaW9uPWZyZXNoOyBQYXRoPS87IFNlY3VyZTsgU2FtZVNpdGU9TGF4IiwiX19jbGllbnRfdWF0PTEwMDA7IFBhdGg9LzsgU2VjdXJlIl19.ueGJMy3eFFnXfrIsL5qXu7gFDev6A9vNFScJhcAICfTO_WggPW181PpMkq5Yh9emH-aPpw-NXeCE9BwByxOzkio7aDuQTn6PuHe60Uso-kdBJaFVu0pPGXaMBPk3L-6b7OF9Yuvvq760zWIWpkJkfCg5WsEeuAQ1cyKHLXyPBDUf6yXodg9tYmUjQUcMATQTtXuHutvELzZdazfKHRQYCjJqjf0TxR_7wlFnXzPGHVoFFeeI4zHYl9ThRe8_KU6LwBsECcQgwSKTxg1WcKvhOOl22H9eH42a7OraYi9E_v4O6aqiwX6bLpGJyWn7FMK_42aPkUScqo7goM2_g90SSQ"
+
+priv fn clerk_test_site(key: str) -> Site fails { std.Malformed } { Site { clerk: .Some(clerk_site(key)?), ..site() } }
+
+priv fn live() -> Site fails { std.Malformed } { clerk_test_site("pk_live_Y2xlcmsuZXhhbXBsZS50ZXN0JA==")? }
+
+priv fn renew_config() -> ClerkConfig fails { std.Malformed } {
+    ClerkConfig { modulus: rsa_modulus(RENEW_KEY)?, origin: "https://blitzer.example.test", secret_key: "sk_test" }
+}
+
+/// Opens a page in a browser holding `cookies`.
+priv fn open(path: str, cookies: str) -> http.Response needs { http.App } {
+    http.call(.Get, path, "Cookie: $cookies\r\nSec-Fetch-Dest: document", "")
+}
+
+test "a publishable key names the instance and its sign-in page" {
+    let clerk = clerk_site("pk_test_c29tZS1maXNoLTEuY2xlcmsuYWNjb3VudHMuZGV2JA")?
+    assert clerk.host == "some-fish-1.clerk.accounts.dev" && clerk.development
+    assert clerk.sign_in_page() == "https://some-fish-1.accounts.dev/sign-in"
+    let site = live()?
+    let .Some(own) = site.clerk.clone() else { fail std.Malformed { at: 0 } }
+    assert own.host == "clerk.example.test" && !own.development
+    assert own.sign_in_page() == "https://accounts.example.test/sign-in"
+    assert (try clerk_site("sk_test_nope")) is .Err(_)
+}
+
+test "an old session goes through Clerk once per page, and never round in circles" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool) } { provide { Accounts.Clerk(renew_config()?), Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(live()?) } {
+            let away = open("/games?status=active&__clerk_db_jwt=x", "__session=old; __client_uat=1000")
+            let to = away.header("location") ?? ""
+            assert away.status == 303 && to.starts_with("https://clerk.example.test/v1/client/handshake?")
+            assert to.contains("&__session=old")
+            assert to.contains("redirect_url=https%3A%2F%2Fblitzer.example.test%2Fgames%3Fstatus%3Dactive&")
+            assert away.headers.contains("__clerk_redirect_count=1;")
+
+            // Someone signed out, a script and a tired browser all get an answer straight away.
+            assert open("/", "__client_uat=0").status == 200
+            assert open("/", "").status == 200
+            assert http.call(.Get, "/", "Cookie: __session=old\r\nSec-Fetch-Dest: empty", "").status == 200
+            assert open("/", "__session=old; __clerk_redirect_count=3").status == 200
+            assert send(.Post, "/games", "old", "same-origin", "").status == 401
+        } }
+    }
+}
+
+test "only cookies that Clerk signed are kept" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool) } { provide { Accounts.Clerk(renew_config()?), Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(live()?) } {
+            let back = open("/games?status=active&__clerk_handshake=$TRIP", "")
+            assert back.header("location") == .Some("https://blitzer.example.test/games?status=active")
+            assert back.headers.contains("__session=fresh;") && back.headers.contains("__client_uat=1000;")
+
+            let forged = open("/?__clerk_handshake=${TRIP}x", "")
+            assert forged.status == 200 && !forged.headers.contains("__session")
+
+            http.ClientStubCtrl.on_get("/v1/clients/handshake_payload", 200, r#"{"directives": ["__session=fetched; Path=/"]}"#)
+            assert open("/?__clerk_handshake_nonce=abc", "").headers.contains("__session=fetched;")
+        } }
+    }
+}
+
+test "signing in returns to the page that asked, on this site only" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool) } { provide { Accounts.Clerk(renew_config()?), Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(live()?) } {
+            assert open("/circles", "").header("location") == .Some("/sign-in?next=%2Fcircles")
+            let to = open("/sign-in?next=%2Fcircles", "").header("location") ?? ""
+            assert to == "https://accounts.example.test?redirect_url=https%3A%2F%2Fblitzer.example.test%2Fcircles"
+            for bad in ["%2F%2Fevil.test", "https%3A%2F%2Fevil.test", "%2F%5Cevil.test"] {
+                assert (open("/sign-in?next=$bad", "").header("location") ?? "").ends_with("blitzer.example.test%2Fdashboard")
+            }
+        } }
+    }
+}
+
+test "switching Circle goes through Clerk, and only to a Circle the player is in" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool) } { provide { Accounts.Clerk(renew_config()?) } {
+            http.ClientStubCtrl.on_get("/v1/users/ana/organization_memberships", 200, r#"{"data":[{"organization":{"id":"org_7","name":"Friday"}}],"total_count":1}"#)
+            http.ClientStubCtrl.on_get("/v1/users/ana/organization_invitations", 200, r#"{"data":[{"id":"orginv_1","public_organization_data":{"id":"org_8","name":"Family"}}],"total_count":1}"#)
+            http.ClientStubCtrl.on_post("/v1/organizations", 200, r#"{"id":"org_9","name":"New"}"#)
+            let mine = Accounts.circles("ana")?
+            let asked = Accounts.invitations("ana")?
+            assert mine.len() == 1 && mine[0].id == "org_7" && asked.len() == 1 && asked[0].id == "orginv_1" && asked[0].circle.name == "Family"
+            assert Accounts.start_circle("ana", "New")? == "org_9"
+            let own = live()?
+            let away = open_circle(own, "__session=old", Viewer { clerk_id: "ana" }, "org_7")
+            let to = away.header("location") ?? ""
+            assert to.starts_with("https://clerk.example.test/v1/client/handshake?") && to.contains("&organization_id=org_7") && to.contains("blitzer.example.test%2Fdashboard")
+            assert shown(my_circles_page(own, Viewer { clerk_id: "ana", circle: .Some("org_7") }, mine, asked, "", 200, Page { title: "x", version: "t" }))?.contains("https://accounts.example.test/organization")
+        } }
+    }
+}

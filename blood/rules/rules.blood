@@ -1,0 +1,148 @@
+/// The rules of Dutch Blitz scoring. Pure functions only, so the server and the browser score
+/// pad run exactly the same code. Players are named by their seat: an index into the roster.
+namespace rules
+
+pub const POINTS_TO_WIN: i64 = 75
+pub const MIN_TARGET: i64 = 25
+pub const MAX_TARGET: i64 = 200
+pub const MAX_PLAYERS: u64 = 8
+pub const MIN_CARDS_FOR_BLITZ: i64 = 4
+pub const BLITZ_PENALTY: i64 = 2
+pub const MAX_BLITZ_PILE: i64 = 10
+pub const MAX_CARDS_PLAYED: i64 = 40
+pub const MIN_ROUND_SCORE: i64 = -20
+pub const MAX_ROUND_SCORE: i64 = 40
+
+/// One player's hand in one round: cards counted at the table, or a total added up in the head.
+@derive(Copy, Eq, Show)
+pub enum Hand {
+    Cards { blitz: i64, played: i64 }
+    Total { points: i64 }
+}
+
+/// The points a hand is worth.
+pub fn Hand.points(h: Hand) -> i64 {
+    match h {
+        .Cards { blitz, played } => played - blitz * BLITZ_PENALTY,
+        .Total(points) => points,
+    }
+}
+
+/// Whether the player emptied their Blitz pile. A typed total cannot say.
+pub fn Hand.blitzed(h: Hand) -> bool {
+    h is .Cards { blitz, .. } && blitz == 0
+}
+
+/// Why a round cannot be saved.
+@derive(Copy, Eq, Show)
+pub enum Refusal {
+    PlayerCount
+    OutOfRange
+    MixedModes
+    NoBlitz
+    ShortBlitz
+}
+
+/// The sentence shown to the player.
+pub fn Refusal.message(r: Refusal) -> str {
+    match r {
+        .PlayerCount => "A round needs 2 to $MAX_PLAYERS players.",
+        .OutOfRange => "Blitz left is 0 to $MAX_BLITZ_PILE, cards played 0 to $MAX_CARDS_PLAYED, and a total $MIN_ROUND_SCORE to $MAX_ROUND_SCORE.",
+        .MixedModes => "Enter every player's round the same way.",
+        .NoBlitz => "At least one player must blitz (have 0 cards remaining)",
+        .ShortBlitz => "Players who blitz must play at least $MIN_CARDS_FOR_BLITZ cards",
+    }
+}
+
+priv fn in_range(h: Hand) -> bool {
+    match h {
+        .Cards { blitz, played } => blitz >= 0 && blitz <= MAX_BLITZ_PILE && played >= 0 && played <= MAX_CARDS_PLAYED,
+        .Total(points) => points >= MIN_ROUND_SCORE && points <= MAX_ROUND_SCORE,
+    }
+}
+
+/// Checks a whole round, one hand per seat. Typed totals carry no Blitz pile, so the two blitz
+/// rules only apply to counted cards.
+pub fn check_round(hands: [Hand]) fails { Refusal } {
+    let n = hands.len()
+    if n < 2 || n > MAX_PLAYERS { fail Refusal.PlayerCount }
+    let counted: u64 = 0
+    let blitzes: u64 = 0
+    let short = false
+    for h in hands {
+        if !in_range(h) { fail Refusal.OutOfRange }
+        if h is .Cards { played, .. } {
+            counted += 1
+            if h.blitzed() {
+                blitzes += 1
+                if played < MIN_CARDS_FOR_BLITZ { short = true }
+            }
+        }
+    }
+    if counted == 0 { return }
+    if counted != n { fail Refusal.MixedModes }
+    if blitzes == 0 { fail Refusal.NoBlitz }
+    if short { fail Refusal.ShortBlitz }
+}
+
+/// A recorded round. A seat is `None` when old data has no score for that player.
+pub struct Round {
+    pub hands: Vec<Option<Hand>>
+}
+
+/// The points `seat` took in the round, 0 when it has no hand.
+pub fn Round.points(r: Round, seat: u64) -> i64 {
+    match r.hands[seat] {
+        .Some(h) => h.points(),
+        .None => 0,
+    }
+}
+
+/// Final cumulative totals by seat.
+pub fn totals(seats: u64, rounds: [Round]) -> Vec<i64> {
+    let out: Vec<i64> = Vec.with_capacity(seats)
+    for seat in 0..seats {
+        let sum: i64 = 0
+        for r in rounds { sum += r.points(seat) }
+        out.push(sum)
+    }
+    out
+}
+
+/// The winning seat, or `None` while nobody is at the target.
+///
+/// Only the final totals count, so correcting an old round can reopen a game. A tie goes to the
+/// fewest Blitz cards left in the last round (a missing or typed hand counts as a full pile),
+/// then to the lowest id, so every device names the same winner.
+pub fn winner(ids: [str], rounds: [Round], target: i64) -> Option<u64> {
+    if rounds.len() == 0 { return .None }
+    let sums = totals(ids.len(), rounds)
+    let last = rounds.len() - 1
+    let best: Option<u64> = .None
+    for seat in 0..ids.len() {
+        if sums[seat] < target { continue }
+        let .Some(b) = best else {
+            best = .Some(seat)
+            continue
+        }
+        let left = pile_left(rounds[last], seat)
+        let best_left = pile_left(rounds[last], b)
+        if sums[seat] > sums[b]
+            || (sums[seat] == sums[b] && (left < best_left || (left == best_left && ids[seat] < ids[b])))
+        {
+            best = .Some(seat)
+        }
+    }
+    best
+}
+
+priv fn pile_left(r: Round, seat: u64) -> i64 {
+    if r.hands[seat] is .Some(.Cards { blitz, .. }) { blitz } else { MAX_BLITZ_PILE }
+}
+
+/// Seats ordered by total, best first. Equal totals keep their seat order.
+pub fn ranking(sums: [i64]) -> Vec<u64> {
+    let order: Vec<u64> = [seat for seat in 0..sums.len()]
+    order.sort_by { a, b => if sums[a] == sums[b] { a.cmp(b) } else { sums[b].cmp(sums[a]) } }
+    order
+}

@@ -1,0 +1,180 @@
+/// The MCP server, where agents such as Claude keep score for the player who let them in.
+///
+/// Each request stands alone: a JSON-RPC message with an access token from Clerk goes in, and one
+/// JSON answer comes out. The tools are in `tools.blood`.
+namespace app
+
+/// What an agent must have been allowed to read.
+priv const SCOPE: str = "profile"
+/// Protocol versions this speaks, newest first.
+priv const PROTOCOLS: [str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+
+priv fn speaks(version: str) -> bool {
+    for p in PROTOCOLS {
+        if p == version { return true }
+    }
+    false
+}
+
+/// The address agents connect to. Their tokens are only good for exactly this one.
+pub fn Site.mcp_address(s: Site) -> str { if s.mcp_url.len() > 0 { s.mcp_url.clone() } else { "${s.origin}/mcp" } }
+
+/// Where an agent with no token learns how to get one.
+priv fn metadata_address(site: Site) -> str {
+    let resource = site.mcp_address()
+    let start = if resource.starts_with("https://") { 8 } else { 7 }
+    let slash = start
+    while slash < resource.len() && resource.byte(slash) != '/' { slash += 1 }
+    "${resource[0..slash]}/.well-known/oauth-protected-resource${resource[slash..resource.len()]}"
+}
+
+/// Agents that run in a browser read these answers from other sites. Nothing here uses cookies.
+priv fn shared(move r: http.Response) -> http.Response {
+    r.with_header("access-control-allow-origin", "*")
+        .with_header("access-control-allow-methods", "GET, POST, DELETE, OPTIONS")
+        .with_header("access-control-allow-headers", "Authorization, Content-Type, Mcp-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Session-Id")
+        .with_header("access-control-expose-headers", "WWW-Authenticate, Mcp-Session-Id")
+}
+
+priv fn json(status: u16, move body: str) -> http.Response { http.Response.text(status, body).with_content_type("application/json") }
+
+@derive(std.Json)
+priv struct Resource {
+    resource: str
+    authorization_servers: Vec<str>
+    bearer_methods_supported: Vec<str>
+    scopes_supported: Vec<str>
+    resource_name: str
+}
+
+/// The two documents an agent reads before it signs in.
+pub fn sign_in_document(site: Site, req: http.Request, own: bool) -> http.Response needs { Accounts } {
+    if req.method() is .Options { return shared(http.Response.status(204)) }
+    let .Some(clerk) = site.clerk.clone() else { return shared(json(404, r#"{"error":"not_found"}"#)) }
+    let body = if own {
+        std.json.encode(Resource {
+            resource: site.mcp_address(), authorization_servers: ["https://${clerk.host}"], bearer_methods_supported: ["header"],
+            scopes_supported: [SCOPE], resource_name: "Blitzer",
+        })
+    } else {
+        // Older agents look for Clerk's document here instead of at Clerk.
+        Accounts.sign_in_server(clerk.host) catch { AccountsUnavailable {} => return shared(json(502, r#"{"error":"server_error"}"#)) }
+    }
+    shared(json(200, body).with_header("cache-control", "max-age=3600"))
+}
+
+/// Turns an agent away, saying where to sign in.
+priv fn challenge(site: Site, status: u16, error: str) -> http.Response {
+    let why = if error.len() > 0 { ", error=\"$error\"" } else { "" }
+    let answer = json(status, if status == 401 { r#"{"error":"Unauthorized"}"# } else { "{\"error\":\"$error\"}" })
+    (move answer).with_header("www-authenticate", "Bearer resource_metadata=\"${metadata_address(site)}\"$why, scope=\"$SCOPE\"")
+}
+
+/// The token in an `Authorization` header, or empty.
+priv fn bearer(header: str) -> str {
+    let parts: Vec<str> = [p.clone() for p in header.trim().split(" ") if p.len() > 0]
+    if parts.len() == 2 && std.text.lower(parts[0]) == "bearer" { parts[1].clone() } else { "" }
+}
+
+pub fn mcp(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, Assistant, Jobs, Reports, std.sys.Stdio, std.sys.Clock } {
+    if req.method() is .Options { return shared(http.Response.status(204)) }
+    shared(admitted(site, req))
+}
+
+/// Checks the token before anything else is read.
+priv fn admitted(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, Assistant, Jobs, Reports, std.sys.Stdio, std.sys.Clock } {
+    let token = bearer(req.header("authorization") ?? "")
+    if token.len() == 0 { return challenge(site, 401, "") }
+    // Not a challenge when Clerk is down, or the agent would throw a good token away.
+    let known = Accounts.agent(token, site.mcp_address()) catch { AccountsUnavailable {} => return json(503, r#"{"error":"server_error"}"#) }
+    let .Some(agent) = known else { return challenge(site, 401, "invalid_token") }
+    if !agent.scopes.contains(SCOPE) { return challenge(site, 403, "insufficient_scope") }
+    if !(req.method() is .Post) {
+        return json(405, rpc_error("null", -32000, "Method not allowed.")).with_header("allow", "POST, OPTIONS")
+    }
+    if req.header("mcp-protocol-version") is .Some(version) && !speaks(version) {
+        return json(400, rpc_error("null", -32000, "Unsupported protocol version. Supported: ${std.text.join([p.clone() for p in PROTOCOLS], ", ")}."))
+    }
+    answer_message(site, agent, req.header("user-agent") ?? "", std.bytes.to_str(req.body_bytes()) ?? "")
+}
+
+priv fn rpc_error(id: str, code: i64, message: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${quoted(message)}}}"
+}
+
+/// A text field of a JSON object, or empty.
+priv fn text_at(v: std.json.Value, key: str) -> str {
+    let found = v.get(key) catch { std.NotFound {} => return "" }
+    found.as_str() ?? ""
+}
+
+/// Which assistant is calling, from the name its program gives.
+pub fn client_family(program: str) -> str {
+    let name = std.text.lower(program)
+    if name.contains("claude") || name.contains("anthropic") { return "claude" }
+    if name.contains("openai") || name.contains("chatgpt") { return "chatgpt" }
+    if name.trim().len() > 0 { "other" } else { "unknown" }
+}
+
+priv fn answer_message(site: Site, agent: Agent, program: str, body: str) -> http.Response needs { sql.Db, Accounts, Assistant, Jobs, Reports, std.sys.Stdio, std.sys.Clock } {
+    let message = std.json.Value.parse(body) catch { _ => return json(400, rpc_error("null", -32700, "Parse error")) }
+    if !message.is_object() || text_at(message, "jsonrpc") != "2.0" { return json(400, rpc_error("null", -32600, "Invalid request")) }
+    let method = text_at(message, "method")
+    // Notifications, and answers to questions this never asks, get no reply.
+    let given = message.get("id") catch { std.NotFound {} => return http.Response.status(202) }
+    if method.len() == 0 { return http.Response.status(202) }
+    if !given.is_str() && !given.is_number() { return json(400, rpc_error("null", -32600, "Invalid request")) }
+    let id = given.encode()
+    let params = message.get("params") catch { std.NotFound {} => std.json.Value.Null }
+    let result = match method {
+        "initialize" => {
+            let asked = text_at(params, "protocolVersion")
+            let version = if speaks(asked) { asked } else { PROTOCOLS[0].clone() }
+            "{\"protocolVersion\":${quoted(version)},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"blitzer\",\"version\":\"1.0.0\"},\"instructions\":${quoted(ABOUT_BLITZER.trim())}}"
+        }
+        "ping" => "{}",
+        "tools/list" => tool_list(),
+        "tools/call" => {
+            let name = text_at(params, "name")
+            let input = params.get("arguments") catch { std.NotFound {} => std.json.Value.Null }
+            let from = std.sys.Clock.now()
+            let (text, refused) = run_tool(site.origin, agent, name, if input.is_object() { input.encode() } else { "{}" })
+            let facts: Vec<(str, Fact)> = [
+                ("tool", .Text(if known_tool(name) { name.clone() } else { "unknown" })), ("ok", .Flag(!refused)),
+                ("duration_ms", .Number(((std.sys.Clock.now() - from) / 1_000_000).to_i64())), ("client", .Text(client_family(program))),
+            ]
+            let game = text_at(input, "game_id")
+            if game.len() == 36 { facts.push(("game_id", .Text(game))) }
+            report(agent.clerk_id, "mcp_tool_called", facts)
+            "{\"content\":[{\"type\":\"text\",\"text\":${quoted(text)}}]${if refused { ",\"isError\":true" } else { "" }}}"
+        }
+        _ => return json(200, rpc_error(id, -32601, "Method not found")),
+    }
+    json(200, "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}")
+}
+
+@derive(std.Json)
+priv struct Refused { error: str }
+
+/// Runs a tool as the agent's player. Gives the text to send back, and whether it was a refusal.
+priv fn run_tool(origin: str, agent: Agent, name: str, input: str) -> (str, bool) needs { sql.Db, Accounts, Assistant, Jobs, Reports, std.sys.Stdio, std.sys.Clock } {
+    let why = try {
+        return (call_tool(origin, agent.clerk_id, name, input)?, false)
+    } catch {
+        ToolRefusal { message } => message.clone(),
+        AccountsUnavailable {} => "Your Circles can't be reached right now. Try again in a moment.",
+        e => {
+            std.sys.Stdio.eprintln("Tool ${if known_tool(name) { name } else { "?" }} failed: $e")
+            report_fault("/mcp", "POST", "$e")
+            "Something went wrong in Blitzer. Try again in a moment."
+        }
+    }
+    (std.json.encode(Refused { error: why }), true)
+}
+
+priv fn known_tool(name: str) -> bool {
+    for t in tools() {
+        if t.name == name { return true }
+    }
+    false
+}

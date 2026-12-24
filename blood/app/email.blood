@@ -1,0 +1,171 @@
+/// The emails players get, sent through Resend. Addresses go nowhere else, and never to the log.
+namespace app
+
+/// How to send. Without a key nothing is sent.
+pub struct Post {
+    pub key: str = ""
+    /// Where links and pictures in the emails point.
+    pub origin: str
+    /// Resend allows two a second. Tests set this to zero.
+    pub pause_ms: i64 = 600
+}
+
+priv const SENDER: str = "Blitzer <hello@blitzer.fun>"
+priv const TRIES: i64 = 3
+
+pub struct Letter {
+    pub to: str
+    pub subject: str
+    pub title: str
+    pub lines: Vec<str>
+    /// How the game went, for players who get stories.
+    pub story: str = ""
+    pub action: str
+    pub link: str
+    /// Resend sends one email per key, however often it is asked.
+    pub key: str
+}
+
+@derive(std.Json)
+priv struct LetterJson { from: str, to: Vec<str>, subject: str, html: str, text: str }
+
+@derive(sql.Row)
+priv struct Recipient { id: str, clerk_id: str, email: str, username: str, style: str }
+
+/// The current app makes its keys the same way, so moving over can't send anything twice.
+pub fn letter_key(scope: str, about: str) -> str {
+    let out = "$scope/"
+    std.enc.push_hex(mut out, std.crypto.sha256(std.bytes.of_str(about)), 16)
+    out
+}
+
+priv fn deliver(l: Letter, post: Post) -> bool needs { http.Client, Reports, std.tasks.Tasks, std.sys.Stdio } {
+    let body = std.json.encode(LetterJson {
+        from: SENDER, to: [l.to.clone()], subject: l.subject.clone(), html: letter_html(l, post.origin), text: letter_text(l),
+    })
+    for attempt in 1..TRIES + 1 {
+        let status = try {
+            let req = http.ClientRequest.post("https://api.resend.com/emails").with_json_body(body)
+                .with_bearer(post.key)?.with_header("idempotency-key", l.key)?
+            http.Client.execute(req)?.status
+        } catch { _ => 0 }
+        if status >= 200 && status < 300 { return true }
+        // Only being told to slow down is worth another try.
+        if status != 429 || attempt == TRIES {
+            std.sys.Stdio.eprintln("An email was not sent (status $status)")
+            report("blitzer-server", "email_send_failed", [("status", .Number(status.to_i64())), ("attempts", .Number(attempt))])
+            return false
+        }
+        pause(post.pause_ms * 2 * attempt)
+    }
+    false
+}
+
+priv fn pause(ms: i64) needs { std.tasks.Tasks } {
+    if ms > 0 { std.tasks.sleep(std.time.millis(ms)) catch { _ => return } }
+}
+
+pub fn send_welcome(clerk_id: str, post: Post) needs { sql.Db, http.Client, Reports, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error } {
+    if post.key.len() == 0 { return }
+    let found = sql"""
+        SELECT id, clerk_user_id AS clerk_id, email, username, '' AS style FROM "User" WHERE clerk_user_id = $clerk_id AND deactivated_at IS NULL
+        """.query_opt<Recipient>()?
+    let .Some(r) = found else { return }
+    let _ = deliver(Letter {
+        to: r.email.clone(),
+        subject: "Welcome to Blitzer!",
+        title: "Welcome to Blitzer",
+        lines: [
+            "Hi ${r.username},",
+            "Blitzer keeps score for Dutch Blitz. One person enters each round for the whole table, Blitzer does the math, and your wins, blitzes and rivals add up from game to game.",
+        ],
+        action: "Start a game",
+        link: post.origin.clone(),
+        key: letter_key("welcome-email", r.id),
+    }, post)
+}
+
+/// The players with an account to write to.
+priv fn recipients(game: str) -> Vec<Recipient> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT u.id, u.clerk_user_id AS clerk_id, u.email, u.username, COALESCE(u.story_prompt, '') AS style
+        FROM "GamePlayers" p JOIN "User" u ON u.id = p."userId"
+        WHERE p."gameId" = $game AND u.deactivated_at IS NULL ORDER BY p.id
+        """.query_as<Recipient>()?
+}
+
+/// Each player's story by user id: their own version when they asked for a style, and otherwise the
+/// shared one. Players without the feature have none.
+priv fn stories(g: Game, players: [Recipient]) -> Vec<(str, str)> needs { sql.Db, Assistant } fails { sql.Error } {
+    let out: Vec<(str, str)> = []
+    let shared: Option<str> = .None
+    for r in players {
+        if !Assistant.allows(Reader { clerk_id: r.clerk_id.clone(), email: r.email.clone(), username: r.username.clone() }) { continue }
+        if shared is .None { shared = .Some(tell_story(g)? ?? "") }
+        let own: Option<str> = if r.style.len() > 0 { personal_story(g, r.username, r.style) } else { .None }
+        out.push((r.id.clone(), own ?? shared.clone() ?? ""))
+    }
+    out
+}
+
+/// Tells everyone with an account who won, unless a correction has changed the result since.
+pub fn send_results(game: str, winner: str, post: Post) needs { sql.Db, http.Client, Assistant, Reports, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error } {
+    if post.key.len() == 0 { return }
+    let .Some(g) = load_game(game)? else { return }
+    if !g.finished || g.winner_id != .Some(winner.clone()) { return }
+    let told = stories(g, recipients(game)?)?
+    // Stories take a while. Someone who has deleted their account since then gets nothing.
+    let players = recipients(game)?
+    let .Some(now) = load_game(game)? else { return }
+    let .Some(seat) = seat_of(now.seats, winner) else { return }
+    let name = now.seats[seat].name.clone()
+    let failed: i64 = 0
+    for i in 0..players.len() {
+        if i > 0 { pause(post.pause_ms) }
+        let r = players[i]
+        let won = r.id == winner
+        let story = ""
+        for (id, text) in told {
+            if id == r.id { story = text.clone() }
+        }
+        let sent = deliver(Letter {
+            to: r.email.clone(),
+            subject: if won { "You won at Dutch Blitz" } else { "$name won at Dutch Blitz" },
+            title: "Game over",
+            lines: ["Hi ${r.username},", if won { "You won the game." } else { "$name won the game." }],
+            story,
+            action: "See the final scores",
+            link: "${post.origin}/games/$game",
+            key: letter_key("game-complete", "$game:${r.email}"),
+        }, post)
+        if !sent { failed += 1 }
+    }
+    report("blitzer-server", "email_batch_completed", [("game_id", .Text(game.clone())), ("recipient_count", .Number(players.len().to_i64())), ("failed_count", .Number(failed))])
+}
+
+priv fn letter_text(l: Letter) -> str {
+    let story = if l.story.len() > 0 { "\n\nThe story of this game\n\n${l.story}" } else { "" }
+    "${l.title}\n\n${std.text.join(l.lines, "\n\n")}$story\n\n${l.action}: ${l.link}\n\nReplies to this address aren't read.\n"
+}
+
+/// Mail programs ignore style sheets, so every style is on its element.
+priv fn letter_html(l: Letter, origin: str) -> str {
+    let b = http.HtmlBuf.with_capacity(4_096)
+    b.raw(r#"<!doctype html><html lang="en"><body style="margin:0;padding:24px 12px;background:#fff7ea;color:#290806;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"><div style="max-width:480px;margin:0 auto;padding:32px;background:#fff;border-radius:16px"><img width="80" height="80" alt="Blitzer" style="display:block;margin:0 auto 24px;border-radius:16px""#)
+    let _ = b.attr("src", "$origin/assets/logo.png")
+    b.raw(r#"><h1 style="margin:0 0 24px;font-size:28px;text-align:center">"#)
+    b.text(l.title)
+    b.raw("</h1>")
+    for line in l.lines { b.elem("p", [("style", "margin:0 0 12px;font-size:16px;line-height:26px")], line) }
+    if l.story.len() > 0 {
+        b.raw(r#"<div style="margin:24px 0;padding:16px 20px;border-radius:12px;background:#faf5ed"><p style="margin:0 0 8px;font-size:14px;font-weight:600">The story of this game</p>"#)
+        b.elem("p", [("style", "margin:0;font-size:16px;line-height:26px;white-space:pre-wrap")], l.story)
+        b.raw("</div>")
+    }
+    b.raw(r#"<p style="margin:32px 0;text-align:center"><a style="display:inline-block;padding:14px 32px;border-radius:8px;background:#290806;color:#fff;font-size:17px;font-weight:600;text-decoration:none""#)
+    let _ = b.attr_url("href", l.link)
+    b.raw(">")
+    b.text(l.action)
+    b.raw(r#"</a></p><p style="margin:0;padding-top:16px;border-top:1px solid #e6d7c3;color:#8b5e3c;font-size:13px;text-align:center">Replies to this address aren’t read.</p></div></body></html>"#)
+    b.finish().into_str()
+}

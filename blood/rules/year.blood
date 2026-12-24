@@ -1,0 +1,261 @@
+/// Year in Blitz: a year of finished games, for one player and for a Circle.
+namespace rules
+
+/// A year's moment, worded for how often it happened.
+pub struct YearMoment { pub icon: str, pub name: str, pub meaning: str, pub count: u64 }
+
+/// Something that happened in one game. `game` is its position in the list.
+pub struct Feat { pub value: i64, pub game: u64, pub round: u64, pub player: str }
+
+pub struct YearBadge {
+    pub badge: Badge
+    /// The highest tier reached in the year. Milestones only.
+    pub tier: str
+    pub times: u64
+    /// Never earned before this year.
+    pub fresh: bool
+}
+
+pub struct Rivalry { pub name: str, pub games: u64, pub ahead: u64, pub behind: u64 }
+
+pub struct PlayerYear {
+    pub games: u64
+    pub wins: u64
+    pub rounds: u64
+    pub blitzes: i64
+    pub points: i64
+    pub best_round: Option<Feat>
+    /// The narrowest win. Zero was decided on the tiebreak.
+    pub closest_win: Option<Feat>
+    pub win_streak: u64
+    /// `YYYY-MM` and its number of games.
+    pub busiest_month: Option<(str, u64)>
+    /// Whoever they played most, if at least twice.
+    pub rival: Option<Rivalry>
+    pub moments: Vec<YearMoment>
+    pub badges: Vec<YearBadge>
+}
+
+pub struct CirclePlayer { pub id: str, pub name: str, pub games: u64, pub wins: u64, pub blitzes: i64 }
+
+pub struct CircleYear {
+    pub games: u64
+    pub rounds: u64
+    pub blitzes: i64
+    /// Most wins first, then most games, then name.
+    pub players: Vec<CirclePlayer>
+    pub best_round: Option<Feat>
+    pub closest: Option<Feat>
+    pub longest: Option<Feat>
+    /// `YYYY-MM-DD` and its number of games, when a day had more than one.
+    pub busiest_day: Option<(str, u64)>
+    pub moments: Vec<YearMoment>
+}
+
+pub fn Finished.in_year(g: Finished, year: i64) -> bool { g.day.starts_with("$year-") }
+
+/// The winner's lead over the next best total.
+priv fn margin(g: Finished) -> Option<i64> {
+    let winner = g.winner?
+    if g.players.len() < 2 { return .None }
+    let sums = totals(g.players.len(), g.rounds)
+    let next: Option<i64> = .None
+    for i in 0..sums.len() {
+        if i == winner { continue }
+        next = .Some(if next is .Some(n) && n > sums[i] { n } else { sums[i] })
+    }
+    .Some(sums[winner] - next?)
+}
+
+/// Counts of the moments that get a name, in the order they are listed.
+priv struct Tally { tornado: u64, u_turn: u64, short_fuse: u64, bounce_back: u64, shortcoming: u64 }
+
+priv fn Tally.list(t: Tally) -> Vec<YearMoment> {
+    let out: Vec<YearMoment> = []
+    for (n, icon, one, many, meaning) in [
+        (t.tornado, "🌪️", "Tornado", "Tornadoes", "Won from dead last while the leader fell to last"),
+        (t.u_turn, "↩️", "U-turn", "U-turns", "Went from last to first in a single round"),
+        (t.short_fuse, "🧨", "Short fuse", "Short fuses", "Won a full-length game in $SHORT_FUSE_ROUNDS rounds or fewer"),
+        (t.bounce_back, "🔄", "Bounce back", "Bounce backs", "Won the very next game after a loss"),
+        (t.shortcoming, "🕳️", "Shortcoming", "Shortcomings", "Finished a game below zero"),
+    ] {
+        if n > 0 { out.push(YearMoment { icon: icon.clone(), name: if n == 1 { one.clone() } else { many.clone() }, meaning: meaning.clone(), count: n }) }
+    }
+    out
+}
+
+/// Adds what one seat did in a game. Only a winner can have a Tornado or a Short fuse.
+priv fn Tally.add(mut t: Tally, g: Finished, seat: u64) {
+    for b in game_badges(g, seat) {
+        if b == .UTurn { t.u_turn += 1 }
+        if b == .ShortFuse { t.short_fuse += 1 }
+        if b == .Shortcoming { t.shortcoming += 1 }
+    }
+    if g.winner != .Some(seat) { return }
+    for m in moments(g.players.len(), g.rounds, seat, g.target) {
+        if m is .Tornado { .. } { t.tornado += 1 }
+    }
+}
+
+/// Counts one more for `key`, which arrive in order.
+priv fn tick(mut counts: Vec<(str, u64)>, key: str) {
+    let n = counts.len()
+    if n > 0 && counts[n - 1].0 == key { counts[n - 1].1 += 1 } else { counts.push((key.clone(), 1)) }
+}
+
+/// The busiest entry. Later ones win ties: the holidays are what people remember.
+priv fn busiest(counts: [(str, u64)]) -> Option<(str, u64)> {
+    let best: Option<(str, u64)> = .None
+    for (key, n) in counts {
+        if best is .Some(b) && b.1 > n { continue }
+        best = .Some((key.clone(), n))
+    }
+    best
+}
+
+/// One player's year. `history` reaches back before it, to tell a first badge from a repeat and to
+/// find the loss before a January win.
+pub fn player_year(history: [Finished], player: str, year: i64) -> PlayerYear {
+    let y = PlayerYear {
+        games: 0, wins: 0, rounds: 0, blitzes: 0, points: 0, best_round: .None, closest_win: .None,
+        win_streak: 0, busiest_month: .None, rival: .None, moments: [], badges: [],
+    }
+    let tally = Tally { tornado: 0, u_turn: 0, short_fuse: 0, bounce_back: 0, shortcoming: 0 }
+    let streak: u64 = 0
+    let lost_last = false
+    let months: Vec<(str, u64)> = []
+    let met: Vec<(str, Rivalry)> = []
+    for at in 0..history.len() {
+        let g = history[at]
+        let .Some(seat) = g.seat(player) else { continue }
+        let won = g.winner == .Some(seat)
+        let bounced = won && lost_last
+        if g.winner is .Some(_) { lost_last = !won }
+        if !g.in_year(year) { continue }
+        if bounced { tally.bounce_back += 1 }
+        let sums = totals(g.players.len(), g.rounds)
+        y.games += 1
+        y.rounds += g.rounds.len()
+        y.blitzes += g.blitzes(seat)
+        y.points += sums[seat]
+        for r in 0..g.rounds.len() {
+            let points = g.rounds[r].points(seat)
+            if y.best_round is .Some(best) && best.value >= points { continue }
+            y.best_round = .Some(Feat { value: points, game: at, round: r + 1, player: g.players[seat].name.clone() })
+        }
+        if won {
+            y.wins += 1
+            streak += 1
+            if streak > y.win_streak { y.win_streak = streak }
+            if margin(g) is .Some(by) {
+                let closer = if y.closest_win is .Some(best) { by < best.value } else { true }
+                if closer { y.closest_win = .Some(Feat { value: by, game: at, round: 0, player: g.players[seat].name.clone() }) }
+            }
+        } else if g.winner is .Some(_) {
+            streak = 0
+        }
+        tick(mut months, g.day[0..7].clone())
+        tally.add(g, seat)
+        for other in 0..g.players.len() {
+            if other == seat { continue }
+            let spot = met.len()
+            for i in 0..met.len() {
+                if met[i].0 == g.players[other].id { spot = i }
+            }
+            if spot == met.len() { met.push((g.players[other].id.clone(), Rivalry { name: "", games: 0, ahead: 0, behind: 0 })) }
+            met[spot].1.name = g.players[other].name.clone()
+            met[spot].1.games += 1
+            if won || (g.winner != .Some(other) && sums[seat] > sums[other]) {
+                met[spot].1.ahead += 1
+            } else if g.winner == .Some(other) || sums[seat] < sums[other] {
+                met[spot].1.behind += 1
+            }
+        }
+    }
+    y.busiest_month = busiest(months)
+    y.moments = tally.list()
+    met.sort_by { a, b =>
+        let settled = (b.1.ahead + b.1.behind).cmp(a.1.ahead + a.1.behind)
+        if a.1.games != b.1.games { b.1.games.cmp(a.1.games) } else if !(settled is .Equal) { settled } else { a.1.name.cmp(b.1.name) }
+    }
+    if met.len() > 0 && met[0].1.games >= 2 {
+        let r = met[0].1
+        y.rival = .Some(Rivalry { name: r.name.clone(), games: r.games, ahead: r.ahead, behind: r.behind })
+    }
+    y.badges = badges_in_year(history, player, year)
+    y
+}
+
+priv fn badges_in_year(history: [Finished], player: str, year: i64) -> Vec<YearBadge> {
+    let out: Vec<YearBadge> = []
+    for p in badge_progress(history, player) {
+        let .Some(first) = p.first else { continue }
+        let fresh = history[first].in_year(year)
+        let tier: u64 = 0
+        let times: u64 = 0
+        if p.tiers.len() > 0 {
+            for i in 0..p.tiers.len() {
+                if history[p.tiers[i]].in_year(year) {
+                    tier = i + 1
+                    times += 1
+                }
+            }
+        } else {
+            for g in history {
+                if !g.in_year(year) { continue }
+                if g.seat(player) is .Some(seat) && game_badges(g, seat).contains(p.badge) { times += 1 }
+            }
+        }
+        if times > 0 { out.push(YearBadge { badge: p.badge.clone(), tier: tier_name(tier), times, fresh }) }
+    }
+    out
+}
+
+/// A Circle's year, from its games in that year.
+pub fn circle_year(games: [Finished]) -> CircleYear {
+    let y = CircleYear {
+        games: games.len(), rounds: 0, blitzes: 0, players: [], best_round: .None, closest: .None,
+        longest: .None, busiest_day: .None, moments: [],
+    }
+    let tally = Tally { tornado: 0, u_turn: 0, short_fuse: 0, bounce_back: 0, shortcoming: 0 }
+    let days: Vec<(str, u64)> = []
+    for at in 0..games.len() {
+        let g = games[at]
+        let rounds = g.rounds.len()
+        y.rounds += rounds
+        let longer = if y.longest is .Some(best) { rounds.to_i64() > best.value } else { true }
+        if longer { y.longest = .Some(Feat { value: rounds.to_i64(), game: at, round: 0, player: "" }) }
+        if g.winner is .Some(winner) && margin(g) is .Some(by) {
+            let closer = if y.closest is .Some(best) { by < best.value } else { true }
+            if closer { y.closest = .Some(Feat { value: by, game: at, round: 0, player: g.players[winner].name.clone() }) }
+        }
+        tick(mut days, g.day)
+        for seat in 0..g.players.len() {
+            let spot = y.players.len()
+            for i in 0..y.players.len() {
+                if y.players[i].id == g.players[seat].id { spot = i }
+            }
+            if spot == y.players.len() {
+                y.players.push(CirclePlayer { id: g.players[seat].id.clone(), name: "", games: 0, wins: 0, blitzes: 0 })
+            }
+            let blitzes = g.blitzes(seat)
+            y.blitzes += blitzes
+            y.players[spot].name = g.players[seat].name.clone()
+            y.players[spot].games += 1
+            y.players[spot].blitzes += blitzes
+            if g.winner == .Some(seat) { y.players[spot].wins += 1 }
+            tally.add(g, seat)
+            for r in 0..rounds {
+                let points = g.rounds[r].points(seat)
+                if y.best_round is .Some(best) && best.value >= points { continue }
+                y.best_round = .Some(Feat { value: points, game: at, round: r + 1, player: g.players[seat].name.clone() })
+            }
+        }
+    }
+    if busiest(days) is .Some(day) && day.1 > 1 { y.busiest_day = .Some(day.clone()) }
+    y.moments = tally.list()
+    y.players.sort_by { a, b =>
+        if a.wins != b.wins { b.wins.cmp(a.wins) } else if a.games != b.games { b.games.cmp(a.games) } else { a.name.cmp(b.name) }
+    }
+    y
+}

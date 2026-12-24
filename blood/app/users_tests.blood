@@ -1,0 +1,101 @@
+namespace app
+
+@derive(sql.Row)
+priv struct Kept { username: str, email: str, avatar: Option<str> }
+
+priv fn kept(clerk_id: str) -> Kept needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT username, email, "avatarUrl" AS avatar FROM "User" WHERE clerk_user_id = $clerk_id
+        """.query_one<Kept>()?
+}
+
+/// What Clerk would send about a user.
+priv fn event(kind: str, id: str, name: str, email: str) -> str {
+    "{\"type\":\"$kind\",\"object\":\"event\",\"data\":{\"id\":\"$id\",\"username\":\"$name\",\"image_url\":\"https://img.example.test/a.png\",\"primary_email_address_id\":\"e1\",\"email_addresses\":[{\"id\":\"e0\",\"email_address\":\"old@example.test\"},{\"id\":\"e1\",\"email_address\":\"$email\"}]}}"
+}
+
+test "only fresh deliveries signed with our secret are believed" {
+    let secret = "whsec_c3ludGhldGljLXNlY3JldA=="
+    let body = "{}"
+    let tag = std.crypto.hmac_sha256(std.bytes.of_str("synthetic-secret"), std.bytes.of_str("msg_1.1000.{}"))
+    let good = "v1,${std.enc.base64_str(tag, .Standard)}"
+    assert signed_by_clerk(secret, "msg_1", "1000", "v1,AAAA $good", std.bytes.of_str(body), 1100)
+    assert !signed_by_clerk(secret, "msg_1", "1000", good, std.bytes.of_str("{ }"), 1100)
+    assert !signed_by_clerk(secret, "msg_2", "1000", good, std.bytes.of_str(body), 1100)
+    assert !signed_by_clerk(secret, "msg_1", "1000", good, std.bytes.of_str(body), 1301)
+    assert !signed_by_clerk(secret, "msg_1", "1000", "", std.bytes.of_str(body), 1100)
+    assert !signed_by_clerk("", "msg_1", "1000", good, std.bytes.of_str(body), 1100)
+}
+
+test "an account follows Clerk until it is deleted, then stays frozen" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Jobs.Off, Reports.Off } {
+            let tag = seed_game("CIRCLE", 75)?
+            let id = "new-$tag"
+            assert apply_event(event("user.created", id, "Nia-$tag", "nia-$tag@example.test"))? == 200
+            assert kept(id)?.email == "nia-$tag@example.test"
+            assert apply_event(event("user.updated", id, "Nina-$tag", "nina-$tag@example.test"))? == 200
+            // A delivery that arrives late changes nothing.
+            assert apply_event(event("user.created", id, "Nia-$tag", "nia-$tag@example.test"))? == 200
+            assert kept(id)?.username == "Nina-$tag"
+            // Ana already has this name, so Nina keeps theirs and still gets the new email.
+            assert apply_event(event("user.updated", id, "ana-$tag", "n-$tag@example.test"))? == 200
+            assert kept(id)?.username == "Nina-$tag" && kept(id)?.email == "n-$tag@example.test"
+            // Nobody is given an account because their email matches.
+            assert apply_event(event("user.created", "other-$tag", "Other-$tag", "n-$tag@example.test"))? == 409
+            assert account_active("other-$tag")? is .None
+
+            assert apply_event("{\"type\":\"user.deleted\",\"data\":{\"id\":\"$id\",\"deleted\":true}}")? == 200
+            assert kept(id)?.email.ends_with("@deactivated.invalid") && kept(id)?.username == "Nina-$tag"
+            assert apply_event(event("user.updated", id, "Back-$tag", "n-$tag@example.test"))? == 200
+            assert kept(id)?.username == "Nina-$tag" && account_active(id)? == .Some(false)
+            // The released email can sign up afresh.
+            assert apply_event(event("user.created", "other-$tag", "Nina-$tag", "n-$tag@example.test"))? == 200
+            assert kept("other-$tag")?.username != "Nina-$tag"
+        }
+    }
+}
+
+test "deleting an account takes a tick, and can take the name out of past games" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
+            let game = seed_game("CIRCLE", 75)?
+            let me = "ana-$game"
+            assert send(.Post, "/account", me, "same-origin", "anonymize=on").status == 422
+            assert account_active(me)? == .Some(true)
+            assert send(.Post, "/account", me, "same-origin", "anonymize=on&sure=on").header("location") == .Some("/")
+            assert account_active(me)? == .Some(false)
+            let page = shown(send(.Get, "/games/$game", "", "none", ""))?
+            assert page.contains("Former player ") && !page.contains(me)
+            assert send(.Post, "/pickup", me, "same-origin", "target=75").status == 403
+        }
+    }
+}
+
+test "someone who just signed up can open a lobby before the webhook arrives" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
+            let me = "first-${seed_game("CIRCLE", 75)?}"
+            assert account_active(me)? is .None
+            assert send(.Post, "/pickup", me, "same-origin", "target=75").status == 303
+            assert account_active(me)? == .Some(true)
+        }
+    }
+}
+
+test "webhooks without a signature change nothing" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
+            assert send(.Post, "/api/webhooks", "", "cross-site", event("user.created", "forged", "F", "f@example.test")).status == 400
+            assert account_active("forged")? is .None
+        }
+    }
+}

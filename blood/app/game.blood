@@ -1,0 +1,186 @@
+/// Games as the server sees them: loading one, and deciding who may score it.
+namespace app
+
+/// The signed-in player: their Clerk id, and the Circle they are playing in.
+@derive(Eq, Show)
+pub struct Viewer {
+    pub clerk_id: str
+    pub circle: Option<str> = .None
+    /// Clerk's id for this sign-in, for ending it.
+    pub session: str = ""
+}
+
+pub struct Seat {
+    /// The local user id, or the guest id when `guest` is set.
+    pub id: str
+    pub guest: bool
+    pub name: str
+    pub clerk_id: Option<str>
+    pub color: str
+    pub mark: str
+}
+
+pub struct SavedRound {
+    pub id: str
+    pub number: i64
+    pub revision: i64
+    pub hands: rules.Round
+}
+
+pub struct Game {
+    pub id: str
+    pub kind: str
+    pub circle: Option<str>
+    pub started: bool
+    pub finished: bool
+    pub target: i64
+    pub winner_id: Option<str>
+    pub note: Option<str>
+    pub tag: Option<str>
+    pub seats: Vec<Seat>
+    pub rounds: Vec<SavedRound>
+}
+
+@derive(sql.Row)
+priv struct GameRow {
+    id: str
+    kind: str
+    circle: Option<str>
+    started: bool
+    finished: bool
+    target: i64
+    winner_id: Option<str>
+    note: Option<str>
+    tag: Option<str>
+}
+
+@derive(sql.Row)
+priv struct SeatRow {
+    id: str
+    guest: bool
+    name: str
+    clerk_id: Option<str>
+    color: Option<str>
+}
+
+@derive(sql.Row)
+priv struct ScoreRow {
+    id: str
+    number: i64
+    revision: i64
+    player: Option<str>
+    blitz: Option<i64>
+    played: Option<i64>
+    typed: Option<i64>
+}
+
+/// Loads a game with its roster and every round, or `None` when there is no such game.
+pub fn load_game(id: str) -> Option<Game> needs { sql.Db } fails { sql.Error } {
+    let found = sql"""
+        SELECT id, kind::text AS kind, organization_id AS circle, started_at IS NOT NULL AS started,
+        is_finished AS finished, win_threshold AS target, "winnerId" AS winner_id, note, tag
+        FROM "Game" WHERE id = $id
+        """.query_opt<GameRow>()?
+    let .Some(row) = found else { return .None }
+    let seat_rows = sql"""
+        SELECT COALESCE(p."userId", p."guestId", p.id) AS id, p."guestId" IS NOT NULL AS guest,
+        COALESCE(u.username, g.name, 'Unknown Player') AS name, u.clerk_user_id AS clerk_id,
+        COALESCE(p.accent_color, u.accent_color) AS color
+        FROM "GamePlayers" p LEFT JOIN "User" u ON u.id = p."userId" LEFT JOIN "GuestUser" g ON g.id = p."guestId"
+        WHERE p."gameId" = $id ORDER BY p.id
+        """.query_as<SeatRow>()?
+    let score_rows = sql"""
+        SELECT r.id, r.round AS number, r.revision, COALESCE(s."userId", s."guestId") AS player,
+        s."blitzPileRemaining" AS blitz, s."totalCardsPlayed" AS played, s.typed_score AS typed
+        FROM "Round" r LEFT JOIN "Score" s ON s."roundId" = r.id
+        WHERE r."gameId" = $id ORDER BY r.round, r.id
+        """.query_as<ScoreRow>()?
+
+    let seats = seat_table(seat_rows)
+    let rounds = collect_rounds(seats, score_rows)
+    let GameRow { id: game_id, kind, circle, started, finished, target, winner_id, note, tag } = move row
+    .Some(Game { id: game_id, kind, circle, started, finished, target, winner_id, note, tag, seats, rounds })
+}
+
+priv fn seat_table(rows: [SeatRow]) -> Vec<Seat> {
+    let colors = rules.assign_colors([r.color.clone() for r in rows])
+    let marks = rules.marks([r.name.clone() for r in rows])
+    let out: Vec<Seat> = Vec.with_capacity(rows.len())
+    for i in 0..rows.len() {
+        out.push(Seat {
+            id: rows[i].id.clone(),
+            guest: rows[i].guest,
+            name: rows[i].name.clone(),
+            clerk_id: rows[i].clerk_id.clone(),
+            color: colors[i].clone(),
+            mark: marks[i].clone(),
+        })
+    }
+    out
+}
+
+/// Groups score rows, already in round order, into one hand a seat.
+priv fn collect_rounds(seats: [Seat], rows: [ScoreRow]) -> Vec<SavedRound> {
+    let out: Vec<SavedRound> = []
+    for row in rows {
+        if out.len() == 0 || out[out.len() - 1].id != row.id {
+            out.push(SavedRound {
+                id: row.id.clone(),
+                number: row.number,
+                revision: row.revision,
+                hands: rules.Round { hands: [.None for _ in 0..seats.len()] },
+            })
+        }
+        let .Some(player) = row.player.clone() else { continue }
+        let .Some(seat) = seat_of(seats, player) else { continue }
+        let last = out.len() - 1
+        out[last].hands.hands[seat] = hand(row.typed, row.blitz, row.played)
+    }
+    out
+}
+
+/// A stored score as a hand, or `None` for a seat that has none in that round.
+pub fn hand(typed: Option<i64>, blitz: Option<i64>, played: Option<i64>) -> Option<rules.Hand> {
+    match (typed, blitz, played) {
+        (.Some(points), _, _) => .Some(.Total(points)),
+        (_, .Some(blitz), .Some(played)) => .Some(.Cards { blitz, played }),
+        _ => .None,
+    }
+}
+
+/// The seat of the player with this user or guest id.
+pub fn seat_of(seats: [Seat], id: str) -> Option<u64> {
+    for i in 0..seats.len() {
+        if seats[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+/// The rounds in play order, as the rules read them.
+pub fn Game.hands(g: Game) -> Vec<rules.Round> {
+    [rules.Round { hands: r.hands.hands.clone() } for r in g.rounds]
+}
+
+/// The number the next round would take.
+pub fn Game.next_round(g: Game) -> i64 {
+    if g.rounds.len() == 0 { 1 } else { g.rounds[g.rounds.len() - 1].number + 1 }
+}
+
+/// Whether `viewer` may write scores: a Circle game needs that Circle to be active, a pickup game
+/// needs a seat in a started game, and legacy games are read-only.
+pub fn Game.scored_by(g: Game, viewer: Option<Viewer>) -> bool {
+    let .Some(v) = viewer.clone() else { return false }
+    if g.kind == "CIRCLE" { return v.circle is .Some(_) && v.circle == g.circle }
+    g.kind == "PICKUP" && g.started && g.seats_player(v)
+}
+
+/// Whether the player sits at this table.
+pub fn Game.seats_player(g: Game, v: Viewer) -> bool {
+    for s in g.seats {
+        if s.clerk_id is .Some(c) && c == v.clerk_id { return true }
+    }
+    false
+}
+
+/// A pickup game nobody has started: only the people in its lobby may know about it.
+pub fn Game.in_lobby(g: Game) -> bool { g.kind == "PICKUP" && !g.started }

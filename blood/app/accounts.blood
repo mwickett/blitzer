@@ -1,0 +1,387 @@
+/// Who is signed in, and who is in their Circle. Clerk owns both.
+namespace app
+
+/// Clerk could not answer, so nothing that depends on membership may go ahead.
+pub struct AccountsUnavailable {}
+
+pub service Accounts {
+    /// The player holding this session token, or `None` when it is missing, forged or expired.
+    fn viewer(token: str) -> Option<Viewer>;
+    /// The Clerk ids of everyone in a Circle.
+    fn members(circle: str) -> Vec<str> fails { AccountsUnavailable };
+    /// The player's name and email, for making their local account.
+    fn profile(clerk_id: str) -> Profile fails { AccountsUnavailable };
+    /// Deletes the player's login. One that is already gone counts as deleted.
+    fn remove(clerk_id: str) fails { AccountsUnavailable };
+    /// The cookies Clerk sent back after renewing a session, as `Set-Cookie` lines. They come
+    /// signed in `token`, or are fetched with `nonce` when that is not empty.
+    fn renewed(token: str, nonce: str) -> Vec<str> fails { AccountsUnavailable };
+    /// Ends one session everywhere it is used.
+    fn end(session: str) fails { AccountsUnavailable };
+    /// Who an agent's access token speaks for, or `None` when it is not a live token for `audience`.
+    fn agent(token: str, audience: str) -> Option<Agent> fails { AccountsUnavailable };
+    /// The Circles a player belongs to.
+    fn circles(clerk_id: str) -> Vec<CircleName> fails { AccountsUnavailable };
+    /// The Circles a player has been asked to join.
+    fn invitations(clerk_id: str) -> Vec<Invitation> fails { AccountsUnavailable };
+    /// Makes a Circle with the player in charge of it, and gives its id.
+    fn start_circle(clerk_id: str, name: str) -> str fails { AccountsUnavailable };
+    /// How agents sign in at `host`, as the JSON document Clerk publishes there.
+    fn sign_in_server(host: str) -> str fails { AccountsUnavailable };
+}
+
+/// A player acting through an app they have let in, and what they let it do.
+pub struct Agent { pub clerk_id: str, pub scopes: Vec<str> }
+
+pub struct CircleName { pub id: str, pub name: str }
+
+pub struct Invitation { pub id: str, pub circle: CircleName }
+
+/// The parts of a Clerk session token the app reads. Version 2 tokens carry the active Circle in
+/// `o`, version 1 tokens in `org_id`.
+@derive(std.Json)
+priv struct SessionClaims {
+    sub: str
+    sid: Option<str> = .None
+    azp: Option<str> = .None
+    sts: Option<str> = .None
+    org_id: Option<str> = .None
+    o: Option<ActiveOrg> = .None
+}
+
+@derive(std.Json)
+priv struct ActiveOrg { id: str }
+
+pub struct ClerkConfig {
+    /// The RSA modulus of the instance's signing key, from `rsa_modulus`.
+    pub modulus: Vec<u8>
+    /// The site's own origin. A token issued to any other site is refused.
+    pub origin: str
+    pub secret_key: str
+}
+
+/// The public exponent every Clerk key uses, 65537.
+priv const EXPONENT: [u8; 3] = [1, 0, 1]
+/// How far Clerk's clock and this one may disagree, as Clerk's own SDKs allow.
+priv const LEEWAY_SECONDS: u64 = 5
+/// A 2048-bit RSA public key in PEM is always this long, with the modulus in the same place.
+priv const KEY_DER_LEN: u64 = 294
+priv const MODULUS_AT: u64 = 33
+priv const MODULUS_LEN: u64 = 256
+
+/// The modulus of a 2048-bit RSA public key in PEM, which is how Clerk shows its JWT key.
+pub fn rsa_modulus(pem: str) -> Vec<u8> fails { std.Malformed } {
+    let body = ""
+    for line in pem.lines() {
+        if !line.starts_with("-----") { body.push(line.trim()) }
+    }
+    let der = std.enc.base64_decode_vec(std.bytes.of_str(body), .Standard)?
+    if der.len() != KEY_DER_LEN || der[289] != 2 || der[290] != 3 || der[291..294] != EXPONENT {
+        fail std.Malformed { at: 0 }
+    }
+    der[MODULUS_AT..MODULUS_AT + MODULUS_LEN].to_vec()
+}
+
+/// The payload of a token Clerk signed, or `None` when it is not one or breaks `policy`.
+priv fn signed_payload(token: str, config: ClerkConfig, policy: jwt.Validation) -> Option<str> {
+    let verified = jwt.verify_with(token, ["RS256"], policy, MODULUS_LEN) { _, signed, sig =>
+        try {
+            tls.rsa_pkcs1_verify(config.modulus, EXPONENT, .Sha256, std.crypto.sha256(signed), sig)?
+            true
+        } catch { _ => false }
+    } catch { _ => return .None }
+    .Some(verified.payload_json.clone())
+}
+
+@derive(std.Json)
+priv struct Handshake { handshake: Vec<str> }
+
+/// The cookies in a token Clerk sent back after renewing a session.
+pub fn read_handshake(token: str, config: ClerkConfig, now: i64) -> Option<Vec<str>> {
+    let policy = jwt.Validation {
+        allowed_algorithms: jwt.AlgorithmSet.empty(),
+        now,
+        leeway: LEEWAY_SECONDS,
+        require_exp: false,
+    }
+    let payload = signed_payload(token, config, policy)?
+    let found = std.json.decode<Handshake>(payload) catch { _ => return .None }
+    .Some(found.handshake.clone())
+}
+
+/// Checks a session token's signature, expiry and origin.
+pub fn read_session(token: str, config: ClerkConfig, now: i64) -> Option<Viewer> {
+    let policy = jwt.Validation {
+        allowed_algorithms: jwt.AlgorithmSet.empty(),
+        now,
+        leeway: LEEWAY_SECONDS,
+        require_nbf: true,
+        require_sub: true,
+    }
+    let payload = signed_payload(token, config, policy)?
+    let claims = std.json.decode<SessionClaims>(payload) catch { _ => return .None }
+    if claims.azp is .Some(party) && party != config.origin { return .None }
+    if claims.sts is .Some(state) && state != "active" { return .None }
+    let circle: Option<str> = match claims.o {
+        .Some(org) => .Some(org.id.clone()),
+        .None => claims.org_id.clone(),
+    }
+    .Some(Viewer { clerk_id: claims.sub.clone(), circle, session: claims.sid.clone() ?? "" })
+}
+
+/// The parts of an access token the app reads. Clerk writes scopes as a list or as one string.
+@derive(std.Json)
+priv struct AccessClaims {
+    sub: str
+    client_id: str
+    scp: Option<Vec<str>> = .None
+    scope: Option<str> = .None
+}
+
+/// Checks an access token that carries its own signature: its type, expiry and audience. A session
+/// token is signed by the same key but is of another type, so it never passes.
+pub fn read_access(token: str, audience: str, config: ClerkConfig, now: i64) -> Option<Agent> {
+    let policy = jwt.Validation {
+        allowed_algorithms: jwt.AlgorithmSet.empty(),
+        now,
+        leeway: LEEWAY_SECONDS,
+        reject_future_iat: true,
+        required_typ: .Some("at+jwt"),
+        audience: .Some(audience.clone()),
+    }
+    let payload = signed_payload(token, config, policy)?
+    let claims = std.json.decode<AccessClaims>(payload) catch { _ => return .None }
+    // Clerk's machine tokens name a machine here, not a player.
+    if claims.sub.len() == 0 || claims.sub.starts_with("mch_") || claims.client_id.len() == 0 { return .None }
+    let scopes: Vec<str> = if claims.scp is .Some(list) { list.clone() } else { [s.clone() for s in (claims.scope.clone() ?? "").split(" ")] }
+    .Some(Agent { clerk_id: claims.sub.clone(), scopes })
+}
+
+@derive(std.Json)
+priv struct TokenAsk { access_token: str }
+
+@derive(std.Json)
+priv struct TokenAnswer {
+    client_id: str
+    subject: str
+    scopes: Vec<str> = []
+    revoked: bool = false
+    expired: bool = false
+    aud: Option<Vec<str>> = .None
+}
+
+@derive(std.Json)
+priv struct MembershipPage { data: Vec<Membership>, total_count: u64 }
+
+@derive(std.Json)
+priv struct Membership { organization: Organization }
+
+@derive(std.Json)
+priv struct Organization { id: str, name: str }
+
+@derive(std.Json)
+priv struct InvitationPage { data: Vec<InvitationJson> }
+
+@derive(std.Json)
+priv struct InvitationJson { id: str, public_organization_data: Option<Organization> = .None }
+
+@derive(std.Json)
+priv struct NewCircle { name: str, created_by: str }
+
+@derive(std.Json)
+priv struct MemberPage { data: Vec<Member>, total_count: u64 }
+
+@derive(std.Json)
+priv struct Member { public_user_data: MemberUser }
+
+@derive(std.Json)
+priv struct MemberUser { user_id: str }
+
+priv const MEMBERS_PER_PAGE: u64 = 100
+
+/// Clerk: tokens are checked here with its public key, members are asked for over its API.
+pub layer Accounts.Clerk(move config: ClerkConfig): Accounts needs { http.Client, std.sys.Clock } {
+    fn viewer(token: str) -> Option<Viewer> {
+        read_session(token, config, std.sys.Clock.wall().ns / 1_000_000_000)
+    }
+
+    fn members(circle: str) -> Vec<str> fails { AccountsUnavailable } {
+        let out: Vec<str> = []
+        let id = ""
+        std.url.encode_component(mut id, circle)
+        loop {
+            let found = try {
+                let url = "https://api.clerk.com/v1/organizations/$id/memberships?limit=$MEMBERS_PER_PAGE&offset=${out.len()}"
+                let req = http.ClientRequest.get(url).with_bearer(config.secret_key)?
+                http.Client.execute(req)?.filter_status_ok()?.json<MemberPage>()?
+            } catch { _ => fail AccountsUnavailable {} }
+            for m in found.data { out.push(m.public_user_data.user_id.clone()) }
+            if found.data.len() == 0 || out.len() >= found.total_count { break }
+        }
+        out
+    }
+
+    fn profile(clerk_id: str) -> Profile fails { AccountsUnavailable } {
+        let user = try {
+            let req = http.ClientRequest.get(user_url(clerk_id)).with_bearer(config.secret_key)?
+            http.Client.execute(req)?.filter_status_ok()?.json<ClerkUser>()?
+        } catch { _ => fail AccountsUnavailable {} }
+        user.profile() ?? fail AccountsUnavailable {}
+    }
+
+    fn remove(clerk_id: str) fails { AccountsUnavailable } {
+        let status = try {
+            let req = http.ClientRequest.new(.Delete, user_url(clerk_id)).with_bearer(config.secret_key)?
+            http.Client.execute(req)?.status
+        } catch { _ => fail AccountsUnavailable {} }
+        if status != 200 && status != 404 { fail AccountsUnavailable {} }
+    }
+
+    fn renewed(token: str, nonce: str) -> Vec<str> fails { AccountsUnavailable } {
+        if nonce.len() == 0 {
+            return read_handshake(token, config, std.sys.Clock.wall().ns / 1_000_000_000) ?? fail AccountsUnavailable {}
+        }
+        let url = ""
+        std.url.push_with_query(mut url, "https://api.clerk.com/v1/clients/handshake_payload", "nonce", nonce)
+        let found = try {
+            let req = http.ClientRequest.get(url).with_bearer(config.secret_key)?
+            http.Client.execute(req)?.filter_status_ok()?.json<Directives>()?
+        } catch { _ => fail AccountsUnavailable {} }
+        found.directives.clone()
+    }
+
+    fn end(session: str) fails { AccountsUnavailable } {
+        let url = "https://api.clerk.com/v1/sessions/"
+        std.url.encode_component(mut url, session)
+        url.push("/revoke")
+        try {
+            let req = http.ClientRequest.new(.Post, url).with_bearer(config.secret_key)?
+            let _ = http.Client.execute(req)?.filter_status_ok()?
+        } catch { _ => fail AccountsUnavailable {} }
+    }
+
+    fn agent(token: str, audience: str) -> Option<Agent> fails { AccountsUnavailable } {
+        if token.contains(".") { return read_access(token, audience, config, std.sys.Clock.wall().ns / 1_000_000_000) }
+        let answer = try {
+            let req = http.ClientRequest.post("https://api.clerk.com/v1/oauth_applications/access_tokens/verify")
+                .with_json_body(std.json.encode(TokenAsk { access_token: token.clone() })).with_bearer(config.secret_key)?
+            http.Client.execute(req)?
+        } catch { _ => fail AccountsUnavailable {} }
+        // Clerk refusing the token is an answer. Clerk refusing this app, or failing, is not.
+        if answer.status == 401 || answer.status == 429 || answer.status >= 500 { fail AccountsUnavailable {} }
+        if answer.status != 200 { return .None }
+        let found = answer.json<TokenAnswer>() catch { _ => fail AccountsUnavailable {} }
+        let meant = found.aud is .Some(list) && list.contains(audience)
+        if found.revoked || found.expired || !meant { return .None }
+        if found.subject.len() == 0 || found.client_id.len() == 0 { return .None }
+        .Some(Agent { clerk_id: found.subject.clone(), scopes: found.scopes.clone() })
+    }
+
+    fn circles(clerk_id: str) -> Vec<CircleName> fails { AccountsUnavailable } {
+        let out: Vec<CircleName> = []
+        loop {
+            let found = try {
+                let url = "${user_url(clerk_id)}/organization_memberships?limit=$MEMBERS_PER_PAGE&offset=${out.len()}"
+                let req = http.ClientRequest.get(url).with_bearer(config.secret_key)?
+                http.Client.execute(req)?.filter_status_ok()?.json<MembershipPage>()?
+            } catch { _ => fail AccountsUnavailable {} }
+            for m in found.data {
+                let name = m.organization.name.trim()
+                out.push(CircleName { id: m.organization.id.clone(), name: if name.len() > 0 { name } else { "Circle" } })
+            }
+            if found.data.len() == 0 || out.len() >= found.total_count { break }
+        }
+        out
+    }
+
+    fn invitations(clerk_id: str) -> Vec<Invitation> fails { AccountsUnavailable } {
+        let found = try {
+            let req = http.ClientRequest.get("${user_url(clerk_id)}/organization_invitations?status=pending&limit=$MEMBERS_PER_PAGE").with_bearer(config.secret_key)?
+            http.Client.execute(req)?.filter_status_ok()?.json<InvitationPage>()?
+        } catch { _ => fail AccountsUnavailable {} }
+        let out: Vec<Invitation> = []
+        for i in found.data {
+            if i.public_organization_data is .Some(o) { out.push(Invitation { id: i.id.clone(), circle: CircleName { id: o.id.clone(), name: o.name.clone() } }) }
+        }
+        out
+    }
+
+    fn start_circle(clerk_id: str, name: str) -> str fails { AccountsUnavailable } {
+        let made = try {
+            let req = http.ClientRequest.post("https://api.clerk.com/v1/organizations")
+                .with_json_body(std.json.encode(NewCircle { name: name.clone(), created_by: clerk_id.clone() })).with_bearer(config.secret_key)?
+            http.Client.execute(req)?.filter_status_ok()?.json<Organization>()?
+        } catch { _ => fail AccountsUnavailable {} }
+        made.id.clone()
+    }
+
+    fn sign_in_server(host: str) -> str fails { AccountsUnavailable } {
+        let found = try {
+            let req = http.ClientRequest.get("https://$host/.well-known/oauth-authorization-server").with_timeout(http.ClientTimeout { total_ms: 5_000 })
+            http.Client.execute(req)?.filter_status_ok()?.json<std.json.Value>()?
+        } catch { _ => fail AccountsUnavailable {} }
+        found.encode()
+    }
+}
+
+@derive(std.Json)
+priv struct Directives { directives: Vec<str> }
+
+/// A user's address in Clerk's API.
+priv fn user_url(clerk_id: str) -> str {
+    let url = "https://api.clerk.com/v1/users/"
+    std.url.encode_component(mut url, clerk_id)
+    url
+}
+
+/// Development only: the token is `<clerk id>` or `<clerk id>:<circle>`, unsigned, and every
+/// player in the database is a member of every Circle. `main` refuses it off loopback.
+pub layer Accounts.Local: Accounts needs { sql.Db } {
+    fn viewer(token: str) -> Option<Viewer> {
+        if token.len() == 0 { return .None }
+        let pair = token.split_once(":") catch { std.NotFound {} => return .Some(Viewer { clerk_id: token.clone() }) }
+        .Some(Viewer { clerk_id: pair.before, circle: .Some(pair.after) })
+    }
+
+    fn members(_circle: str) -> Vec<str> fails { AccountsUnavailable } {
+        let ids = sql"""
+            SELECT clerk_user_id AS id FROM "User" WHERE deactivated_at IS NULL ORDER BY username LIMIT 50
+            """.query_as<IdRow>() catch { _ => fail AccountsUnavailable {} }
+        [r.id.clone() for r in ids]
+    }
+
+    fn profile(clerk_id: str) -> Profile fails { AccountsUnavailable } {
+        Profile { clerk_id: clerk_id.clone(), email: "$clerk_id@local.invalid", username: .Some(clerk_id.clone()) }
+    }
+
+    fn remove(_clerk_id: str) fails { AccountsUnavailable } {}
+    fn renewed(_token: str, _nonce: str) -> Vec<str> fails { AccountsUnavailable } { fail AccountsUnavailable {} }
+    fn end(_session: str) fails { AccountsUnavailable } {}
+    fn agent(token: str, _audience: str) -> Option<Agent> fails { AccountsUnavailable } {
+        .Some(Agent { clerk_id: token.clone(), scopes: ["profile"] })
+    }
+
+    /// The Circles the player has sat down in, since nothing else says which are theirs.
+    fn circles(clerk_id: str) -> Vec<CircleName> fails { AccountsUnavailable } {
+        let ids = sql"""
+            SELECT DISTINCT g.organization_id AS id FROM "Game" g JOIN "GamePlayers" p ON p."gameId" = g.id JOIN "User" u ON u.id = p."userId"
+            WHERE u.clerk_user_id = $clerk_id AND g.kind = 'CIRCLE' AND g.organization_id IS NOT NULL ORDER BY 1
+            """.query_as<IdRow>() catch { _ => fail AccountsUnavailable {} }
+        [CircleName { id: r.id.clone(), name: r.id.clone() } for r in ids]
+    }
+
+    fn invitations(_clerk_id: str) -> Vec<Invitation> fails { AccountsUnavailable } { [] }
+    /// The name is the id, and the Circle lasts from its first game.
+    fn start_circle(_clerk_id: str, name: str) -> str fails { AccountsUnavailable } {
+        let id = "org_"
+        for c in std.text.lower(name).chars() {
+            if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { std.text.push_char(mut id, c) }
+        }
+        id
+    }
+
+    fn sign_in_server(_host: str) -> str fails { AccountsUnavailable } { fail AccountsUnavailable {} }
+}
+
+@derive(sql.Row)
+priv struct IdRow { id: str }

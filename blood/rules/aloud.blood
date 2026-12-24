@@ -1,0 +1,62 @@
+/// Badges and years in sentences to read aloud.
+namespace rules
+
+/// How far a milestone has got: the tier reached, and the next one with its target, if any.
+pub fn Progress.next_tier(p: Progress) -> Option<(str, i64)> {
+    let (levels, _) = p.badge.levels()
+    if p.tiers.len() >= levels.len() { return .None }
+    .Some((tier_name(p.tiers.len() + 1), levels[p.tiers.len()]))
+}
+
+pub fn badges_aloud(progress: [Progress]) -> Vec<str> {
+    let earned: u64 = 0
+    let closest: Option<(i64, str)> = .None
+    let locked: Vec<str> = []
+    for p in progress {
+        let text = p.badge.text()
+        if p.count > 0 { earned += 1 }
+        if p.next_tier() is .Some((tier, target)) {
+            let left = target - p.total
+            let (one, many) = match p.badge { .Winner => ("win", "wins"), .Blitzer => ("blitz", "blitzes"), _ => ("finished game", "finished games") }
+            if closest is .Some((least, _)) && least <= left { continue }
+            closest = .Some((left, "Closest next step: $left more ${if left == 1 { one } else { many }} for ${std.text.lower(tier)} ${text.name}."))
+        } else if p.count == 0 {
+            locked.push("${text.name} (${std.text.lower(text.hint)})")
+        }
+    }
+    let out: Vec<str> = ["You have $earned of ${progress.len()} badges."]
+    if closest is .Some((_, line)) { out.push(line.clone()) }
+    if locked.len() > 0 { out.push("Still to earn: ${std.text.join(locked, "; ")}.") }
+    out
+}
+
+priv fn moments_aloud(mut out: Vec<str>, moments: [YearMoment]) {
+    let named: Vec<str> = ["${m.count} ${m.name}" for m in moments]
+    if named.len() > 0 { out.push("Moments: ${std.text.join(named, ", ")}.") }
+}
+
+pub fn PlayerYear.tell(y: PlayerYear, year: i64, month_name: (str) -> str) -> Vec<str> {
+    if y.games == 0 { return ["You didn't finish a game in $year."] }
+    let out: Vec<str> = ["In $year you finished ${plural(y.games.to_i64(), "game")} and won ${y.wins}, with ${plural(y.blitzes, "blitz")} along the way."]
+    if y.busiest_month is .Some((month, n)) { out.push("Your busiest month was ${month_name(month)}, with ${plural(n.to_i64(), "game")}.") }
+    if y.best_round is .Some(best) { out.push("Best round of the year: ${best.value}.") }
+    if y.win_streak >= 2 { out.push("Longest win streak: ${y.win_streak}.") }
+    if y.rival is .Some(r) {
+        out.push("You played ${r.name} most, ${plural(r.games.to_i64(), "game")}: you finished ahead ${plural(r.ahead.to_i64(), "time")}, behind ${r.behind}.")
+    }
+    moments_aloud(mut out, y.moments)
+    let badges: Vec<str> = [b.badge.text().name.clone() for b in y.badges]
+    if badges.len() > 0 { out.push("Badges this year: ${std.text.join(badges, ", ")}.") }
+    out
+}
+
+pub fn CircleYear.tell(y: CircleYear, year: i64, circle: str) -> Vec<str> {
+    if y.games == 0 { return ["$circle didn't finish a game in $year."] }
+    let out: Vec<str> = ["$circle finished ${plural(y.games.to_i64(), "game")} in $year: ${plural(y.rounds.to_i64(), "round")} and ${plural(y.blitzes, "blitz")}."]
+    if y.players.len() > 0 && y.players[0].wins > 0 { out.push("${y.players[0].name} won the most: ${plural(y.players[0].wins.to_i64(), "game")}.") }
+    if y.best_round is .Some(best) { out.push("Best round: ${best.player} with ${best.value}.") }
+    if y.closest is .Some(c) { out.push("Closest finish: ${c.player} ${if c.value == 0 { "on a tiebreak" } else { "by ${plural(c.value, "point")}" }}.") }
+    if y.longest is .Some(l) { out.push("Longest game: ${plural(l.value, "round")}.") }
+    moments_aloud(mut out, y.moments)
+    out
+}

@@ -1,0 +1,130 @@
+/// One player against another, over the finished games they both sat in.
+namespace rules
+
+/// Someone the player has finished games with, by their latest name.
+pub struct Met { pub id: str, pub name: str, pub games: u64 }
+
+pub struct Meeting { pub game: str, pub day: str, pub mine: i64, pub theirs: i64 }
+
+pub struct Meetings {
+    pub name: str
+    /// Newest first.
+    pub games: Vec<Meeting>
+    /// Games each finished with more points than the other, whoever won.
+    pub ahead: u64
+    pub behind: u64
+    pub my_wins: u64
+    pub their_wins: u64
+    pub average: f64
+    /// Whether I finished ahead in the latest games, and how many in a row.
+    pub run: Option<(bool, u64)>
+    /// Positions in `games`. The first game to set one keeps it.
+    pub my_best: Option<u64>
+    pub their_best: Option<u64>
+}
+
+/// Everyone the player has finished a game with, most games first. `games` run oldest to newest.
+pub fn opponents(games: [Finished], player: str) -> Vec<Met> {
+    let out: Vec<Met> = []
+    for g in games {
+        if g.seat(player) is .None { continue }
+        for p in g.players {
+            if p.id == player { continue }
+            let at: u64 = 0
+            while at < out.len() && out[at].id != p.id { at += 1 }
+            if at == out.len() { out.push(Met { id: p.id.clone(), name: "", games: 0 }) }
+            out[at].name = p.name.clone()
+            out[at].games += 1
+        }
+    }
+    out.sort_by { a, b => if a.games != b.games { b.games.cmp(a.games) } else { a.name.cmp(b.name) } }
+    out
+}
+
+/// A name as people say it: lower case, without accents.
+priv fn spoken(name: str) -> str {
+    let s = std.text.lower(name.trim())
+    for (marked, bare) in [("à á â ã ä å", "a"), ("ç", "c"), ("è é ê ë", "e"), ("ì í î ï", "i"), ("ñ", "n"), ("ò ó ô õ ö", "o"), ("ù ú û ü", "u"), ("ý ÿ", "y")] {
+        for c in marked.split(" ") { s = s.replace(c, bare) }
+    }
+    s
+}
+
+/// The people a name could mean. An exact match wins, then the start of any word, then any part.
+pub fn who_is(met: [Met], said: str) -> Vec<u64> {
+    let want = spoken(said)
+    if want.len() == 0 { return [] }
+    for how in 0..3 {
+        let found: Vec<u64> = []
+        for i in 0..met.len() {
+            let name = spoken(met[i].name)
+            let hit = match how {
+                0 => name == want,
+                1 => name.starts_with(want) || name.contains(" $want"),
+                _ => name.contains(want),
+            }
+            if hit { found.push(i) }
+        }
+        if found.len() > 0 { return found }
+    }
+    []
+}
+
+pub fn meetings(games: [Finished], player: str, other: Met) -> Meetings {
+    let out = Meetings {
+        name: other.name.clone(), games: [], ahead: 0, behind: 0, my_wins: 0, their_wins: 0, average: 0.0,
+        run: .None, my_best: .None, their_best: .None,
+    }
+    let sum: i64 = 0
+    let going = true
+    let (best, worst): (i64, i64) = (0, 0)
+    for back in 0..games.len() {
+        let g = games[games.len() - 1 - back]
+        let .Some(me) = g.seat(player) else { continue }
+        let .Some(them) = g.seat(other.id) else { continue }
+        let sums = totals(g.players.len(), g.rounds)
+        let margin = sums[me] - sums[them]
+        let at = out.games.len()
+        out.games.push(Meeting { game: g.id.clone(), day: g.day.clone(), mine: sums[me], theirs: sums[them] })
+        sum += margin
+        if margin > 0 { out.ahead += 1 }
+        if margin < 0 { out.behind += 1 }
+        if g.winner == .Some(me) { out.my_wins += 1 }
+        if g.winner == .Some(them) { out.their_wins += 1 }
+        if margin > 0 && margin >= best {
+            best = margin
+            out.my_best = .Some(at)
+        }
+        if margin < 0 && margin <= worst {
+            worst = margin
+            out.their_best = .Some(at)
+        }
+        if margin == 0 || out.run is .Some((mine, _)) && mine != margin > 0 { going = false }
+        if going { out.run = .Some((margin > 0, at + 1)) }
+    }
+    if out.games.len() > 0 { out.average = round1(sum.to_f64() / out.games.len().to_f64()) }
+    out
+}
+
+pub fn Meetings.tell(m: Meetings) -> Vec<str> {
+    let name = m.name.clone()
+    let n = m.games.len()
+    if n == 0 { return ["You haven't finished a game with $name yet."] }
+    let lead = if m.ahead > m.behind {
+        "You lead ${m.ahead} to ${m.behind}"
+    } else if m.ahead < m.behind {
+        "$name leads ${m.behind} to ${m.ahead}"
+    } else {
+        "It's level at ${m.ahead} each"
+    }
+    let out: Vec<str> = ["$lead: that's who finished with more points across ${plural(n.to_i64(), "game")} together."]
+    if m.my_wins + m.their_wins > 0 { out.push("Outright wins: you ${m.my_wins}, $name ${m.their_wins}.") }
+    if m.average > 0.0 { out.push("You finish ${decimal(m.average)} points ahead on average.") }
+    if m.average < 0.0 { out.push("$name finishes ${decimal(-m.average)} points ahead on average.") }
+    if m.run is .Some((mine, length)) && length >= 2 {
+        out.push(if mine { "You've finished ahead the last $length times." } else { "$name has finished ahead the last $length times." })
+    }
+    let last = m.games[0]
+    out.push(if last.mine == last.theirs { "Last time you tied on ${last.mine}." } else { "Last time: you ${last.mine}, $name ${last.theirs}." })
+    out
+}

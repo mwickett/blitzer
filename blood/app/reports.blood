@@ -1,0 +1,303 @@
+/// What the site tells PostHog and Sentry about its use and its failures. Names, emails, typed text
+/// and join links never go in, and nothing here can hold up or undo what a player did.
+namespace app
+
+/// One property of an event.
+pub enum Fact { Text(str), Number(i64), Flag(bool), Seconds(f64) }
+
+pub enum Note {
+    /// Something a player did. `facts` is a JSON object. `id` and `at` are set only when the same
+    /// event may be sent twice, so PostHog keeps one.
+    Event { who: str, name: str, facts: str, id: str, at: str }
+    Fault { fault: Fault }
+}
+
+/// Something that went wrong, here or in a browser.
+@derive(std.Json)
+pub struct Fault {
+    pub kind: str
+    pub message: str = ""
+    /// The route's pattern or the page's scrubbed path.
+    pub place: str
+    pub method: str = ""
+    pub frames: Vec<Frame> = []
+    pub browser: bool = false
+}
+
+@derive(std.Json)
+pub struct Frame { pub function: str = "", pub filename: str = "", pub lineno: i64 = 0, pub colno: i64 = 0 }
+
+pub shareable service Reports {
+    /// Takes the note and returns at once.
+    fn send(note: Note);
+}
+
+pub layer Reports.Off: Reports { fn send(_note: Note) {} }
+
+/// Hands notes to whoever is running `report_all` on the same channel. When it is full they are
+/// lost, which is better than slowing a page down.
+pub layer Reports.Queue(waiting: std.sync.Channel<Note>): Reports {
+    fn send(note: Note) { let _ = waiting.try_send(note.clone()) }
+}
+
+pub const NOTES_WAITING: u64 = 2_000
+
+pub fn report(who: str, name: str, facts: [(str, Fact)]) needs { Reports } {
+    Reports.send(.Event { who: who.clone(), name: name.clone(), facts: facts_json(facts), id: "", at: "" })
+}
+
+/// A failed request or follow-up. `what` is an error's name, which holds no data.
+pub fn report_fault(place: str, method: str, what: str) needs { Reports } {
+    Reports.send(.Fault { fault: Fault { kind: what.clone(), message: "$method $place".trim(), place: place.clone(), method: method.clone() } })
+}
+
+pub fn facts_json(facts: [(str, Fact)]) -> str {
+    let parts: Vec<str> = []
+    for (name, fact) in facts {
+        let value = match fact { .Text(s) => quoted(s), .Number(n) => "$n", .Flag(on) => "$on", .Seconds(s) => std.text.fmt_f64_fixed(s, 3) }
+        parts.push("${quoted(name)}:$value")
+    }
+    "{${std.text.join(parts, ",")}}"
+}
+
+/// The same id every time for the same key, in the shape of a name-based UUID.
+pub fn stable_id(key: str) -> str {
+    let hex = ""
+    std.enc.push_hex(mut hex, std.crypto.sha256(std.bytes.of_str(key)), 16)
+    let variant = match hex.byte(16) { '0' | '4' | '8' | 'c' => "8", '1' | '5' | '9' | 'd' => "9", '2' | '6' | 'a' | 'e' => "a", _ => "b" }
+    "${hex[0..8]}-${hex[8..12]}-5${hex[13..16]}-$variant${hex[17..20]}-${hex[20..32]}"
+}
+
+/// Text without join tokens or the query of any address in it.
+pub fn scrub(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        let joining = text[i..text.len()].starts_with("/join/")
+        if !joining && c != '?' && c != '#' {
+            i += 1
+            continue
+        }
+        out.push(text[from..i])
+        if joining {
+            out.push("/join/[token]")
+            i += 6
+        }
+        while i < text.len() && !ends_address(text.byte(i)) && !(joining && text.byte(i) == '/') { i += 1 }
+        from = i
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+priv fn ends_address(c: u8) -> bool { c <= ' ' || c == '"' || c == '\'' || c == '\\' || c == ')' || c == '<' }
+
+/// At most `most` characters of it.
+priv fn short(text: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in text.chars() {
+        if n == most { break }
+        std.text.push_char(mut out, c)
+        n += 1
+    }
+    out
+}
+
+// What browsers send
+
+@derive(std.Json)
+priv struct SeenJson {
+    /// A random id for someone who isn't signed in, or one last time after they sign in.
+    visitor: str = ""
+    visit: str = ""
+    name: str = ""
+    path: str = ""
+    from: str = ""
+    device: str = ""
+    facts: SeenFacts = SeenFacts {}
+    fault: Option<Fault> = .None
+}
+
+/// The properties a page may add to an event.
+@derive(std.Json)
+priv struct SeenFacts {
+    section: Option<str> = .None
+    destination: Option<str> = .None
+    printable: Option<str> = .None
+    scope: Option<str> = .None
+    method: Option<str> = .None
+    player_count: Option<i64> = .None
+    round_number: Option<i64> = .None
+}
+
+/// The events a browser may send.
+priv const SEEN_EVENTS: [str; 9] = ["$$pageview", "$$pageleave", "marketing_cta_clicked", "printable_print_clicked", "score_calculator_used", "scoring_enter_next_round", "game_result_shared", "year_in_blitz_shared", "game_over_guest_invite"]
+
+/// Passes on what a page reported, as the signed-in player or an anonymous visitor. Gives whether
+/// it was something a page sends.
+pub fn page_report(site: Site, viewer: Option<Viewer>, body: str) -> bool needs { Reports } {
+    let said = std.json.decode<SeenJson>(body) catch { _ => return false }
+    let path = short(scrub(said.path), 200)
+    if !path.starts_with("/") { return false }
+    if said.fault is .Some(f) {
+        let frames: Vec<Frame> = []
+        for frame in f.frames {
+            if frames.len() < 30 { frames.push(Frame { function: short(scrub(frame.function), 100), filename: short(scrub(frame.filename), 200), lineno: frame.lineno, colno: frame.colno }) }
+        }
+        Reports.send(.Fault { fault: Fault { kind: short(f.kind, 60), message: short(scrub(f.message), 300), place: path, frames, browser: true } })
+        return true
+    }
+    if !SEEN_EVENTS.to_vec().contains(said.name) { return false }
+    let visitor = if is_uuid(said.visitor) { said.visitor.clone() } else { "" }
+    let who = if viewer is .Some(v) { v.clerk_id.clone() } else { visitor.clone() }
+    if who.len() == 0 { return false }
+    // Ties what they did before signing in to their account.
+    if viewer is .Some(_) && visitor.len() > 0 { report(who, "$$identify", [("$$anon_distinct_id", .Text(visitor))]) }
+    let facts: Vec<(str, Fact)> = [("$$current_url", .Text("${site.origin}$path")), ("$$pathname", .Text(path.clone())), ("$$lib", .Text("blitzer-web"))]
+    if is_uuid(said.visit) { facts.push(("$$session_id", .Text(said.visit.clone()))) }
+    let f = said.facts
+    for (name, text) in [("$$referring_domain", Option.Some(said.from.clone())), ("$$device_type", Option.Some(said.device.clone())), ("section", f.section.clone()), ("destination", f.destination.clone()), ("printable", f.printable.clone()), ("scope", f.scope.clone()), ("method", f.method.clone())] {
+        if text is .Some(t) && t.len() > 0 { facts.push((name.clone(), .Text(short(scrub(t), 100)))) }
+    }
+    for (name, number) in [("player_count", f.player_count), ("round_number", f.round_number)] {
+        if number is .Some(n) { facts.push((name.clone(), .Number(n))) }
+    }
+    report(who, said.name, facts)
+    true
+}
+
+priv fn is_uuid(raw: str) -> bool {
+    if raw.len() != 36 { return false }
+    for i in 0..36 {
+        let c = raw.byte(i)
+        let dash = i == 8 || i == 13 || i == 18 || i == 23
+        if dash != (c == '-') { return false }
+        if !dash && !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    true
+}
+
+// Delivery
+
+/// Where notes go. An empty key or address turns that service off.
+pub struct ReportsConfig {
+    /// PostHog's public project key.
+    pub posthog_key: str = ""
+    pub posthog_url: str = ""
+    pub sentry: Option<SentrySite> = .None
+    /// `production`, `preview` or `development`. All three share one project.
+    pub environment: str = "development"
+    pub release: str = ""
+}
+
+pub struct SentrySite { pub key: str, pub address: str }
+
+/// Reads a DSN: `https://<key>@<host>/<project>`.
+pub fn sentry_site(dsn: str) -> Option<SentrySite> {
+    let parts: Vec<str> = [p.clone() for p in dsn.split("/")]
+    if parts.len() != 4 || !parts[0].starts_with("http") || parts[3].len() == 0 { return .None }
+    let ends: Vec<str> = [p.clone() for p in parts[2].split("@")]
+    if ends.len() != 2 || ends[0].len() == 0 || ends[1].len() == 0 { return .None }
+    Option.Some(SentrySite { key: ends[0].clone(), address: "${parts[0]}//${ends[1]}/api/${parts[3]}/envelope/" })
+}
+
+@derive(std.Json)
+priv struct SentryEvent {
+    event_id: str
+    timestamp: f64
+    platform: str
+    level: str = "error"
+    environment: str
+    release: str
+    transaction: str
+    tags: SentryTags
+    exception: SentryValues
+}
+@derive(std.Json)
+priv struct SentryTags { method: str, source: str }
+@derive(std.Json)
+priv struct SentryValues { values: Vec<SentryError> }
+@derive(std.Json)
+priv struct SentryError { @std.Json(rename: "type") kind: str, value: str, @std.Json(omit_empty: true) stacktrace: Option<SentryStack> }
+@derive(std.Json)
+priv struct SentryStack { frames: Vec<Frame> }
+
+/// Sends notes as they arrive until the channel closes. Whatever gathers during one delivery goes
+/// out together in the next.
+pub fn report_all(waiting: std.sync.Channel<Note>, config: ReportsConfig) needs { http.Client, std.sys.Clock, std.sys.Stdio } {
+    let faults: i64 = 0
+    loop {
+        let batch: Vec<Note> = [waiting.recv() catch { _ => return }]
+        let _ = waiting.drain(mut batch)
+        let events: Vec<str> = []
+        for note in batch {
+            match note {
+                .Event { who, name, facts, id, at } => events.push(event_json(config, who, name, facts, id, at)),
+                .Fault { fault } => {
+                    faults += 1
+                    events.push(event_json(config, "blitzer-server", "$$exception", fault_facts(fault), "", ""))
+                    send_fault(config, fault, faults)
+                }
+            }
+        }
+        if config.posthog_key.len() == 0 { continue }
+        let body = "{\"api_key\":${quoted(config.posthog_key)},\"batch\":[${std.text.join(events, ",")}]}"
+        deliver_note("PostHog", http.ClientRequest.post("${config.posthog_url}/batch/").with_json_body(body))
+    }
+}
+
+priv fn event_json(config: ReportsConfig, who: str, name: str, facts: str, id: str, at: str) -> str {
+    // The server's own address would place everyone in one city.
+    let common = "\"environment\":${quoted(config.environment)},\"$$geoip_disable\":true"
+    let all = if facts.len() > 2 { "${facts[0..facts.len() - 1]},$common}" } else { "{$common}" }
+    let once = if id.len() > 0 { ",\"uuid\":${quoted(id)},\"timestamp\":${quoted(at)}" } else { "" }
+    "{\"event\":${quoted(name)},\"distinct_id\":${quoted(who)},\"properties\":$all$once}"
+}
+
+@derive(std.Json)
+priv struct ExceptionFacts {
+    @std.Json(rename: "$$exception_list") list: Vec<SentryError>
+    @std.Json(rename: "$$exception_level") level: str
+    @std.Json(rename: "$$process_person_profile") person: bool
+    @std.Json(rename: "errorSource") source: str
+    path: str
+    method: str
+}
+
+priv fn fault_error(f: Fault) -> SentryError {
+    SentryError { kind: f.kind.clone(), value: f.message.clone(), stacktrace: if f.frames.len() > 0 { .Some(SentryStack { frames: f.frames.clone() }) } else { .None } }
+}
+
+priv fn fault_facts(f: Fault) -> str {
+    std.json.encode(ExceptionFacts {
+        list: [SentryError { stacktrace: .None, ..fault_error(f) }], level: "error", person: false,
+        source: if f.browser { "browser" } else { "server" }, path: f.place.clone(), method: f.method.clone(),
+    })
+}
+
+priv fn send_fault(config: ReportsConfig, f: Fault, nth: i64) needs { http.Client, std.sys.Clock, std.sys.Stdio } {
+    let .Some(sentry) = config.sentry.clone() else { return }
+    let now = std.sys.Clock.wall().ns
+    let id = ""
+    std.enc.push_hex(mut id, std.crypto.sha256(std.bytes.of_str("$now $nth ${f.place}")), 16)
+    let event = std.json.encode(SentryEvent {
+        event_id: id.clone(), timestamp: now.to_f64() / 1e9, platform: if f.browser { "javascript" } else { "other" },
+        environment: config.environment.clone(), release: config.release.clone(), transaction: "${f.method} ${f.place}".trim(),
+        tags: SentryTags { method: f.method.clone(), source: if f.browser { "browser" } else { "server" } },
+        exception: SentryValues { values: [fault_error(f)] },
+    })
+    let envelope = "{\"event_id\":\"$id\"}\n{\"type\":\"event\"}\n$event\n"
+    let req = http.ClientRequest.post(sentry.address).with_bytes_body(std.bytes.of_str(envelope))
+        .with_header("content-type", "application/x-sentry-envelope")?
+        .with_header("x-sentry-auth", "Sentry sentry_version=7, sentry_client=blitzer/1, sentry_key=${sentry.key}") catch { _ => return }
+    deliver_note("Sentry", req)
+}
+
+/// One try. A report that can't be delivered is dropped, and only the log hears of it.
+priv fn deliver_note(place: str, move req: http.ClientRequest) needs { http.Client, std.sys.Stdio } {
+    let status = try { http.Client.execute((move req).with_timeout(http.ClientTimeout { connect_ms: 2_000, total_ms: 5_000 }))?.status } catch { _ => 0u16 }
+    if status < 200 || status >= 300 { std.sys.Stdio.eprintln("$place did not take a report (status $status)") }
+}

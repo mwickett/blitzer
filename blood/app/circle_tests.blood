@@ -1,0 +1,54 @@
+namespace app
+
+test "a Circle's page ranks players and keeps records from its own finished games" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
+            let game = seed_game("CIRCLE", 40)?
+            let me = "ana-$game"
+            // A Circle of its own, so other tests' games stay out of the standings.
+            let circle = "circle-$game"
+            let _ = sql"""
+                UPDATE "Game" SET organization_id = $circle WHERE id = $game
+                """.exec()?
+            let viewer: Option<Viewer> = .Some(Viewer { clerk_id: me.clone(), circle: .Some(circle.clone()) })
+            write_round(game, viewer, .New { number: 1 }, [.Cards { blitz: 5, played: 9 }, .Cards { blitz: 0, played: 14 }])?
+            assert circle_records(circle)?.len() == 0
+            write_round(game, viewer, .New { number: 2 }, [.Cards { blitz: 0, played: 40 }, .Cards { blitz: 3, played: 12 }])?
+            // -1 then +40 is 39, so a third round settles it.
+            write_round(game, viewer, .New { number: 3 }, [.Cards { blitz: 0, played: 10 }, .Cards { blitz: 4, played: 10 }])?
+
+            let table = circle_standings(circle)?
+            assert [s.name.clone() for s in table] == [me.clone(), "Ben"]
+            assert [table[0].wins, table[0].decided, table[0].points] == [1, 1, 49]
+            assert table[0].batting == "0.667" && table[1].guest
+            let records = circle_records(circle)?
+            assert [r.value for r in records] == [40, -1, 2, 15, 3, 3]
+            assert records[3].player == .Some(me.clone())
+            let pairs = head_to_head(circle)?
+            assert pairs.len() == 1 && pairs[0].a_wins + pairs[0].b_wins == 1
+            let shows = shown(send(.Get, "/circles", "$me:$circle", "none", ""))?
+            assert shows.contains("Biggest comeback") && shows.contains("100%")
+            assert !shown(send(.Get, "/circles", "$me:elsewhere", "none", ""))?.contains("Ben")
+        }
+    }
+}
+
+test "a new Circle opens, and other people's can't be" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
+            let game = seed_game("CIRCLE", 75)?
+            let me = "ana-$game"
+            assert send(.Get, "/circles", me, "none", "").header("location") == .Some("/circles/setup")
+            assert send(.Get, "/games/new", me, "none", "").header("location") == .Some("/pickup/new")
+            assert shown(send(.Get, "/circles/setup", me, "none", ""))?.contains("value=\"org_1\"")
+            assert send(.Post, "/circles/open", me, "same-origin", "circle=org_1").header("set-cookie") == .Some("__session=$me:org_1; Path=/; SameSite=Lax")
+            assert send(.Post, "/circles/open", me, "same-origin", "circle=org_2").status == 403
+            assert send(.Post, "/circles/setup", me, "same-origin", "name=+").status == 422
+            assert send(.Post, "/circles/setup", me, "same-origin", "name=Friday+night").headers.contains("org_fridaynight")
+        }
+    }
+}

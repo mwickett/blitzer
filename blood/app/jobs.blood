@@ -1,0 +1,48 @@
+/// Work that follows a request but must not hold it up, such as sending email. It is kept in
+/// memory: what is still waiting when the server stops is lost.
+namespace app
+
+@derive(Eq, Show)
+pub enum Job {
+    /// A game has just been won.
+    GameOver { game: str, winner: str }
+    /// Clerk says someone has signed up.
+    Welcome { clerk_id: str }
+}
+
+pub shareable service Jobs default Jobs.Off {
+    /// Takes the job on and returns at once.
+    fn add(job: Job);
+}
+
+pub layer Jobs.Off: Jobs { fn add(_job: Job) {} }
+
+/// How many jobs may wait. Past this they are dropped, so a stuck provider can't fill memory.
+pub const JOBS_WAITING: u64 = 1_000
+
+/// Hands jobs to whoever is running `work_through` on the same channel.
+pub layer Jobs.Queue(waiting: std.sync.Channel<Job>): Jobs needs { std.sys.Stdio } {
+    fn add(job: Job) {
+        if waiting.try_send(job.clone()) is .Err(_) { std.sys.Stdio.eprintln("A follow-up was dropped") }
+    }
+}
+
+/// Does each job as it arrives, one at a time, until the channel closes.
+pub fn work_through(waiting: std.sync.Channel<Job>, post: Post) needs { sql.Db, http.Client, Assistant, Reports, std.tasks.Tasks, std.sys.Stdio } {
+    loop {
+        let job = waiting.recv() catch { _ => return }
+        run_job(job, post) catch {
+            e => {
+                std.sys.Stdio.eprintln("A follow-up failed: $e")
+                report_fault("follow-up", "", "$e")
+            }
+        }
+    }
+}
+
+pub fn run_job(job: Job, post: Post) needs { sql.Db, http.Client, Assistant, Reports, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error } {
+    match job {
+        .GameOver { game, winner } => send_results(game, winner, post)?,
+        .Welcome { clerk_id } => send_welcome(clerk_id, post)?,
+    }
+}

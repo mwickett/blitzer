@@ -1,0 +1,97 @@
+/// How players look at the table: accent colours and the letters on their deck cards.
+namespace rules
+
+/// The printed Dutch Blitz face colours, then warm extras so all eight seats differ.
+pub fn accents() -> Vec<str> {
+    ["#356f9f", "#c44536", "#8f6a0a", "#2f7a45", "#b85320", "#9b4d5a", "#6b4f8f", "#4f4640"]
+}
+
+/// The four printed decks.
+pub fn decks() -> Vec<str> { ["plow", "pump", "bucket", "carriage"] }
+
+pub fn deck_name(deck: str) -> str {
+    if deck.len() == 0 { "" } else { "${std.text.upper(deck[0..1])}${deck[1..deck.len()]}" }
+}
+
+/// One colour a seat. The first seat to ask for a colour keeps it; everyone else gets the next
+/// free one, and the palette repeats only when it runs out.
+pub fn assign_colors(wanted: [Option<str>]) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in wanted {
+        let color = w.clone() ?? ""
+        out.push(if holds(out, color) { "" } else { color })
+    }
+    let palette = accents()
+    let free: Vec<str> = [c.clone() for c in palette if !holds(out, c)]
+    let next: u64 = 0
+    for seat in 0..out.len() {
+        if out[seat].len() > 0 { continue }
+        out[seat] = if next < free.len() { free[next].clone() } else { palette[next % palette.len()].clone() }
+        next += 1
+    }
+    out
+}
+
+priv fn holds(xs: [str], x: str) -> bool {
+    for y in xs {
+        if y == x { return true }
+    }
+    false
+}
+
+/// The letters on each player's card, unique in one game. A unique initial stands alone. Players
+/// who share one add their next word's initial ("Mike W") or a later letter ("Mi", "Ma"), and a
+/// number is the last resort.
+pub fn marks(names: [str]) -> Vec<str> {
+    let initials: Vec<str> = [initial(n) for n in names]
+    let out: Vec<str> = []
+    for i in 0..names.len() {
+        let shared: u64 = 0
+        for other in initials {
+            if other == initials[i] { shared += 1 }
+        }
+        if shared < 2 {
+            out.push(initials[i].clone())
+            continue
+        }
+        out.push(two_letters(names[i], initials[i], out))
+    }
+    out
+}
+
+priv fn initial(name: str) -> str {
+    let trimmed = name.trim()
+    for c in trimmed.chars() { return letter(std.text.upper_char(c)) }
+    ""
+}
+
+priv fn letter(c: std.text.Char) -> str {
+    let b = std.text.Builder.new()
+    b.push_char(c)
+    b.finish()
+}
+
+priv fn two_letters(name: str, first: str, taken: [str]) -> str {
+    let trimmed = name.trim()
+    let after_space = false
+    for c in trimmed.chars() {
+        let space = c == ' '
+        if after_space && !space {
+            let pick = "$first${letter(std.text.upper_char(c))}"
+            if std.text.is_alphabetic(c) && !holds(taken, pick) { return pick }
+            break
+        }
+        if space { after_space = true }
+    }
+    let past_first = false
+    for c in trimmed.chars() {
+        if past_first && std.text.is_alphabetic(c) {
+            let pick = "$first${letter(std.text.lower_char(c))}"
+            if !holds(taken, pick) { return pick }
+        }
+        past_first = true
+    }
+    let n: u64 = 1
+    while holds(taken, "$first$n") { n += 1 }
+    "$first$n"
+}

@@ -1,0 +1,183 @@
+/// A player's own numbers, across every Circle and pickup game.
+namespace app
+
+/// Rounds typed as totals have no blitz or card counts, so those figures skip them.
+@derive(sql.Row)
+pub struct Stats {
+    pub games: i64
+    pub wins: i64
+    /// Finished games that had a winner, which is what the win rate counts.
+    pub decided: i64
+    pub rounds: i64
+    /// Rounds entered as cards, the only ones that can count blitzes.
+    pub card_rounds: i64
+    pub blitzes: i64
+    pub cards_each: str
+    pub left_each: str
+    pub best_round: i64
+    pub worst_round: i64
+    pub best_run: i64
+    /// Games won in a row up to now, or lost when negative.
+    pub run: i64
+}
+
+@derive(sql.Row)
+pub struct RecentGame {
+    pub id: str
+    pub won: Option<bool>
+    pub score: i64
+    pub place: i64
+    pub players: i64
+}
+
+@derive(sql.Row)
+pub struct Rival {
+    pub id: str
+    pub name: str
+    pub color: Option<str>
+    pub games: i64
+    pub my_wins: i64
+    pub their_wins: i64
+}
+
+pub fn load_stats(clerk_id: str) -> Option<Stats> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"""
+        WITH me AS (SELECT id FROM "User" WHERE clerk_user_id = $clerk_id),
+        mine AS (
+            SELECT g.id, g.is_finished, g."winnerId", g."winnerId" = me.id AS won, COALESCE(g.ended_at, g.created_at) AS over_at
+            FROM me JOIN "GamePlayers" p ON p."userId" = me.id JOIN "Game" g ON g.id = p."gameId"
+            WHERE g.started_at IS NOT NULL
+        ),
+        decided AS (
+            SELECT won, row_number() OVER (ORDER BY over_at, id) AS n,
+                row_number() OVER (ORDER BY over_at, id) - row_number() OVER (PARTITION BY won ORDER BY over_at, id) AS run
+            FROM mine WHERE is_finished AND "winnerId" IS NOT NULL
+        ),
+        runs AS (SELECT won, count(*) AS len, max(n) AS last FROM decided GROUP BY won, run),
+        hands AS (
+            SELECT "blitzPileRemaining" AS blitz, "totalCardsPlayed" AS cards,
+                COALESCE(typed_score, "totalCardsPlayed" - 2 * "blitzPileRemaining") AS points
+            FROM "Score" WHERE "userId" = (SELECT id FROM me)
+        )
+        SELECT (SELECT count(*) FROM mine) AS games,
+            (SELECT count(*) FROM decided WHERE won) AS wins,
+            (SELECT count(*) FROM decided) AS decided,
+            count(*) AS rounds, count(blitz) AS card_rounds, count(*) FILTER (WHERE blitz = 0) AS blitzes,
+            COALESCE(round(avg(cards), 1), 0)::text AS cards_each, COALESCE(round(avg(blitz), 1), 0)::text AS left_each,
+            COALESCE(max(points), 0)::int8 AS best_round, COALESCE(min(points), 0)::int8 AS worst_round,
+            COALESCE((SELECT max(len) FROM runs WHERE won), 0) AS best_run,
+            COALESCE((SELECT CASE WHEN won THEN len ELSE -len END FROM runs ORDER BY last DESC LIMIT 1), 0) AS run
+        FROM hands
+        """.query_as<Stats>()?
+    (try rows.pop()).ok()
+}
+
+/// The latest finished games, newest first, with where the player came.
+pub fn recent_games(clerk_id: str) -> Vec<RecentGame> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        WITH me AS (SELECT id FROM "User" WHERE clerk_user_id = $clerk_id),
+        recent AS (
+            SELECT g.id, g."winnerId", COALESCE(g.ended_at, g.created_at) AS over_at
+            FROM me JOIN "GamePlayers" p ON p."userId" = me.id JOIN "Game" g ON g.id = p."gameId"
+            WHERE g.started_at IS NOT NULL AND g.is_finished
+            ORDER BY over_at DESC, g.id DESC LIMIT 10
+        ),
+        totals AS (
+            SELECT recent.id, recent."winnerId", recent.over_at, p."userId" AS player,
+                COALESCE(sum(COALESCE(s.typed_score, s."totalCardsPlayed" - 2 * s."blitzPileRemaining")), 0)::int8 AS score
+            FROM recent JOIN "GamePlayers" p ON p."gameId" = recent.id
+            LEFT JOIN "Round" r ON r."gameId" = recent.id
+            LEFT JOIN "Score" s ON s."roundId" = r.id AND (s."userId" = p."userId" OR s."guestId" = p."guestId")
+            GROUP BY recent.id, recent."winnerId", recent.over_at, p.id, p."userId"
+        ),
+        placed AS (
+            SELECT *, rank() OVER (PARTITION BY id ORDER BY score DESC) AS place, count(*) OVER (PARTITION BY id) AS players FROM totals
+        )
+        SELECT placed.id, "winnerId" = me.id AS won, score, place, players
+        FROM placed JOIN me ON placed.player = me.id ORDER BY over_at DESC, placed.id DESC
+        """.query_as<RecentGame>()?
+}
+
+/// The people the player has finished the most games with.
+pub fn rivals(clerk_id: str, limit: i64) -> Vec<Rival> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        WITH me AS (SELECT id FROM "User" WHERE clerk_user_id = $clerk_id)
+        SELECT COALESCE(o."userId", o."guestId") AS id, COALESCE(max(u.username), max(gu.name), 'Unknown player') AS name, max(u.accent_color) AS color, count(*) AS games,
+            count(*) FILTER (WHERE g."winnerId" = me.id) AS my_wins,
+            count(*) FILTER (WHERE g."winnerId" = COALESCE(o."userId", o."guestId")) AS their_wins
+        FROM me JOIN "GamePlayers" p ON p."userId" = me.id JOIN "Game" g ON g.id = p."gameId"
+        JOIN "GamePlayers" o ON o."gameId" = g.id AND o.id <> p.id
+        LEFT JOIN "User" u ON u.id = o."userId" LEFT JOIN "GuestUser" gu ON gu.id = o."guestId"
+        WHERE g.started_at IS NOT NULL AND g.is_finished AND g."winnerId" IS NOT NULL AND COALESCE(o."userId", o."guestId") IS NOT NULL
+        GROUP BY COALESCE(o."userId", o."guestId") ORDER BY count(*) DESC, COALESCE(o."userId", o."guestId") LIMIT $limit
+        """.query_as<Rival>()?
+}
+
+/// `part` of `whole` as a rounded percentage.
+pub fn percent(part: i64, whole: i64) -> str {
+    if whole == 0 { "0%" } else { "${(part * 200 + whole) / (whole * 2)}%" }
+}
+
+pub fn stats_section(mut b: http.HtmlBuf, s: Stats, recent: [RecentGame], rivals: [Rival]) {
+    b.raw(r#"<section><h2>Your stats</h2><p class="sub">Across every Circle and pickup game.</p><dl class="tiles">"#)
+    let run = if s.run > 0 { "${s.run} won in a row" } else if s.run < 0 { "${-s.run} lost in a row" } else { "No streak yet" }
+    for (label, value, note) in [
+        ("Win rate", percent(s.wins, s.decided), "${s.wins} of ${s.decided} finished"),
+        ("Best streak", "${s.best_run}", run),
+        ("Blitz rate", percent(s.blitzes, s.card_rounds), if s.blitzes == 1 { "1 blitz" } else { "${s.blitzes} blitzes" }),
+        ("Cards a round", s.cards_each.clone(), "${s.left_each} left in the pile"),
+        ("Best round", "${s.best_round}", "Lowest ${s.worst_round}"),
+        ("Games", "${s.games}", "${count(s.rounds.to_u64(), "round")}"),
+    ] {
+        b.raw(r#"<div class="card tile"><dt class="eyebrow">"#)
+        b.text(label)
+        b.raw(r#"</dt><dd><span class="fig">"#)
+        b.text(value)
+        b.raw(r#"</span><span class="sub">"#)
+        b.text(note)
+        b.raw("</span></dd></div>")
+    }
+    b.raw("</dl></section>")
+    if recent.len() > 0 {
+        b.raw(r#"<section><h2>Recent form</h2><ol class="form">"#)
+        for g in recent {
+            let won = g.won ?? false
+            b.raw(r#"<li><a class="card""#)
+            let _ = b.attr_url("href", "/games/${g.id}")
+            if won { b.raw(r#" data-won"#) }
+            b.raw(">")
+            b.elem("span", [("class", "sr")], if won { "Won with" } else { "Place ${g.place} of ${g.players} with" })
+            b.elem("span", [("class", "fig")], "${g.score}")
+            b.raw(r#"<span class="sub" aria-hidden="true">"#)
+            b.text(if won { "Won" } else { "${g.place} of ${g.players}" })
+            b.raw("</span></a></li>")
+        }
+        b.raw("</ol></section>")
+    }
+    if rivals.len() > 0 { rival_list(mut b, "Rivals", rivals) }
+    b.raw(r#"<a class="btn paper" href="/stats">How you play</a>"#)
+}
+
+pub fn rival_list(mut b: http.HtmlBuf, title: str, rivals: [Rival]) {
+    let names: Vec<str> = [r.name.clone() for r in rivals]
+    let colors = rules.assign_colors([r.color.clone() for r in rivals])
+    let marks = rules.marks(names)
+    b.raw("<section>")
+    b.elem("h2", [], title)
+    b.raw(r#"<ul class="card">"#)
+    for i in 0..rivals.len() {
+        let r = rivals[i]
+        b.raw(r#"<li class="rival">"#)
+        mark(mut b, colors[i], marks[i])
+        b.raw(r#"<span class="who"><a class="name""#)
+        let _ = b.attr_url("href", "/stats/vs/${r.id}")
+        b.raw(">")
+        b.text(r.name)
+        b.raw(r#"</a><span class="sub">"#)
+        b.text("${count(r.games.to_u64(), "game")} together")
+        b.raw(r#"</span></span><span class="fig">"#)
+        b.text("${r.my_wins}–${r.their_wins}")
+        b.raw("</span></li>")
+    }
+    b.raw("</ul></section>")
+}

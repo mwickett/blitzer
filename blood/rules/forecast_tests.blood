@@ -1,0 +1,33 @@
+namespace rules
+
+priv fn racer(points: [i64]) -> Racer {
+    let total: i64 = 0
+    for p in points { total += p }
+    Racer { total, tonight: [.Total(p) for p in points] }
+}
+
+test "the forecast favors the leader, adds up to 100 and never changes its mind" {
+    let table = [racer([18, 6, 20, 14]), racer([9, 21, 7, 17]), racer([14, 3, 16, 9]), racer([4, 12, 6, 8])]
+    let .Some(f) = forecast(table, 75) else { fail std.NotFound {} }
+    // The app this replaces gives 69, 30, 1 and 0 for the same game.
+    assert f.players[0].wins >= 67 && f.players[0].wins <= 71
+    assert f.players[1].wins >= 28 && f.players[1].wins <= 32
+    let sum = f.open
+    for p in f.players { sum += p.wins }
+    assert sum == 100
+    assert f.ends == .Some(Span { from: 5, to: 6 }) && f.confidence is .Low && !f.cards
+    let .Some(again) = forecast(table, 75) else { fail std.NotFound {} }
+    assert again.players[0].wins == f.players[0].wins && again.players[1].swings == f.players[1].swings
+}
+
+test "a forecast waits for three rounds, or for a player with a past" {
+    assert forecast([racer([10, 12]), racer([8, 9])], 75) is .None
+    let past: Vec<Hand> = [.Cards { blitz: i % 3, played: 14 } for i in 0i64..6]
+    let .Some(f) = forecast([Racer { total: 0, tonight: [], past }, racer([])], 75) else { fail std.NotFound {} }
+    assert f.past == 6 && f.cards && f.players[0].wins > 90
+}
+
+test "a table that never scores leaves the game open" {
+    let .Some(f) = forecast([racer([0, 0, 0]), racer([0, 0, 0])], 75) else { fail std.NotFound {} }
+    assert f.open == 100 && f.ends is .None && f.players[0].wins == 0 && f.players[0].around is .None
+}

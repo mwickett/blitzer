@@ -1,0 +1,129 @@
+/// Starts the server from its environment. See `blood/README.md` for the variables.
+namespace app
+
+/// A setting that is missing or wrong, in words for whoever is deploying.
+pub struct BadSetting { pub message: str }
+
+priv fn setting(name: str) -> str needs { std.sys.Env } fails { BadSetting } {
+    std.sys.Env.var(name) ?? fail BadSetting { message: "$name is not set" }
+}
+
+priv fn load_site(dir: str, wasm: str, sign_in_url: str, origin: str, webhook_secret: str, clerk: Option<ClerkSite>, mcp_url: str) -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
+    let assets: Vec<Asset> = []
+    let all = ""
+    for (name, kind) in [
+        ("app.css", "text/css; charset=utf-8"), ("app.js", "text/javascript; charset=utf-8"),
+        ("inter.woff2", "font/woff2"), ("fraunces.woff2", "font/woff2"), ("icon.png", "image/png"), ("icon-192.png", "image/png"), ("icon-256.png", "image/png"), ("share.png", "image/png"), ("logo.png", "image/png"),
+    ] {
+        assets.push(Asset { name: name.clone(), kind: kind.clone(), bytes: std.sys.Fs.read("$dir/$name")? })
+    }
+    assets.push(Asset { name: "pad.wasm", kind: "application/wasm", bytes: std.sys.Fs.read(wasm)? })
+    for a in assets { std.enc.push_hex(mut all, std.crypto.sha256(a.bytes), 32) }
+    let version = ""
+    std.enc.push_hex(mut version, std.crypto.sha256(std.bytes.of_str(all)), 6)
+    let texts = load_texts(dir, version, origin, mcp_url)?
+    Site { assets, texts, version, sign_in_url: sign_in_url.clone(), origin: origin.clone(), webhook_secret: webhook_secret.clone(), clerk: clerk.clone(), mcp_url: mcp_url.clone() }
+}
+
+priv fn clerk_config() -> ClerkConfig needs { std.sys.Env } fails { BadSetting } {
+    let pem = setting("CLERK_JWT_KEY")?
+    let modulus = rsa_modulus(pem) catch {
+        std.Malformed { .. } => fail BadSetting { message: "CLERK_JWT_KEY is not a 2048-bit RSA public key in PEM" },
+    }
+    ClerkConfig { modulus, origin: setting("BLITZER_ORIGIN")?, secret_key: setting("CLERK_SECRET_KEY")? }
+}
+
+priv fn clerk_instance() -> ClerkSite needs { std.sys.Env } fails { BadSetting } {
+    let key = setting("CLERK_PUBLISHABLE_KEY")?
+    clerk_site(key) catch { std.Malformed { .. } => fail BadSetting { message: "CLERK_PUBLISHABLE_KEY is not a Clerk publishable key" } }
+}
+
+priv fn run()
+    needs { http.Client, http.HostLookup, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, std.sys.Signals, std.tasks.Tasks }
+    fails { BadSetting, sql.Error, std.sys.IoError, http.WorkerLimitExceeded }
+{
+    let .Some(port) = whole(std.sys.Env.var("PORT") ?? "8080") else { fail BadSetting { message: "PORT must be a number" } }
+    if port < 1 || port > 65_535 { fail BadSetting { message: "PORT must be from 1 to 65535" } }
+    let local = (std.sys.Env.var("BLITZER_ACCOUNTS") ?? "clerk") == "local"
+    let clerk: Option<ClerkSite> = if local { .None } else { .Some(clerk_instance()?) }
+    let sign_in = if clerk is .Some(c) { c.sign_in_page() } else { "/" }
+    let site = load_site(
+        std.sys.Env.var("BLITZER_ASSETS") ?? "assets",
+        std.sys.Env.var("BLITZER_WASM") ?? "dist/pad.wasm",
+        std.sys.Env.var("BLITZER_SIGN_IN_URL") ?? sign_in,
+        std.sys.Env.var("BLITZER_ORIGIN") ?? "http://localhost:$port",
+        std.sys.Env.var("CLERK_WEBHOOK_SIGNING_SECRET") ?? "",
+        clerk,
+        std.sys.Env.var("MCP_RESOURCE_URL") ?? "",
+    )?
+    let post = Post { key: std.sys.Env.var("RESEND_API_KEY") ?? "", origin: site.origin.clone() }
+    // Unsigned local accounts never leave this machine.
+    let everywhere = !local && (std.sys.Env.var("BLITZER_LISTEN") ?? "") == "all"
+    let sign: Sign = if local { .Local } else { .Clerk(clerk_config()?) }
+    let database = setting("DATABASE_URL")?
+    let link = try { pg.Config.from_url(database)? } catch { _ => fail BadSetting { message: "DATABASE_URL must be a postgres:// address" } }
+    // Neon's pooler hands each transaction to any connection, so statements prepared on one are lost.
+    let pool = sql.pg.Pool.open(if database.contains("-pooler.") { sql.pg.PoolConfig { stmt_cache: .Off, ..sql.pg.PoolConfig.from_pg(link) } } else { sql.pg.PoolConfig.from_pg(link) })?
+    defer pool.close()
+    std.sys.Stdio.eprintln("Blitzer is on port $port${if local { " with local accounts, for development only" } else { "" }}")
+    let config = AssistantConfig {
+        openai_key: std.sys.Env.var("OPENAI_API_KEY") ?? "",
+        openai_url: std.sys.Env.var("OPENAI_BASE_URL") ?? "https://api.openai.com/v1",
+        flags_key: std.sys.Env.var("NEXT_PUBLIC_POSTHOG_KEY") ?? "",
+        flags_url: std.sys.Env.var("NEXT_PUBLIC_POSTHOG_HOST") ?? "https://us.i.posthog.com",
+    }
+    let reports = ReportsConfig {
+        posthog_key: config.flags_key.clone(), posthog_url: config.flags_url.clone(), sentry: sentry_site(std.sys.Env.var("SENTRY_DSN") ?? ""),
+        environment: std.sys.Env.var("VERCEL_ENV") ?? "development", release: site.version.clone(),
+    }
+    let photos = PhotoStore { token: std.sys.Env.var("BLOB_READ_WRITE_TOKEN") ?? "", api: std.sys.Env.var("VERCEL_BLOB_API_URL") ?? "https://vercel.com/api/blob" }
+    if local {
+        // Lets a stand-in for the other services run beside the app.
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            open_site(site, pool, sign, post, port.to_u16(), everywhere, config, photos, reports)?
+        }
+    } else {
+        open_site(site, pool, sign, post, port.to_u16(), everywhere, config, photos, reports)?
+    }
+}
+
+priv struct PhotoStore { token: str, api: str }
+
+/// Serves with the outside services in place. Reports still waiting at the end are sent.
+priv fn open_site(site: Site, pool: sql.pg.Pool, sign: Sign, post: Post, port: u16, everywhere: bool, config: AssistantConfig, photos: PhotoStore, reports: ReportsConfig)
+    needs { http.Client, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, std.sys.Signals, std.tasks.Tasks }
+    fails { BadSetting, std.sys.IoError, http.WorkerLimitExceeded }
+{
+    let seen: std.sync.Shared<std.sync.Mutex<Vec<FlagSeen>>> = std.sync.Shared.new_mutex([])
+    defer { seen.release_with({ move m => let _ = m.into_inner(); }) }
+    let notes: std.sync.Channel<Note> = std.sync.Channel.new(NOTES_WAITING)
+    defer notes.close_drain({ move _note => })
+    scope {
+        let sending = fork { report_all(notes, reports) }
+        defer sending.join_ok()
+        {
+            defer notes.close()
+            provide { Reports.Queue(notes) } {
+                provide { Assistant.Live(config, seen), Photos.Blob(photos.token, photos.api) } { serve(site, pool, sign, post, port, everywhere)? }
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { http.Client.Host } {
+        try {
+            run()?
+            0
+        } catch {
+            BadSetting { message } => {
+                std.sys.Stdio.eprintln("Blitzer can't start: $message")
+                2
+            }
+            _ => {
+                std.sys.Stdio.eprintln("Blitzer can't start: check the database, the port and the asset folder")
+                1
+            }
+        }
+    }
+}

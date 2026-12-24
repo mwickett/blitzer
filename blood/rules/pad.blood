@@ -1,0 +1,173 @@
+/// Key handling for the score pad. Typing works like calling scores out loud: each box takes its
+/// digits, and the cursor moves on by itself once the number cannot get any longer.
+namespace rules
+
+@derive(Copy, Eq, Show)
+pub enum Mode {
+    /// Two boxes a player: Blitz pile left, then cards played.
+    Cards
+    /// One box a player: the round's total.
+    Total
+}
+
+@derive(Copy, Eq, Show)
+pub enum Key {
+    Digit { value: i64 }
+    Backspace
+    Next
+    Sign
+}
+
+@derive(Copy, Eq, Show)
+pub struct Cursor {
+    /// The active box, or `None` once every box is filled.
+    pub at: Option<u64> = .None
+    /// True while the active box holds a number that is still being typed.
+    pub typing: bool = false
+    /// A minus pressed before any digit, in round totals.
+    pub minus: bool = false
+}
+
+pub struct Pad {
+    pub mode: Mode
+    pub boxes: Vec<Option<i64>>
+    pub cursor: Cursor
+}
+
+/// An empty pad with the cursor on the first box.
+pub fn Pad.new(players: u64, mode: Mode) -> Pad {
+    let count = if mode is .Cards { players * 2 } else { players }
+    let boxes: Vec<Option<i64>> = Vec.with_capacity(count)
+    for _ in 0..count { boxes.push(.None) }
+    Pad { mode, boxes, cursor: Cursor { at: .Some(0) } }
+}
+
+/// The largest number a box takes, ignoring its sign.
+pub fn Pad.limit(p: Pad, at: u64, negative: bool) -> i64 {
+    match p.mode {
+        .Cards => if at % 2 == 0 { MAX_BLITZ_PILE } else { MAX_CARDS_PLAYED },
+        .Total => if negative { -MIN_ROUND_SCORE } else { MAX_ROUND_SCORE },
+    }
+}
+
+/// Puts the cursor on the first empty box after `from`, wrapping round.
+priv fn leave(mut p: Pad, from: u64) {
+    p.cursor = Cursor {}
+    let n = p.boxes.len()
+    for step in 1..n + 1 {
+        let i = (from + step) % n
+        if p.boxes[i] is .None {
+            p.cursor = Cursor { at: .Some(i) }
+            return
+        }
+    }
+}
+
+/// Puts the cursor on the first empty box, or nowhere on a full round.
+pub fn Pad.start(mut p: Pad) {
+    let last = p.boxes.len() - 1
+    leave(mut p, last)
+}
+
+/// Moves the cursor to a tapped box. The next digit replaces what is there.
+pub fn Pad.tap(mut p: Pad, at: u64) {
+    if at < p.boxes.len() { p.cursor = Cursor { at: .Some(at) } }
+}
+
+/// Applies one key press and moves the cursor.
+pub fn Pad.press(mut p: Pad, key: Key) {
+    match key {
+        .Digit(value) => press_digit(mut p, value),
+        .Backspace => press_backspace(mut p),
+        .Next => press_next(mut p),
+        .Sign => press_sign(mut p),
+    }
+}
+
+/// A digit starts a new number in a box that was only tapped and extends the one being typed. A
+/// digit that does not fit ("4" then "5" in cards) starts the next box.
+priv fn press_digit(mut p: Pad, digit: i64) {
+    let .Some(at) = p.cursor.at else { return }
+    let current: Option<i64> = if p.cursor.typing { p.boxes[at] } else { .None }
+    let held = current ?? 0
+    let extending = current is .Some(_)
+    let negative = p.mode is .Total && (if extending { held < 0 } else { p.cursor.minus })
+    let limit = p.limit(at, negative)
+    let size = if extending { held.abs() * 10 + digit } else { digit }
+    if extending && size > limit {
+        if at + 1 >= p.boxes.len() || p.boxes[at + 1] is .Some(_) {
+            leave(mut p, at)
+            return
+        }
+        p.cursor = Cursor { at: .Some(at + 1) }
+        press_digit(mut p, digit)
+        return
+    }
+    p.boxes[at] = .Some(if negative { -size } else { size })
+    if size > 0 && size < 10 && size * 10 <= limit {
+        p.cursor = Cursor { at: .Some(at), typing: true }
+    } else {
+        leave(mut p, at)
+    }
+}
+
+/// Drops the last digit being typed, clears a box that was only tapped, and steps back from an
+/// empty one. On a full round it reopens the last box.
+priv fn press_backspace(mut p: Pad) {
+    let reopening = p.cursor.at is .None
+    let at = p.cursor.at ?? p.boxes.len() - 1
+    let mid_number = p.cursor.typing || reopening
+    if !reopening && p.boxes[at] is .None {
+        if p.cursor.minus {
+            p.cursor.minus = false
+            return
+        }
+        if at == 0 { return }
+        at -= 1
+        mid_number = true
+    }
+    let .Some(value) = p.boxes[at] else {
+        p.cursor = Cursor { at: .Some(at) }
+        return
+    }
+    let rest = if mid_number { value / 10 } else { 0 }
+    p.boxes[at] = if rest == 0 { .None } else { .Some(rest) }
+    p.cursor = Cursor { at: .Some(at), typing: rest != 0, minus: rest == 0 && mid_number && value < 0 }
+}
+
+/// Next goes to the next empty box. On a full round it walks box by box, so a saved round can be
+/// checked in turn, and lets go after the last.
+priv fn press_next(mut p: Pad) {
+    let .Some(at) = p.cursor.at else { return }
+    leave(mut p, at)
+    if p.cursor.at is .None && at + 1 < p.boxes.len() {
+        p.cursor = Cursor { at: .Some(at + 1) }
+    }
+}
+
+priv fn press_sign(mut p: Pad) {
+    if p.mode is .Cards { return }
+    let .Some(at) = p.cursor.at else { return }
+    let value = p.boxes[at] ?? 0
+    if value == 0 {
+        p.cursor.minus = !p.cursor.minus
+        return
+    }
+    let limit = p.limit(at, value > 0)
+    let size = if value.abs() > limit { limit } else { value.abs() }
+    p.boxes[at] = .Some(if value > 0 { -size } else { size })
+}
+
+/// The hand at `seat`, or `None` until its boxes are filled.
+pub fn Pad.hand(p: Pad, seat: u64) -> Option<Hand> {
+    match p.mode {
+        .Total => match p.boxes[seat] {
+            .Some(points) => .Some(.Total(points)),
+            .None => .None,
+        },
+        .Cards => match (p.boxes[seat * 2], p.boxes[seat * 2 + 1]) {
+            (.Some(blitz), .Some(played)) => .Some(.Cards { blitz, played }),
+            _ => .None,
+        },
+    }
+}

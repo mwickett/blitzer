@@ -1,0 +1,116 @@
+/// Stories, recaps and Insights, with a stand-in for the language model.
+namespace app
+
+/// Says the same thing to everyone, and answers questions with the facts it was given.
+pub layer Assistant.Fake(line: str): Assistant {
+    fn allows(who: Reader) -> bool { !who.username.starts_with("off") }
+    fn reply(rules: str, turns: [Turn], _tokens: i64) -> Option<str> {
+        if line.len() > 0 { .Some(line.clone()) } else { .Some("$rules\n${turns[turns.len() - 1].content}") }
+    }
+}
+
+priv fn finish(game: str) needs { sql.Db } fails { sql.Error, Rejection } {
+    let me: Option<Viewer> = .Some(Viewer { clerk_id: "ana-$game", circle: .Some("org_1") })
+    provide { Jobs.Off, Reports.Off } {
+        write_round(game, me, .New { number: 1 }, [.Cards { blitz: 0, played: 20 }, .Cards { blitz: 2, played: 26 }])?
+        write_round(game, me, .New { number: 2 }, [.Cards { blitz: 0, played: 30 }, .Cards { blitz: 2, played: 12 }])?
+    }
+}
+
+test "a story is written once for the same scores" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Reports.Off } {
+            let game = seed_game("CIRCLE", 40)?
+            let who = "ana-$game:org_1"
+            provide { Assistant.Fake("") } {
+                provide { Photos.Off, Blitzer(site()) } {
+                    assert send(.Get, "/games/$game/story", who, "none", "").status == 503
+                    let _ = finish(game)?
+                    assert !shown(send(.Get, "/games/$game", "", "none", ""))?.contains("data-story")
+                    assert shown(send(.Get, "/games/$game", who, "none", ""))?.contains("data-story")
+                    let told = shown(send(.Get, "/games/$game/story", who, "none", ""))?
+                    assert told.contains("Winner: \"ana-$game\".") && told.contains("Lead changes: 1.") && told.contains("Photo finish") == false
+                    assert told.contains("\"Ben\": 22, 30")
+                }
+            }
+            provide { Assistant.Fake("Newer.") } {
+                provide { Photos.Off, Blitzer(site()) } {
+                    assert shown(send(.Get, "/games/$game/story", who, "none", ""))?.contains("Winner:")
+                    // Correcting a round makes the old story wrong.
+                    let _ = sql"""
+                        UPDATE "Round" SET revision = revision + 1 WHERE "gameId" = $game AND round = 1
+                        """.exec()?
+                    assert shown(send(.Get, "/games/$game/story", who, "none", ""))? == "Newer."
+                    assert send(.Get, "/games/$game/story", "", "none", "").status == 303
+                    // Someone without the feature gets nothing written.
+                    let _ = sql"""
+                        UPDATE "User" SET username = 'off-' || username WHERE clerk_user_id = 'ana-' || $game
+                        """.exec()?
+                    assert send(.Get, "/games/$game/story", who, "none", "").status == 403
+                    assert !shown(send(.Get, "/games/$game", who, "none", ""))?.contains("data-story")
+                    assert shown(send(.Get, "/insights", who, "none", ""))?.contains("isn’t on for your account")
+                }
+            }
+        }
+    }
+}
+
+test "a recap is for the people scoring, between rounds" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Reports.Off, Assistant.Fake("") } { provide { Photos.Off, Blitzer(site()) } {
+            let game = seed_game("CIRCLE", 75)?
+            let who = "ana-$game:org_1"
+            assert send(.Post, "/games/$game/recap", who, "same-origin", "").status == 409
+            let _ = finish(game)?
+            let said = shown(send(.Post, "/games/$game/recap", who, "same-origin", ""))?
+            assert said.contains("After round 2 of a game to 75 points.") && said.contains("1. \"ana-$game\": 50 points (+30 this round)")
+            assert said.contains("Blitzed this round: \"ana-$game\".") && said.contains("took the lead from \"Ben\"")
+            assert said.contains("has not finished a game together before")
+            assert send(.Post, "/games/$game/recap", "ana-$game:elsewhere", "same-origin", "").status == 404
+            assert send(.Post, "/games/$game/recap", who, "cross-site", "").status == 403
+        } }
+    }
+}
+
+test "insights answer from the player's own games" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Reports.Off, Assistant.Fake("") } { provide { Photos.Off, Blitzer(site()) } {
+            let game = seed_game("CIRCLE", 40)?
+            let _ = finish(game)?
+            let who = "ana-$game:org_1"
+            assert shown(send(.Get, "/insights", who, "none", ""))?.contains("Favorite opponent")
+            let said = shown(send(.Post, "/insights/ask", who, "same-origin", "{\"messages\":[{\"role\":\"user\",\"content\":\"Who is my nemesis?\"}]}"))?
+            assert said.contains("Games won: 1") && said.contains("Favorite opponent (user beats them most): \"Ben\"") && said.ends_with("Who is my nemesis?")
+            for bad in ["", "{\"messages\":[]}", "{\"messages\":[{\"role\":\"system\",\"content\":\"x\"},{\"role\":\"user\",\"content\":\"x\"}]}", "{\"messages\":[{\"role\":\"assistant\",\"content\":\"x\"}]}"] {
+                assert send(.Post, "/insights/ask", who, "same-origin", bad).status == 400
+            }
+            assert shown(send(.Post, "/insights/style", who, "same-origin", "style=Like+a+pirate"))?.contains("Saved.")
+            assert story_style("ana-$game")? == "Like a pirate"
+            assert send(.Post, "/insights/style", who, "same-origin", "style=${std.text.repeat("x", 281)}").status == 422
+            assert story_style("ana-$game")? == "Like a pirate"
+        } }
+    }
+}
+
+test "the model and the flag are asked the way their services expect" {
+    provide { std.sys.Host, http.Client.Stub(.empty()) } {
+        let config = AssistantConfig { openai_key: "sk-test", openai_url: "https://ai.test/v1", flags_key: "phc_test", flags_url: "https://flags.test" }
+        let seen: std.sync.Shared<std.sync.Mutex<Vec<FlagSeen>>> = std.sync.Shared.new_mutex([])
+        defer { seen.release_with({ move m => let _ = m.into_inner(); }) }
+        provide { Reports.Off, Assistant.Live(config, seen) } {
+            http.ClientStubCtrl.on_post("/v1/responses", 200, "{\"id\":\"r\",\"output\":[{\"type\":\"reasoning\",\"summary\":[]},{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\" Hello. \",\"annotations\":[]}]}]}")
+            assert Assistant.reply("Be kind.", [Turn { role: "user", content: "Hi" }], 50) == .Some("Hello.")
+            http.ClientStubCtrl.on_post("/flags/", 200, "{\"flags\":{\"other\":{\"key\":\"other\",\"enabled\":true},\"llm-features\":{\"key\":\"llm-features\",\"enabled\":true,\"variant\":null}}}")
+            let ana = Reader { clerk_id: "u1", email: "a@example.test", username: "ana" }
+            assert Assistant.allows(ana) && Assistant.allows(ana)
+            // The second answer came from memory.
+            assert http.ClientStubCtrl.request_count() == 2
+        }
+    }
+}

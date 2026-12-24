@@ -1,0 +1,298 @@
+/// The games list, and what Home leads with.
+namespace app
+
+pub const GAMES_PER_PAGE: u64 = 20
+
+/// How long an unstarted pickup lobby stays open.
+pub const LOBBY_HOURS: i64 = 12
+
+@derive(std.Json)
+pub struct ListedSeat {
+    pub id: str
+    pub name: str
+    pub color: Option<str>
+}
+
+@derive(sql.Row)
+priv struct ListRow {
+    id: str
+    kind: str
+    status: str
+    day: str
+    weekday: str
+    month: str
+    cursor: str
+    winner_id: Option<str>
+    rounds: i64
+    tag: Option<str>
+    note: Option<str>
+    seats: str
+}
+
+pub struct ListedGame {
+    pub id: str
+    pub kind: str
+    pub status: str
+    pub day: str
+    pub weekday: str
+    pub month: str
+    /// Where the next page starts when this is the last game shown.
+    pub cursor: str
+    pub rounds: i64
+    pub tag: Option<str>
+    pub note: Option<str>
+    pub winner: Option<str>
+    pub names: Vec<str>
+    pub colors: Vec<str>
+    pub marks: Vec<str>
+}
+
+/// The status filters, in the order the chips show them.
+pub fn statuses() -> Vec<(str, str)> {
+    [("all", "All"), ("active", "In progress"), ("completed", "Finished"), ("lobby", "In lobby"), ("ended", "No winner"), ("expired", "Expired lobby")]
+}
+
+/// What the list is narrowed to. Empty means everything.
+pub struct Filter {
+    pub status: str = "all"
+    pub tag: str = ""
+    /// Words that must each be in a player's name, the note or the tag.
+    pub search: str = ""
+    /// Only games from before Circles, which belong to nobody's Circle and can't be changed.
+    pub legacy: bool = false
+}
+
+pub fn legacy_count(clerk_id: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT count(DISTINCT g.id) FROM "User" u JOIN "GamePlayers" p ON p."userId" = u.id JOIN "Game" g ON g.id = p."gameId"
+        WHERE u.clerk_user_id = $clerk_id AND g.kind = 'LEGACY'
+        """.scalar<i64>()?
+}
+
+/// Games `viewer` can see, newest first: their active Circle's, and pickup games they sat in. One
+/// query brings the seats along. Asks for one more than a page, so the caller knows if there is
+/// another.
+pub fn list_games(viewer: Viewer, f: Filter, cursor: str, limit: u64) -> Vec<ListedGame>
+    needs { sql.Db } fails { sql.Error }
+{
+    let (me, circle) = (viewer.clerk_id.clone(), viewer.circle.clone())
+    let (status, tag, legacy) = (f.status.clone(), f.tag.clone(), f.legacy)
+    // LIKE's own signs are typed text here.
+    let words = std.text.lower(f.search).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    let rows = sql"""
+        WITH listed AS (
+            SELECT g.*, CASE
+                WHEN g.is_finished THEN 'completed'
+                WHEN g.kind = 'PICKUP' AND g.started_at IS NULL AND g.created_at < now() AT TIME ZONE 'utc' - make_interval(hours => $LOBBY_HOURS::int) THEN 'expired'
+                WHEN g.kind = 'PICKUP' AND g.started_at IS NULL THEN 'lobby'
+                WHEN g.ended_at IS NOT NULL THEN 'ended'
+                ELSE 'active' END AS status
+            FROM "Game" g
+            WHERE (NOT $legacy AND g.kind = 'CIRCLE' AND g.organization_id = $circle)
+               OR (g.kind = CASE WHEN $legacy THEN 'LEGACY' ELSE 'PICKUP' END::"GameKind" AND EXISTS (SELECT 1 FROM "GamePlayers" p JOIN "User" u ON u.id = p."userId"
+                                                 WHERE p."gameId" = g.id AND u.clerk_user_id = $me))
+        ), paged AS (
+            SELECT * FROM listed
+            WHERE ($status = 'all' OR status = $status)
+              AND ($tag = '' OR lower(tag) = lower($tag))
+              AND NOT EXISTS (
+                SELECT 1 FROM regexp_split_to_table($words, '[[:space:]]+') AS word
+                WHERE word <> '' AND lower(COALESCE(note, '') || ' ' || COALESCE(tag, '')) NOT LIKE '%' || word || '%'
+                    AND NOT EXISTS (SELECT 1 FROM "GamePlayers" p LEFT JOIN "User" u ON u.id = p."userId" LEFT JOIN "GuestUser" gu ON gu.id = p."guestId"
+                        WHERE p."gameId" = listed.id AND lower(COALESCE(u.username, gu.name, '')) LIKE '%' || word || '%'))
+              AND ($cursor = '' OR (to_char(created_at, 'YYYYMMDDHH24MISSMS') || id) < $cursor)
+            ORDER BY created_at DESC, id DESC LIMIT $limit
+        )
+        SELECT id, kind::text AS kind, status, to_char(COALESCE(started_at, created_at), 'FMDD') AS day,
+            to_char(COALESCE(started_at, created_at), 'Dy') AS weekday, to_char(COALESCE(started_at, created_at), 'FMMonth YYYY') AS month,
+            to_char(created_at, 'YYYYMMDDHH24MISSMS') || id AS cursor, "winnerId" AS winner_id, tag, note,
+            (SELECT count(*) FROM "Round" r WHERE r."gameId" = paged.id) AS rounds,
+            (SELECT COALESCE(json_agg(json_build_object('id', COALESCE(p."userId", p."guestId", p.id),
+                'name', COALESCE(u.username, gu.name, 'Unknown player'), 'color', COALESCE(p.accent_color, u.accent_color)) ORDER BY p.id), '[]')::text
+             FROM "GamePlayers" p LEFT JOIN "User" u ON u.id = p."userId" LEFT JOIN "GuestUser" gu ON gu.id = p."guestId"
+             WHERE p."gameId" = paged.id) AS seats
+        FROM paged ORDER BY created_at DESC, id DESC
+        """.query_as<ListRow>()?
+    let out: Vec<ListedGame> = Vec.with_capacity(rows.len())
+    for r in rows { out.push(listed(r)?) }
+    out
+}
+
+priv fn listed(r: ListRow) -> ListedGame fails { sql.Error } {
+    let seats = std.json.decode<Vec<ListedSeat>>(r.seats) catch { _ => fail sql.Error.Decode }
+    let winner: Option<str> = .None
+    for s in seats {
+        if r.winner_id is .Some(id) && id == s.id { winner = .Some(s.name.clone()) }
+    }
+    let names: Vec<str> = [s.name.clone() for s in seats]
+    let marks = rules.marks(names)
+    ListedGame {
+        id: r.id.clone(),
+        kind: r.kind.clone(),
+        status: r.status.clone(),
+        day: r.day.clone(),
+        weekday: r.weekday.clone(),
+        month: r.month.clone(),
+        cursor: r.cursor.clone(),
+        rounds: r.rounds,
+        tag: r.tag.clone(),
+        note: r.note.clone(),
+        winner,
+        names,
+        colors: rules.assign_colors([s.color.clone() for s in seats]),
+        marks,
+    }
+}
+
+/// The games list with these filters. Empty ones are left out.
+pub fn games_url(f: Filter, cursor: str) -> str {
+    let out = if f.legacy { "/games/legacy" } else { "/games" }
+    let joint = "?"
+    for (name, value) in [("status", f.status.clone()), ("tag", f.tag.clone()), ("search", f.search.clone()), ("cursor", cursor.clone())] {
+        if value.len() == 0 || value == "all" && name == "status" { continue }
+        out.push(joint)
+        std.url.push_query(mut out, name, value)
+        joint = "&"
+    }
+    out
+}
+
+pub fn games_page(games: [ListedGame], f: Filter, legacy: i64, p: Page) -> http.Response {
+    let shown = std.num.min(games.len(), GAMES_PER_PAGE)
+    page(p, 200) { b =>
+        b.elem("h1", [], if f.legacy { "Legacy games" } else { "Games" })
+        if f.legacy { b.raw(r#"<p>Games from before Circles. They can be read but not changed.</p>"#) }
+        if !f.legacy && legacy > 0 {
+            b.raw(r#"<p class="notice">"#)
+            b.text("You have ${count(legacy.to_u64(), "game")} from before Circles. ")
+            b.raw(r#"<a href="/games/legacy">View legacy games</a></p>"#)
+        }
+        b.raw(r#"<form class="row" role="search""#)
+        let _ = b.attr("action", if f.legacy { "/games/legacy" } else { "/games" })
+        b.raw(r#"><input class="field" type="search" name="search" maxlength="100" aria-label="Find games by player, note or tag" placeholder="Player, note or tag""#)
+        let _ = b.attr("value", f.search)
+        b.raw(">")
+        if f.status != "all" { hidden(mut b, "status", f.status) }
+        if f.tag.len() > 0 { hidden(mut b, "tag", f.tag) }
+        b.raw(r#"<button class="btn paper small">Search</button></form>"#)
+        if !f.legacy {
+            b.raw(r#"<nav class="chips" aria-label="Game status">"#)
+            for (key, label) in statuses() {
+                b.raw(r#"<a class="chip""#)
+                let _ = b.attr_url("href", games_url(Filter { status: key.clone(), ..copy_filter(f) }, ""))
+                if key == f.status { b.raw(r#" aria-current="true""#) }
+                b.raw(">")
+                b.text(label)
+                b.raw("</a>")
+            }
+            b.raw("</nav>")
+        }
+        if f.tag.len() > 0 {
+            b.raw(r#"<p class="row"><span>Tagged <strong>"#)
+            b.text(f.tag)
+            b.raw("</strong></span><a")
+            let _ = b.attr_url("href", games_url(Filter { tag: "", ..copy_filter(f) }, ""))
+            b.raw(">Show every tag</a></p>")
+        }
+        if shown == 0 { b.raw("<p>No games match these filters.</p>") }
+        let month = ""
+        for i in 0..shown {
+            if games[i].month != month {
+                if i > 0 { b.raw("</ul></section>") }
+                month = games[i].month.clone()
+                b.raw(r#"<section><h2 class="eyebrow">"#)
+                b.text(month)
+                b.raw(r#"</h2><ul class="card">"#)
+            }
+            game_row(mut b, games[i])
+        }
+        if shown > 0 { b.raw("</ul></section>") }
+        if games.len() > shown {
+            b.raw(r#"<a class="btn paper""#)
+            let _ = b.attr_url("href", games_url(f, games[shown - 1].cursor))
+            b.raw(">Older games</a>")
+        }
+    }
+}
+
+priv fn copy_filter(f: Filter) -> Filter { Filter { status: f.status.clone(), tag: f.tag.clone(), search: f.search.clone(), legacy: f.legacy } }
+
+priv fn game_row(mut b: http.HtmlBuf, g: ListedGame) {
+    b.raw(r#"<li><a class="game""#)
+    let _ = b.attr_url("href", "/games/${g.id}")
+    b.raw(r#"><span class="date"><span class="fig">"#)
+    b.text(g.day)
+    b.raw(r#"</span><span class="sub">"#)
+    b.text(g.weekday)
+    b.raw(r#"</span></span><span class="row grow" style="flex:1;min-width:0;flex-wrap:wrap;gap:6px 8px"><span class="name">"#)
+    b.text(outcome(g))
+    b.raw("</span>")
+    if g.status == "active" { b.raw(r#"<span class="live" aria-hidden="true"></span>"#) }
+    b.raw(r#"<span class="sub" style="margin-left:auto">"#)
+    b.text(count(g.rounds.to_u64(), "round"))
+    if g.kind == "PICKUP" { b.raw(" · Pickup") }
+    b.raw(r#"</span><span class="marks" style="flex-basis:100%">"#)
+    for i in 0..g.names.len() { small_mark(mut b, g.colors[i], g.marks[i]) }
+    b.raw(r#"<span class="sub" style="align-self:center">"#)
+    b.text(std.text.join(g.names, ", "))
+    if g.tag is .Some(tag) { b.text(" · #$tag") }
+    if g.note is .Some(note) { b.text(" · $note") }
+    b.raw("</span></span></span></a></li>")
+}
+
+/// One line for what a game came to: who won, or where it stands.
+priv fn outcome(g: ListedGame) -> str {
+    match g.status {
+        "completed" => match g.winner {
+            .Some(name) => "$name won",
+            .None => "Completed",
+        },
+        "active" => "In progress",
+        "lobby" => "Waiting in lobby",
+        "expired" => "Expired lobby",
+        _ => "Ended without winner",
+    }
+}
+
+/// Home leads with the table: the game being played, or the last one to play again.
+pub fn home_page(active: Option<Game>, last: Option<ListedGame>, stats: Option<Stats>, recent: [RecentGame], rivals: [Rival], badges: BadgeCase, recap: Option<(i64, bool)>, assisted: bool, p: Page) -> http.Response {
+    page(p, 200) { b =>
+        if recap is .Some(r) { recap_link(mut b, r, false) }
+        b.raw(r#"<section class="card big">"#)
+        if active is .Some(g) {
+            home_active(mut b, g)
+        } else if last is .Some(g) {
+            b.raw(r#"<p class="eyebrow">Last game</p>"#)
+            b.elem("h1", [], if g.winner is .Some(name) { "$name won. Again?" } else { "Play again?" })
+            b.raw(r#"<div class="marks">"#)
+            for i in 0..g.names.len() { mark(mut b, g.colors[i], g.marks[i]) }
+            b.raw("</div>")
+            b.elem("p", [("class", "sub")], std.text.join(g.names, ", "))
+            rematch_button(mut b, g.id, "Same table, new game")
+            b.raw(r#"<a class="btn paper" href="/games/new">New table</a>"#)
+        } else {
+            b.raw(r#"<h1>Cards out? Start a game.</h1><p>Score a game of Dutch Blitz and it shows up here.</p><a class="btn" href="/games/new">Start a game</a>"#)
+        }
+        b.raw("</section>")
+        if stats is .Some(s) && s.games > 0 { stats_section(mut b, s, recent, rivals) }
+        if assisted { b.raw(r#"<a class="btn paper" href="/insights">Insights: highlights and questions</a>"#) }
+        badge_shelf(mut b, badges)
+    }
+}
+
+priv fn home_active(mut b: http.HtmlBuf, g: Game) {
+    let sums = rules.totals(g.seats.len(), g.hands())
+    b.elem("p", [("class", "eyebrow")], "In progress · Round ${g.next_round()} · First to ${g.target}")
+    b.elem("h1", [], if g.rounds.len() == 0 { "Round 1 is waiting" } else { headline(g, sums, rules.ranking(sums)) })
+    b.raw(r#"<ul class="marks" style="gap:14px" aria-label="Scores">"#)
+    for seat in rules.ranking(sums) {
+        b.raw(r#"<li class="row" style="gap:8px">"#)
+        small_mark(mut b, g.seats[seat].color, g.seats[seat].mark)
+        b.elem("span", [("class", "sr")], g.seats[seat].name)
+        total(mut b, sums[seat])
+        b.raw("</li>")
+    }
+    b.raw(r#"</ul><a class="btn""#)
+    let _ = b.attr_url("href", "/games/${g.id}")
+    b.raw(">Back to the game</a>")
+}

@@ -1,0 +1,67 @@
+/// Whole requests, from the router to Postgres and back.
+namespace app
+
+pub fn site() -> Site { Site { assets: [], version: "test", sign_in_url: "https://accounts.example.test", origin: "https://blitzer.example.test", webhook_secret: "whsec_c3ludGhldGljLXNlY3JldA==" } }
+
+pub fn send(method: http.Method, path: str, cookie: str, origin: str, body: str) -> http.Response needs { http.App } {
+    http.call(method, path, "Cookie: __session=$cookie\r\nSec-Fetch-Site: $origin", body)
+}
+
+pub fn shown(r: http.Response) -> str fails { std.Malformed } { std.bytes.to_str(r.body.as_bytes())? }
+
+test "a round entered on the pad shows up on the game page" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
+            let game = seed_game("CIRCLE", 75)?
+            let ana = "ana-$game:org_1"
+            let round = "number=1&mode=cards&b0=0&c0=21&b1=3&c1=14"
+            assert shown(send(.Get, "/games/$game/rounds/new", ana, "none", ""))?.contains("Round 1")
+            assert send(.Post, "/games/$game/rounds/new", ana, "same-origin", round).status == 303
+            let page = shown(send(.Get, "/games/$game", ana, "none", ""))?
+            assert page.contains("leads by 13") && page.contains("Enter round 2")
+
+            let refused = send(.Post, "/games/$game/rounds/new", ana, "same-origin", "number=2&mode=cards&b0=2&c0=21&b1=3&c1=14")
+            assert refused.status == 422
+            assert shown(refused)?.contains("At least one player must blitz")
+            assert shown(refused)?.contains(r#"value="21""#)
+        }
+    }
+}
+
+test "spectators can watch, and only the table can score" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
+            let game = seed_game("CIRCLE", 75)?
+            let round = "number=1&mode=total&t0=21&t1=3"
+            let watching = send(.Get, "/games/$game", "", "none", "")
+            assert watching.status == 200 && !shown(watching)?.contains("Enter round")
+            assert send(.Post, "/games/$game/rounds/new", "", "same-origin", round).header("location") == .Some("/sign-in")
+            assert send(.Post, "/games/$game/rounds/new", "ana-$game:org_2", "same-origin", round).status == 403
+            assert send(.Post, "/games/$game/rounds/new", "ana-$game:org_1", "cross-site", round).status == 403
+            let .Some(after) = load_game(game)? else { fail std.NotFound {} }
+            assert after.rounds.len() == 0
+        }
+    }
+}
+
+test "a new game seats a known name once and escapes a strange one" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
+            let seed = seed_game("CIRCLE", 75)?
+            let ana = "ana-$seed:org_1"
+            let made = send(.Post, "/games", ana, "same-origin", "guest=ANA-$seed&guest=%3Cb%3EZed&target=50")
+            assert made.status == 303
+            let page = shown(send(.Get, made.header("location") ?? "", ana, "none", ""))?
+            assert page.contains("&lt;b&gt;Zed") && !page.contains("<b>Zed")
+            assert page.contains("First to 50 wins")
+            let short = send(.Post, "/games", ana, "same-origin", "guest=Zed&target=50")
+            assert short.status == 422 && shown(short)?.contains("at least 2 players")
+        }
+    }
+}

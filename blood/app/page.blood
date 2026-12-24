@@ -1,0 +1,138 @@
+/// The frame every page shares, and the small pieces they are built from.
+namespace app
+
+pub struct Page {
+    pub title: str
+    /// The path of the nav entry to mark, or empty.
+    pub section: str = ""
+    pub signed_in: bool = false
+    /// Hashes the assets, so browsers can keep them for good.
+    pub version: str
+    /// Clerk's host, for renewing the session from the page. Empty with local accounts.
+    pub clerk: str = ""
+    /// Set on pages that search engines and link previews should know about.
+    pub share: Option<Share> = .None
+}
+
+pub struct Share {
+    pub origin: str
+    pub path: str
+    pub about: str
+    /// Whether search engines should list it.
+    pub listed: bool = true
+}
+
+priv fn head(mut b: http.HtmlBuf, p: Page) {
+    b.raw(r#"<!doctype html><html lang="en""#)
+    if p.signed_in && p.clerk.len() > 0 { let _ = b.attr("data-clerk", p.clerk) }
+    if p.signed_in { b.raw(" data-player") }
+    b.raw(r##"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#fff7ea"><title>"##)
+    let title = if p.title.starts_with("Blitzer") { p.title.clone() } else { "${p.title} — Blitzer" }
+    b.text(title)
+    b.raw("</title>")
+    if p.share is .Some(s) { share_tags(mut b, s, title) }
+    b.raw(r#"<link rel="icon" href="/assets/icon.png"><link rel="apple-touch-icon" href="/assets/icon-192.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="preload" href="/assets/fraunces.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet""#)
+    let _ = b.attr("href", "/assets/app.css?v=${p.version}")
+    b.raw(r#"><script type="module""#)
+    let _ = b.attr("src", "/assets/app.js?v=${p.version}")
+    b.raw("></script></head>")
+}
+
+priv fn share_tags(mut b: http.HtmlBuf, s: Share, title: str) {
+    let url = "${s.origin}${s.path}"
+    if !s.listed { b.raw(r#"<meta name="robots" content="noindex,follow">"#) }
+    b.void_elem("link", [("rel", "canonical"), ("href", url.clone())])
+    for (name, value) in [("description", s.about.clone()), ("twitter:card", "summary_large_image"), ("twitter:site", "@blitzerfun")] {
+        b.void_elem("meta", [("name", name.clone()), ("content", value.clone())])
+    }
+    for (name, value) in [
+        ("og:type", "website"), ("og:site_name", "Blitzer"), ("og:url", url), ("og:title", title.clone()),
+        ("og:description", s.about.clone()), ("og:image", "${s.origin}/assets/share.png"),
+    ] { b.void_elem("meta", [("property", name.clone()), ("content", value.clone())]) }
+}
+
+/// A page with the navigation bar around `body`.
+pub fn page(p: Page, status: u16, body: (mut http.HtmlBuf) -> ()) -> http.Response {
+    let b = http.HtmlBuf.with_capacity(16_384)
+    head(mut b, p)
+    b.raw(r#"<body><header class="top"><nav aria-label="Main"><a class="logo" href="/">Blitzer</a>"#)
+    if p.signed_in {
+        nav_link(mut b, "/dashboard", "Home", p.section)
+        nav_link(mut b, "/games", "Games", p.section)
+        nav_link(mut b, "/circles", "Circle", p.section)
+        nav_link(mut b, "/games/new", "New", p.section)
+    } else {
+        nav_link(mut b, "/guide", "Guide", p.section)
+        b.raw(r#"<a href="/sign-in">Sign in</a>"#)
+    }
+    b.raw("</nav></header><main>")
+    body(mut b)
+    b.raw("</main><footer>")
+    b.raw("<p>")
+    if p.signed_in { b.raw(r#"<a href="/account">Your account</a> · "#) }
+    b.raw(r#"<a href="/guide">Guide</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>"#)
+    b.raw("An unofficial companion, not affiliated with Dutch Blitz Games Company.</footer></body></html>")
+    http.Response.html(status, b.finish())
+}
+
+/// A full-screen page with no navigation, for score entry.
+pub fn bare_page(p: Page, status: u16, body: (mut http.HtmlBuf) -> ()) -> http.Response {
+    let b = http.HtmlBuf.with_capacity(16_384)
+    head(mut b, p)
+    b.raw(r#"<body class="pad">"#)
+    body(mut b)
+    b.raw("</body></html>")
+    http.Response.html(status, b.finish())
+}
+
+priv fn nav_link(mut b: http.HtmlBuf, href: str, label: str, section: str) {
+    b.raw("<a")
+    let _ = b.attr_url("href", href)
+    if href == section { b.raw(r#" aria-current="page""#) }
+    b.raw(">")
+    b.text(label)
+    b.raw("</a>")
+}
+
+/// A page that says one thing, such as "Game not found".
+pub fn message_page(p: Page, status: u16, text: str) -> http.Response {
+    page(p, status) { b =>
+        b.elem("h1", [], p.title)
+        b.elem("p", [], text)
+        b.raw(r#"<p><a class="btn paper" href="/games">Back to games</a></p>"#)
+    }
+}
+
+/// A player's deck card: their colour and letters. The name is always beside it, so it is hidden
+/// from screen readers.
+pub fn mark(mut b: http.HtmlBuf, color: str, letters: str) {
+    b.elem("span", [("class", "mark"), ("aria-hidden", "true"), ("style", "background:$color")], letters)
+}
+
+pub fn small_mark(mut b: http.HtmlBuf, color: str, letters: str) {
+    b.elem("span", [("class", "mark sm"), ("aria-hidden", "true"), ("style", "background:$color")], letters)
+}
+
+/// A running total, red below zero.
+pub fn total(mut b: http.HtmlBuf, points: i64) {
+    b.elem("span", [("class", if points < 0 { "fig neg" } else { "fig" })], plain(points))
+}
+
+/// What one round gave: `+12` in green, `−4` in red.
+pub fn gain(mut b: http.HtmlBuf, points: i64) {
+    let class = if points < 0 { "fig neg" } else if points > 0 { "fig pos" } else { "fig" }
+    b.elem("span", [("class", class)], signed(points))
+}
+
+pub fn plain(points: i64) -> str {
+    if points < 0 { "−${-points}" } else { "$points" }
+}
+
+pub fn signed(points: i64) -> str {
+    if points > 0 { "+$points" } else { plain(points) }
+}
+
+/// `1 round`, `2 rounds`.
+pub fn count(n: u64, noun: str) -> str {
+    if n == 1 { "1 $noun" } else { "$n ${noun}s" }
+}

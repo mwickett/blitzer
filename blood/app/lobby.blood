@@ -1,0 +1,252 @@
+/// Pickup games: a lobby anyone with the link or code can join, until the host starts.
+namespace app
+
+/// Why a lobby turned someone away, in words for the player.
+pub struct LobbyProblem {
+    pub message: str
+    /// The same reason as a short name, for counting.
+    pub why: str
+}
+
+@derive(sql.Row)
+pub struct Lobby {
+    pub id: str
+    pub token: Option<str>
+    pub code: Option<str>
+    pub target: i64
+    pub host: Option<str>
+    pub host_name: Option<str>
+    pub open: bool
+    pub expired: bool
+}
+
+priv const CODE_LETTERS: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+/// Opens a lobby with its host and guests seated. The token and code come from Postgres's
+/// cryptographic random numbers.
+pub fn create_pickup(viewer: Viewer, guests: [str], target: i64) -> str needs { sql.Db } fails { sql.Error, LobbyProblem } {
+    if target < rules.MIN_TARGET || target > rules.MAX_TARGET {
+        fail LobbyProblem { message: "Enter a target between ${rules.MIN_TARGET} and ${rules.MAX_TARGET}.", why: "invalid_threshold" }
+    }
+    if guests.len() + 1 > rules.MAX_PLAYERS { fail LobbyProblem { message: "A pickup game seats up to ${rules.MAX_PLAYERS} players.", why: "too_many_guests" } }
+    for name in guests {
+        if name.char_count() > 50 { fail LobbyProblem { message: "Guest names must be 50 characters or fewer.", why: "guest_name_too_long" } }
+    }
+    let me = viewer.clerk_id.clone()
+    let host = sql"""
+        SELECT id, username AS name, accent_color AS color FROM "User" WHERE clerk_user_id = $me AND deactivated_at IS NULL
+        """.query_opt<RosterRow>()?
+    let .Some(host) = host else { fail no_account() }
+    let wanted: Vec<Option<str>> = [host.color.clone()]
+    for _ in guests { wanted.push(.None) }
+    let colors = rules.assign_colors(wanted)
+    let seats = std.json.encode([GuestJson { name: guests[i].clone(), color: colors[i + 1].clone() } for i in 0..guests.len()])
+    let (host_id, host_color) = (host.id.clone(), colors[0].clone())
+    sql"""
+        WITH game AS (
+            INSERT INTO "Game" (id, kind, started_at, host_user_id, join_token, join_code, win_threshold)
+            SELECT gen_random_uuid()::text, 'PICKUP', NULL, $host_id, replace(gen_random_uuid()::text, '-', ''),
+                (SELECT string_agg(substr($CODE_LETTERS, get_byte(uuid_send(r.id), i) % 32 + 1, 1), '') FROM generate_series(0, 5) AS i), $target
+            FROM (SELECT gen_random_uuid() AS id) r RETURNING id
+        ), seat AS MATERIALIZED (
+            SELECT gen_random_uuid()::text AS id, name, color FROM json_to_recordset($seats::json) AS s(name text, color text)
+        ), guests AS (
+            INSERT INTO "GuestUser" (id, name, "createdById") SELECT id, name, $host_id FROM seat RETURNING id
+        ), players AS (
+            INSERT INTO "GamePlayers" (id, "gameId", "userId", "guestId", accent_color, deck)
+            SELECT gen_random_uuid()::text, game.id, u.id, NULL, $host_color, u.preferred_deck FROM game, "User" u WHERE u.id = $host_id
+            UNION ALL
+            SELECT gen_random_uuid()::text, game.id, NULL, seat.id, seat.color, NULL FROM game, seat RETURNING id
+        )
+        SELECT id FROM game
+        """.scalar<str>()?
+}
+
+@derive(std.Json)
+priv struct GuestJson { name: str, color: str }
+
+priv fn no_account() -> LobbyProblem { LobbyProblem { message: "Your Blitzer account is still being set up. Try again in a moment.", why: "no_account" } }
+
+/// The lobby a join token opens, or `None` once the game has started.
+pub fn lobby_by_token(token: str) -> Option<Lobby> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT g.id, g.join_token AS token, g.join_code AS code, g.win_threshold AS target, g.host_user_id AS host, u.username AS host_name,
+            g.started_at IS NULL AND NOT g.is_finished AS open,
+            g.created_at < now() AT TIME ZONE 'utc' - make_interval(hours => $LOBBY_HOURS::int) AS expired
+        FROM "Game" g LEFT JOIN "User" u ON u.id = g.host_user_id WHERE g.join_token = $token AND g.kind = 'PICKUP'
+        """.query_opt<Lobby>()?
+}
+
+pub fn lobby_of(game_id: str) -> Option<Lobby> needs { sql.Db } fails { sql.Error } {
+    let token: Option<str> = sql"""
+        SELECT join_token FROM "Game" WHERE id = $game_id AND join_token IS NOT NULL
+        """.scalar_opt<str>()?
+    let .Some(token) = token else { return .None }
+    lobby_by_token(token)?
+}
+
+/// The token behind a code typed by hand, in any case and with any spacing.
+pub fn token_for_code(raw: str) -> str needs { sql.Db } fails { sql.Error, LobbyProblem } {
+    let code = ""
+    for c in std.text.upper(raw).chars() {
+        if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { std.text.push_char(mut code, c) }
+    }
+    let token: Option<str> = sql"""
+        SELECT join_token FROM "Game" WHERE join_code = $code AND join_token IS NOT NULL
+        """.scalar_opt<str>()?
+    token ?? fail LobbyProblem { message: "We couldn't find that lobby code.", why: "invalid_link" }
+}
+
+/// Seats the player and gives the game's id. Joining twice is a success, even at a full table. The
+/// game row is locked, so two people can't take the last seat.
+pub fn join_pickup(viewer: Viewer, token: str) -> str needs { sql.Db } fails { sql.Error, LobbyProblem } {
+    sql.tx_write({ mut tx =>
+        let _ = tx.scalar_opt<str>(sql"""
+        SELECT id FROM "Game" WHERE join_token = $token FOR UPDATE
+        """)?
+        provide { sql.InTx(tx.id()) } { join_locked(viewer, token)? }
+    })?
+}
+
+priv fn join_locked(viewer: Viewer, token: str) -> str needs { sql.Db } fails { sql.Error, LobbyProblem } {
+    let .Some(lobby) = lobby_by_token(token)? else { fail LobbyProblem { message: "This lobby link is invalid or has expired.", why: "invalid_link" } }
+    let .Some(game) = load_game(lobby.id)? else { fail LobbyProblem { message: "This lobby no longer exists.", why: "invalid_link" } }
+    if !lobby.open { fail LobbyProblem { message: "This lobby is no longer accepting players.", why: "not_open" } }
+    if game.seats_player(viewer) { return game.id.clone() }
+    if lobby.expired { fail LobbyProblem { message: "This lobby has expired. Ask the host for a new one.", why: "expired" } }
+    if game.seats.len() >= rules.MAX_PLAYERS { fail LobbyProblem { message: "This lobby is full (${rules.MAX_PLAYERS} players maximum).", why: "full" } }
+    let me = viewer.clerk_id.clone()
+    let mine = sql"""
+        SELECT id, username AS name, accent_color AS color FROM "User" WHERE clerk_user_id = $me AND deactivated_at IS NULL
+        """.query_opt<RosterRow>()?
+    let .Some(mine) = mine else { fail no_account() }
+    let wanted: Vec<Option<str>> = [.Some(s.color.clone()) for s in game.seats]
+    wanted.push(mine.color.clone())
+    let colors = rules.assign_colors(wanted)
+    let (game_id, my_id, color) = (game.id.clone(), mine.id.clone(), colors[colors.len() - 1].clone())
+    let _ = sql"""
+        INSERT INTO "GamePlayers" (id, "gameId", "userId", accent_color, deck)
+        SELECT gen_random_uuid()::text, $game_id, id, $color, preferred_deck FROM "User" WHERE id = $my_id
+        """.exec()?
+    game_id
+}
+
+/// Starts the game and retires its link and code. Starting twice is a success.
+pub fn start_pickup(viewer: Viewer, game_id: str) needs { sql.Db } fails { sql.Error, LobbyProblem } {
+    sql.tx_write({ mut tx =>
+        let _ = tx.scalar_opt<str>(sql"""
+        SELECT id FROM "Game" WHERE id = $game_id FOR UPDATE
+        """)?
+        provide { sql.InTx(tx.id()) } { start_locked(viewer, game_id)? }
+    })?
+}
+
+priv fn start_locked(viewer: Viewer, game_id: str) needs { sql.Db } fails { sql.Error, LobbyProblem } {
+    let me = viewer.clerk_id.clone()
+    let hosting: Option<bool> = sql"""
+        SELECT u.clerk_user_id = $me FROM "Game" g JOIN "User" u ON u.id = g.host_user_id WHERE g.id = $game_id AND g.kind = 'PICKUP'
+        """.scalar_opt<bool>()?
+    let .Some(hosting) = hosting else { fail LobbyProblem { message: "This lobby no longer exists.", why: "invalid_link" } }
+    if !hosting { fail LobbyProblem { message: "Only the host can start this game.", why: "not_host" } }
+    let .Some(game) = load_game(game_id)? else { return }
+    if game.started { return }
+    if game.seats.len() < 2 { fail LobbyProblem { message: "At least two players are needed to start.", why: "too_few_players" } }
+    let _ = sql"""
+        UPDATE "Game" SET started_at = now() AT TIME ZONE 'utc', join_token = NULL, join_code = NULL WHERE id = $game_id
+        """.exec()?
+}
+
+pub fn pickup_page(problem: str, status: u16, p: Page) -> http.Response {
+    page(p, status) { b =>
+        b.raw(r#"<h1>New pickup game</h1><p class="sub">Everyone joins from their own phone with a link or a code. No Circle needed.</p><form method="post" action="/pickup" style="display:contents">"#)
+        if problem.len() > 0 { b.elem("p", [("class", "notice bad"), ("role", "alert")], problem) }
+        b.raw(r#"<fieldset><legend class="eyebrow">Guests without a phone</legend>"#)
+        guest_fields(mut b)
+        b.raw("</fieldset>")
+        target_choice(mut b)
+        b.raw(r#"<div class="sticky"><button class="btn" style="width:100%">Open the lobby</button></div></form>"#)
+    }
+}
+
+/// The lobby as a seated player sees it. It reloads itself when anyone joins or the host starts.
+pub fn lobby_page(lobby: Lobby, game: Game, hosting: bool, origin: str, problem: str, status: u16, p: Page) -> http.Response {
+    page(p, status) { b =>
+        let url = "$origin/join/${lobby.token.clone() ?? ""}"
+        b.raw("<div hidden")
+        let _ = b.attr("data-follow", "/games/${game.id}/version")
+        let _ = b.attr("data-version", game_version(game))
+        b.raw("></div>")
+        b.elem("p", [("class", "eyebrow")], "Pickup game · First to ${lobby.target}")
+        b.raw("<h1>Scan to sit down</h1>")
+        if problem.len() > 0 { b.elem("p", [("class", "notice bad"), ("role", "alert")], problem) }
+        b.raw(r#"<section class="card big" style="justify-items:center;text-align:center">"#)
+        if rules.qr(url) is .Some(code) { qr_picture(mut b, code, "QR code with the join link") }
+        b.raw(r#"<p class="sub">Or enter this code at "#)
+        let site = origin.split_once("://") catch { std.NotFound {} => std.text.Pair { before: "", after: origin.clone() } }
+        b.text("${site.after}/join")
+        b.raw(r#"</p><p class="fig code">"#)
+        b.text(lobby.code.clone() ?? "")
+        b.raw(r#"</p><p class="sub link">"#)
+        b.text(url)
+        b.raw("</p>")
+        if lobby.expired {
+            b.raw("<p>This lobby has expired, so nobody new can join. The host can still start with everyone already at the table.</p>")
+        } else if game.seats.len() >= rules.MAX_PLAYERS {
+            b.elem("p", [], "The table is full at ${rules.MAX_PLAYERS} players.")
+        }
+        b.raw("</section><section>")
+        b.elem("h2", [], "At the table (${game.seats.len()} of ${rules.MAX_PLAYERS})")
+        b.raw(r#"<ul class="card">"#)
+        for s in game.seats {
+            b.raw(r#"<li class="rival">"#)
+            mark(mut b, s.color, s.mark)
+            b.elem("span", [("class", "name")], s.name)
+            if s.guest { b.raw(r#"<span class="sub">Guest</span>"#) } else if lobby.host is .Some(h) && h == s.id { b.raw(r#"<span class="sub">Host</span>"#) }
+            b.raw("</li>")
+        }
+        b.raw("</ul></section>")
+        if !hosting {
+            b.raw(r#"<p class="sub">Waiting for the host to start.</p>"#)
+        } else {
+            b.raw(r#"<form method="post""#)
+            let _ = b.attr_url("action", "/games/${game.id}/start")
+            b.raw(r#"><button class="btn" style="width:100%""#)
+            if game.seats.len() < 2 { b.raw(" disabled") }
+            b.raw(">")
+            b.text(if game.seats.len() < 2 { "Waiting for one more player" } else { "Start with ${game.seats.len()} players" })
+            b.raw("</button></form>")
+        }
+    }
+}
+
+pub fn qr_picture(mut b: http.HtmlBuf, code: [bool], label: str) {
+    b.raw(r#"<svg class="qr" viewBox="-4 -4 45 45" role="img" shape-rendering="crispEdges""#)
+    let _ = b.attr("aria-label", label)
+    b.raw(r##"><path fill="#fff" d="M-4-4h45v45h-45z"/><path fill="#290806" d=""##)
+    for i in 0..code.len() {
+        if code[i] { b.text("M${i % rules.QR_SIZE} ${i / rules.QR_SIZE}h1v1h-1z") }
+    }
+    b.raw(r#""/></svg>"#)
+}
+
+/// What the join link shows, signed in or not. It names only the host.
+pub fn join_page(lobby: Lobby, players: u64, p: Page) -> http.Response {
+    page(p, 200) { b =>
+        b.elem("p", [("class", "eyebrow")], "Pickup game · First to ${lobby.target}")
+        b.elem("h1", [], if lobby.host_name is .Some(name) { "Join $name’s game" } else { "Join this pickup game" })
+        b.elem("p", [], "${if players == 1 { "1 player is" } else { "$players players are" }} waiting. Joining does not add you to a Circle.")
+        if p.signed_in {
+            b.raw(r#"<form method="post"><button class="btn" style="width:100%">Take a seat</button></form>"#)
+        } else {
+            b.raw(r#"<p>Sign in or create a Blitzer account, then open this link again.</p><a class="btn" href="/sign-in">Sign in</a>"#)
+        }
+    }
+}
+
+pub fn code_page(problem: str, status: u16, p: Page) -> http.Response {
+    page(p, status) { b =>
+        b.raw(r#"<h1>Join a pickup game</h1><p>The host’s screen shows a six-letter code.</p><form method="post" action="/join" style="display:contents">"#)
+        if problem.len() > 0 { b.elem("p", [("class", "notice bad"), ("role", "alert")], problem) }
+        b.raw(r#"<input class="field code" name="code" aria-label="Lobby code" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" required><button class="btn">Join</button></form>"#)
+    }
+}
