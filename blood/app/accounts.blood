@@ -18,7 +18,18 @@ pub service Accounts {
     fn renewed(token: str, nonce: str) -> Vec<str> fails { AccountsUnavailable };
     /// Ends one session everywhere it is used.
     fn end(session: str) fails { AccountsUnavailable };
+    /// Who an agent's access token speaks for, or `None` when it is not a live token for `audience`.
+    fn agent(token: str, audience: str) -> Option<Agent> fails { AccountsUnavailable };
+    /// The Circles a player belongs to.
+    fn circles(clerk_id: str) -> Vec<CircleName> fails { AccountsUnavailable };
+    /// How agents sign in at `host`, as the JSON document Clerk publishes there.
+    fn sign_in_server(host: str) -> str fails { AccountsUnavailable };
 }
+
+/// A player acting through an app they have let in, and what they let it do.
+pub struct Agent { pub clerk_id: str, pub scopes: Vec<str> }
+
+pub struct CircleName { pub id: str, pub name: str }
 
 /// The parts of a Clerk session token the app reads. Version 2 tokens carry the active Circle in
 /// `o`, version 1 tokens in `org_id`.
@@ -112,6 +123,56 @@ pub fn read_session(token: str, config: ClerkConfig, now: i64) -> Option<Viewer>
     .Some(Viewer { clerk_id: claims.sub.clone(), circle, session: claims.sid.clone() ?? "" })
 }
 
+/// The parts of an access token the app reads. Clerk writes scopes as a list or as one string.
+@derive(std.Json)
+priv struct AccessClaims {
+    sub: str
+    client_id: str
+    scp: Option<Vec<str>> = .None
+    scope: Option<str> = .None
+}
+
+/// Checks an access token that carries its own signature: its type, expiry and audience. A session
+/// token is signed by the same key but is of another type, so it never passes.
+pub fn read_access(token: str, audience: str, config: ClerkConfig, now: i64) -> Option<Agent> {
+    let policy = jwt.Validation {
+        allowed_algorithms: jwt.AlgorithmSet.empty(),
+        now,
+        leeway: LEEWAY_SECONDS,
+        reject_future_iat: true,
+        required_typ: .Some("at+jwt"),
+        audience: .Some(audience.clone()),
+    }
+    let payload = signed_payload(token, config, policy)?
+    let claims = std.json.decode<AccessClaims>(payload) catch { _ => return .None }
+    // Clerk's machine tokens name a machine here, not a player.
+    if claims.sub.len() == 0 || claims.sub.starts_with("mch_") || claims.client_id.len() == 0 { return .None }
+    let scopes: Vec<str> = if claims.scp is .Some(list) { list.clone() } else { [s.clone() for s in (claims.scope.clone() ?? "").split(" ")] }
+    .Some(Agent { clerk_id: claims.sub.clone(), scopes })
+}
+
+@derive(std.Json)
+priv struct TokenAsk { access_token: str }
+
+@derive(std.Json)
+priv struct TokenAnswer {
+    client_id: str
+    subject: str
+    scopes: Vec<str> = []
+    revoked: bool = false
+    expired: bool = false
+    aud: Option<Vec<str>> = .None
+}
+
+@derive(std.Json)
+priv struct MembershipPage { data: Vec<Membership>, total_count: u64 }
+
+@derive(std.Json)
+priv struct Membership { organization: Organization }
+
+@derive(std.Json)
+priv struct Organization { id: str, name: str }
+
 @derive(std.Json)
 priv struct MemberPage { data: Vec<Member>, total_count: u64 }
 
@@ -183,6 +244,48 @@ pub layer Accounts.Clerk(move config: ClerkConfig): Accounts needs { http.Client
             let _ = http.Client.execute(req)?.filter_status_ok()?
         } catch { _ => fail AccountsUnavailable {} }
     }
+
+    fn agent(token: str, audience: str) -> Option<Agent> fails { AccountsUnavailable } {
+        if token.contains(".") { return read_access(token, audience, config, std.sys.Clock.wall().ns / 1_000_000_000) }
+        let answer = try {
+            let req = http.ClientRequest.post("https://api.clerk.com/v1/oauth_applications/access_tokens/verify")
+                .with_json_body(std.json.encode(TokenAsk { access_token: token.clone() })).with_bearer(config.secret_key)?
+            http.Client.execute(req)?
+        } catch { _ => fail AccountsUnavailable {} }
+        // Clerk refusing the token is an answer. Clerk refusing this app, or failing, is not.
+        if answer.status == 401 || answer.status == 429 || answer.status >= 500 { fail AccountsUnavailable {} }
+        if answer.status != 200 { return .None }
+        let found = answer.json<TokenAnswer>() catch { _ => fail AccountsUnavailable {} }
+        let meant = found.aud is .Some(list) && list.contains(audience)
+        if found.revoked || found.expired || !meant { return .None }
+        if found.subject.len() == 0 || found.client_id.len() == 0 { return .None }
+        .Some(Agent { clerk_id: found.subject.clone(), scopes: found.scopes.clone() })
+    }
+
+    fn circles(clerk_id: str) -> Vec<CircleName> fails { AccountsUnavailable } {
+        let out: Vec<CircleName> = []
+        loop {
+            let found = try {
+                let url = "${user_url(clerk_id)}/organization_memberships?limit=$MEMBERS_PER_PAGE&offset=${out.len()}"
+                let req = http.ClientRequest.get(url).with_bearer(config.secret_key)?
+                http.Client.execute(req)?.filter_status_ok()?.json<MembershipPage>()?
+            } catch { _ => fail AccountsUnavailable {} }
+            for m in found.data {
+                let name = m.organization.name.trim()
+                out.push(CircleName { id: m.organization.id.clone(), name: if name.len() > 0 { name } else { "Circle" } })
+            }
+            if found.data.len() == 0 || out.len() >= found.total_count { break }
+        }
+        out
+    }
+
+    fn sign_in_server(host: str) -> str fails { AccountsUnavailable } {
+        let found = try {
+            let req = http.ClientRequest.get("https://$host/.well-known/oauth-authorization-server").with_timeout(http.ClientTimeout { total_ms: 5_000 })
+            http.Client.execute(req)?.filter_status_ok()?.json<std.json.Value>()?
+        } catch { _ => fail AccountsUnavailable {} }
+        found.encode()
+    }
 }
 
 @derive(std.Json)
@@ -218,6 +321,20 @@ pub layer Accounts.Local: Accounts needs { sql.Db } {
     fn remove(_clerk_id: str) fails { AccountsUnavailable } {}
     fn renewed(_token: str, _nonce: str) -> Vec<str> fails { AccountsUnavailable } { fail AccountsUnavailable {} }
     fn end(_session: str) fails { AccountsUnavailable } {}
+    fn agent(token: str, _audience: str) -> Option<Agent> fails { AccountsUnavailable } {
+        .Some(Agent { clerk_id: token.clone(), scopes: ["profile"] })
+    }
+
+    /// The Circles the player has sat down in, since nothing else says which are theirs.
+    fn circles(clerk_id: str) -> Vec<CircleName> fails { AccountsUnavailable } {
+        let ids = sql"""
+            SELECT DISTINCT g.organization_id AS id FROM "Game" g JOIN "GamePlayers" p ON p."gameId" = g.id JOIN "User" u ON u.id = p."userId"
+            WHERE u.clerk_user_id = $clerk_id AND g.kind = 'CIRCLE' AND g.organization_id IS NOT NULL ORDER BY 1
+            """.query_as<IdRow>() catch { _ => fail AccountsUnavailable {} }
+        [CircleName { id: r.id.clone(), name: r.id.clone() } for r in ids]
+    }
+
+    fn sign_in_server(_host: str) -> str fails { AccountsUnavailable } { fail AccountsUnavailable {} }
 }
 
 @derive(sql.Row)

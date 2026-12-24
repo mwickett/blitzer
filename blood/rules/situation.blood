@@ -1,0 +1,144 @@
+/// Where a game stands between rounds, for reading out at the table. Players are seats.
+namespace rules
+
+/// Pace looks at this many of the latest rounds, where a player's current run shows.
+priv const PACE_ROUNDS: u64 = 3
+
+pub struct Stand {
+    pub seat: u64
+    pub total: i64
+    /// From 1. Tied players share a place.
+    pub place: u64
+    pub behind: i64
+    pub to_win: i64
+    pub last: Option<i64>
+    /// Average of the latest rounds, to one decimal.
+    pub pace: Option<f64>
+    /// Rounds to the target at that pace. `None` for anyone who isn't gaining.
+    pub rounds_at_pace: Option<i64>
+    /// Their best round of this game would get them there.
+    pub could_finish: bool
+    /// Rounds blitzed in a row, up to the latest one.
+    pub blitz_run: u64
+}
+
+pub struct Situation {
+    /// Best total first.
+    pub players: Vec<Stand>
+    /// `None` while tied in front, and before the first round.
+    pub leader: Option<u64>
+    pub margin: i64
+    pub lead_changes: u64
+}
+
+/// One decimal, halves rounded up.
+pub fn round1(x: f64) -> f64 { (x * 10.0 + 0.5).floor() / 10.0 }
+
+/// `12.5`, and `12` rather than `12.0`.
+pub fn decimal(x: f64) -> str {
+    let s = std.text.fmt_f64_fixed(x, 1)
+    if s.ends_with(".0") { s[0..s.len() - 2].clone() } else { s }
+}
+
+/// `1 game`, `2 games`.
+priv fn plural(n: i64, noun: str) -> str {
+    if n == 1 { "1 $noun" } else if noun == "blitz" { "$n blitzes" } else { "$n ${noun}s" }
+}
+
+pub fn situation(names: [str], rounds: [Round], target: i64) -> Situation {
+    let seats = names.len()
+    let n = rounds.len()
+    let sums = totals(seats, rounds)
+    let out = Situation { players: [], leader: .None, margin: 0, lead_changes: lead_changes(seats, rounds).len() }
+    let top = sums[ranking(sums)[0]]
+    for seat in 0..seats {
+        let place: u64 = 1
+        for t in sums {
+            if t > sums[seat] { place += 1 }
+        }
+        let to_win = std.num.max(target - sums[seat], 0)
+        let recent = std.num.min(n, PACE_ROUNDS)
+        let gained: i64 = 0
+        for r in n - recent..n { gained += rounds[r].points(seat) }
+        let best = MIN_ROUND_SCORE
+        let blitz_run: u64 = 0
+        for r in rounds {
+            best = std.num.max(best, r.points(seat))
+            blitz_run = if r.hands[seat] is .Some(h) && h.blitzed() { blitz_run + 1 } else { 0 }
+        }
+        let pace: Option<f64> = if n == 0 { .None } else { .Some(round1(gained.to_f64() / recent.to_f64())) }
+        let rounds_at_pace: Option<i64> = if to_win == 0 {
+            .Some(0)
+        } else if pace is .Some(p) && p > 0.0 {
+            .Some((to_win.to_f64() / p).ceil().to_i64())
+        } else {
+            .None
+        }
+        let last: Option<i64> = if n == 0 { .None } else { .Some(rounds[n - 1].points(seat)) }
+        out.players.push(Stand {
+            seat, total: sums[seat], place, behind: top - sums[seat], to_win, last, pace, rounds_at_pace,
+            could_finish: n > 0 && to_win > 0 && best >= to_win, blitz_run,
+        })
+    }
+    out.players.sort_by { a, b => if a.total != b.total { b.total.cmp(a.total) } else { names[a.seat].cmp(names[b.seat]) } }
+    if n > 0 && seats > 1 && out.players[1].place > 1 {
+        out.leader = .Some(out.players[0].seat)
+        out.margin = out.players[1].behind
+    }
+    out
+}
+
+/// The situation in sentences, the standing first and the talking points after it.
+pub fn Situation.tell(s: Situation, names: [str], rounds: u64, target: i64, finished: bool) -> Vec<str> {
+    if rounds == 0 { return ["No rounds yet. First to $target wins."] }
+    let out: Vec<str> = []
+    let front = s.players[0]
+    let ahead = names[front.seat].clone()
+    if s.leader is .None {
+        if !finished {
+            let tied: Vec<str> = [names[p.seat].clone() for p in s.players if p.place == 1]
+            out.push("${std.text.join(tied, " and ")} are tied for the lead on ${front.total}.")
+        }
+    } else if finished {
+        out.push("$ahead won by ${plural(s.margin, "point")}.")
+    } else {
+        out.push("$ahead leads by ${plural(s.margin, "point")} and needs ${front.to_win} more.")
+    }
+    let took: u64 = 0
+    let shared = false
+    for i in 1..s.players.len() {
+        let (mine, best) = (s.players[i].last ?? 0, s.players[took].last ?? 0)
+        if mine == best { shared = true }
+        if mine > best {
+            took = i
+            shared = false
+        }
+    }
+    if !shared { out.push("${names[s.players[took].seat]} took round $rounds with ${s.players[took].last ?? 0}.") }
+    for p in s.players {
+        if p.blitz_run >= 2 { out.push("${names[p.seat]} has blitzed ${p.blitz_run} rounds running.") }
+    }
+    if s.lead_changes >= 2 { out.push("The lead has changed hands ${s.lead_changes} times.") }
+    if finished { return out }
+    let close: Vec<str> = [names[p.seat].clone() for p in s.players if p.could_finish]
+    if close.len() > 0 {
+        out.push("${std.text.join(close, " and ")} could finish it next round with a big one.")
+    } else if s.leader is .Some(_) && rounds >= 2 && front.rounds_at_pace is .Some(more) {
+        out.push("At this pace $ahead gets there in about ${plural(more, "more round")}.")
+    }
+    out
+}
+
+/// Rounds of this game that tie or beat the Circle's highest. The record book only counts finished
+/// games, so it catches up when this one ends.
+pub fn record_watch(names: [str], rounds: [Round], highest: i64) -> Vec<str> {
+    let out: Vec<str> = []
+    if rounds.len() == 0 { return out }
+    for seat in 0..names.len() {
+        let best = MIN_ROUND_SCORE
+        for r in rounds { best = std.num.max(best, r.points(seat)) }
+        if best > highest { out.push("${names[seat]}'s $best beats the Circle record round of $highest.") }
+        if best == highest { out.push("${names[seat]}'s $best ties the Circle record round.") }
+    }
+    out
+}

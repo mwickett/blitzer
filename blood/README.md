@@ -6,7 +6,7 @@ A rewrite of Blitzer in [Blood](https://github.com/anomalyco/blood), growing bes
 | --- | --- |
 | `rules` | Scoring, round checks, standings, the score pad's behaviour, player colours. No I/O, shared by server and browser. |
 | `pad` | The score pad compiled to WebAssembly. `assets/app.js` only passes it key presses and draws the result. |
-| `app` | The server: pages, score writes, Clerk sessions. |
+| `app` | The server: pages, score writes, Clerk sessions, and the MCP server agents use. |
 
 ## Run it
 
@@ -21,6 +21,8 @@ DATABASE_URL=postgres://... BLITZER_ACCOUNTS=local ./dist/blitzer
 
 `BLITZER_ACCOUNTS=local` trusts an unsigned `__session=<clerk id>:<circle id>` cookie and only listens on this machine. Without it the server checks Clerk sessions and needs `CLERK_JWT_KEY` (the PEM public key), `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` and `BLITZER_ORIGIN`. Sign-in uses Clerk's hosted page for that instance unless `BLITZER_SIGN_IN_URL` names another. `CLERK_WEBHOOK_SIGNING_SECRET` turns on `/api/webhooks`, and `RESEND_API_KEY` turns on email. Stories, recaps and Insights need `OPENAI_API_KEY` and `NEXT_PUBLIC_POSTHOG_KEY`, and show only for players with the `llm-features` flag. `OPENAI_BASE_URL` and `NEXT_PUBLIC_POSTHOG_HOST` can point at stand-ins, over plain HTTP with local accounts. It listens on this machine unless `BLITZER_LISTEN=all`.
 
+Agents connect to `/mcp` with a Clerk access token issued for that address, which is `BLITZER_ORIGIN` and `/mcp` unless `MCP_RESOURCE_URL` says otherwise. With local accounts the token is just a Clerk id.
+
 `./test.sh app` runs the server's tests against a throwaway Postgres. `blood test rules` and `blood test pad` need no database.
 
 ## Before this could replace the live app
@@ -30,4 +32,5 @@ DATABASE_URL=postgres://... BLITZER_ACCOUNTS=local ./dist/blitzer
 - Email is written and tested against a stand-in only. No real message has been sent. Mail waiting in memory is lost if the server crashes, though not when it is stopped normally.
 - Up to 24 pages are made at once (`app/serve.blood`), so 24 slow queries or stories would hold up everyone else.
 - Stories, recaps and Insights are tested against a stand-in for OpenAI and PostHog, not the real services. Insights shows each answer when it is complete, where the current app shows it as it is written.
-- Not ported: pictures for sharing a year, MCP, photos, forecasts, guides, dashboard customising, analytics and error reporting.
+- The MCP server's token checks are tested against a stand-in for Clerk, and no real agent has connected. Its tools say the same sentences and numbers as the current app's, but give dates as days and name some fields differently, mostly in Year in Blitz. Clerk's tool-use reports and feedback tool are not ported.
+- Not ported: pictures for sharing a year, photos, forecasts, guides, dashboard customising, analytics and error reporting.

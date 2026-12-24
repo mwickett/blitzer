@@ -1,0 +1,71 @@
+namespace rules
+
+/// Ana, Ben and Zoë's game, with rounds as typed totals.
+priv fn game_night(day: str, winner: u64, rounds: [Vec<i64>]) -> Finished {
+    Finished {
+        id: "g-$day", day: day.clone(), winner: .Some(winner), target: 75,
+        players: [Player { id: name.clone(), name: name.clone() } for name in ["Ana", "Ben", "Zoë Lee"]],
+        rounds: [Round { hands: [.Some(.Total(points)) for points in row] } for row in rounds],
+    }
+}
+
+priv fn dealt(rows: [Vec<(i64, i64)>]) -> Vec<Round> {
+    [Round { hands: [.Some(.Cards { blitz: c.0, played: c.1 }) for c in row] } for row in rows]
+}
+
+test "the situation names the leader, the pace and who could finish" {
+    let names = ["Ana", "Ben"]
+    let rounds = dealt([[(0, 30), (5, 12)], [(0, 25), (3, 20)]])
+    let s = situation(names, rounds, 75)
+    assert s.leader == .Some(0) && s.margin == 39
+    assert s.players[0].pace == .Some(27.5) && s.players[0].rounds_at_pace == .Some(1) && s.players[0].blitz_run == 2
+    assert s.players[1].behind == 39 && !s.players[1].could_finish
+    assert s.tell(names, 2, 75, false) == [
+        "Ana leads by 39 points and needs 20 more.", "Ana took round 2 with 25.", "Ana has blitzed 2 rounds running.",
+        "Ana could finish it next round with a big one.",
+    ]
+    assert situation(names, [], 75).tell(names, 0, 75, false) == ["No rounds yet. First to 75 wins."]
+    assert record_watch(names, rounds, 30) == ["Ana's 30 ties the Circle record round."]
+    let level = situation(names, dealt([[(0, 10), (1, 12)]]), 75)
+    assert level.leader is .None && level.tell(names, 1, 75, false) == ["Ana and Ben are tied for the lead on 10."]
+}
+
+test "form counts places, streaks and an even share" {
+    let games = [
+        game_night("2026-01-01", 1, [[10, 40, 5], [10, 40, 5]]),
+        game_night("2026-02-01", 0, [[-5, 20, 5], [40, 20, 5], [20, 5, 5], [30, 5, 5]]),
+        game_night("2026-02-02", 0, [[40, 38, 5], [40, 38, 5]]),
+    ]
+    let f = form(games, "Ana", "2026-02-01")
+    assert f.places == [2, 1] && f.month.games == 2 && f.verdict == "too_early"
+    assert f.overall.above_even == 1.0 && f.streak == .Some((true, 2)) && f.best_streak == 2
+    assert f.biggest_comeback == .Some(25) && f.fastest_win == .Some(2) && f.worst_round == .Some(-5)
+    assert f.shape == .Some("closer") && f.later == .Some(30.0)
+    assert f.tell().contains("You've won 2 of 3 games, 67 percent. For the table sizes you play, that's 1 win more than an even share.")
+    let (winners, said) = recent_winners(games)
+    assert winners == ["Ana", "Ana", "Ben"]
+    assert said == ["Ana is the one to beat: 2 wins in the last 3 games.", "Ana won the last game.", "That's 2 in a row for Ana."]
+}
+
+test "an opponent is found by how their name is said" {
+    let games = [game_night("2026-01-01", 1, [[10, 40, 5], [10, 40, 5]]), game_night("2026-02-02", 0, [[40, 38, 5], [40, 38, 5]])]
+    let met = opponents(games, "Ana")
+    assert who_is(met, "zoe") == who_is(met, "LEE") && who_is(met, "lee").len() == 1
+    assert who_is(met, "e").len() == 2 && who_is(met, "Dan").len() == 0
+    let m = meetings(games, "Ana", met[who_is(met, "ben")[0]])
+    assert m.ahead == 1 && m.behind == 1 && m.average == -28.0 && m.run == .Some((true, 1))
+    assert m.tell() == [
+        "It's level at 1 each: that's who finished with more points across 2 games together.", "Outright wins: you 1, Ben 1.",
+        "Ben finishes 28 points ahead on average.", "Last time: you 80, Ben 76.",
+    ]
+}
+
+test "badges and years read aloud" {
+    let games = [game_night("2026-02-02", 0, [[40, 38, 5], [40, 38, 5]])]
+    let lines = badges_aloud(badge_progress(games, "Ana"))
+    assert lines[0] == "You have 3 of 12 badges."
+    assert lines[1] == "Closest next step: 1 more blitz for bronze Blitzer."
+    let y = player_year(games, "Ana", 2026)
+    assert y.tell(2026, { m => m.clone() })[0] == "In 2026 you finished 1 game and won 1, with 0 blitzes along the way."
+    assert circle_year(games).tell(2026, "Family").contains("Closest finish: Ana by 4 points.")
+}
