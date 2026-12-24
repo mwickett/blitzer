@@ -6,6 +6,13 @@ pub fn accents() -> Vec<str> {
     ["#356f9f", "#c44536", "#8f6a0a", "#2f7a45", "#b85320", "#9b4d5a", "#6b4f8f", "#4f4640"]
 }
 
+/// The four printed decks.
+pub fn decks() -> Vec<str> { ["plow", "pump", "bucket", "carriage"] }
+
+pub fn deck_name(deck: str) -> str {
+    if deck.len() == 0 { "" } else { "${std.text.upper(deck[0..1])}${deck[1..deck.len()]}" }
+}
+
 /// One colour a seat. The first seat to ask for a colour keeps it; everyone else gets the next
 /// free one, and the palette repeats only when it runs out.
 pub fn assign_colors(wanted: [Option<str>]) -> Vec<str> {

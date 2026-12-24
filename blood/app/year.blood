@@ -82,7 +82,7 @@ priv fn year_moments(mut b: http.HtmlBuf, found: [rules.YearMoment]) {
 
 priv fn times(n: u64) -> str { if n == 1 { "once" } else { "$n times" } }
 
-pub fn year_page(year: i64, over: bool, games: [rules.Finished], viewer: Viewer, p: Page) -> http.Response {
+pub fn year_page(year: i64, over: bool, games: [rules.Finished], viewer: Viewer, origin: str, p: Page) -> http.Response {
     let y = rules.player_year(games, viewer.clerk_id, year)
     page(p, 200) { b =>
         year_head(mut b, if over { "Your $year" } else { "Your $year so far" }, if over {
@@ -102,6 +102,11 @@ pub fn year_page(year: i64, over: bool, games: [rules.Finished], viewer: Viewer,
             year_stories(mut b, y, games)
             year_moments(mut b, y.moments)
             if y.badges.len() > 0 { year_badges(mut b, y.badges) }
+            let name = ""
+            for one in games[games.len() - 1].players {
+                if one.id == viewer.clerk_id { name = one.name.clone() }
+            }
+            player_year_poster(mut b, y, name, year, over, origin)
         }
         b.raw(r#"<p class="row">"#)
         if viewer.circle is .Some(_) {
@@ -149,7 +154,7 @@ priv fn year_badges(mut b: http.HtmlBuf, won: [rules.YearBadge]) {
     b.raw("</ul></section>")
 }
 
-pub fn circle_year_page(year: i64, over: bool, games: [rules.Finished], p: Page) -> http.Response {
+pub fn circle_year_page(year: i64, over: bool, games: [rules.Finished], origin: str, p: Page) -> http.Response {
     let y = rules.circle_year(games)
     page(p, 200) { b =>
         year_head(mut b, "Your Circle’s $year${if over { "" } else { " so far" }}", if over {
@@ -179,6 +184,7 @@ pub fn circle_year_page(year: i64, over: bool, games: [rules.Finished], p: Page)
             if y.busiest_day is .Some(d) { story(mut b, "Busiest day", short_day(d.0), "${count(d.1, "game")} finished", "") }
             b.raw("</ul></section>")
             year_moments(mut b, y.moments)
+            circle_year_poster(mut b, y, year, over, origin)
         }
         b.raw(r#"<p class="row"><a class="btn paper small""#)
         let _ = b.attr_url("href", "/year/$year")

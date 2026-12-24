@@ -153,8 +153,9 @@ priv fn insert_game(clerk_id: str, circle: str, target: i64, seats: str) -> str 
             SELECT seat.guest_id, seat.name, u.id, $circle FROM seat JOIN "User" u ON u.clerk_user_id = $clerk_id WHERE seat.name IS NOT NULL
             RETURNING id
         ), players AS (
-            INSERT INTO "GamePlayers" (id, "gameId", "userId", "guestId", accent_color)
-            SELECT gen_random_uuid()::text, game.id, seat.user_id, seat.guest_id, seat.color FROM seat, game RETURNING id
+            INSERT INTO "GamePlayers" (id, "gameId", "userId", "guestId", accent_color, deck)
+            SELECT gen_random_uuid()::text, game.id, seat.user_id, seat.guest_id, seat.color, u.preferred_deck
+            FROM game CROSS JOIN seat LEFT JOIN "User" u ON u.id = seat.user_id RETURNING id
         )
         SELECT id FROM game
         """.scalar<str>()?

@@ -446,8 +446,7 @@ priv fn my_games(who: Caller) -> Vec<rules.Finished> needs { sql.Db } fails { sq
 }
 
 priv fn my_stats(who: Caller) -> str needs { sql.Db } fails { sql.Error } {
-    let month: str = sql"SELECT to_char(now() AT TIME ZONE 'utc' - interval '30 days 10 hours', 'YYYY-MM-DD')".scalar<str>()?
-    let f = rules.form(my_games(who)?, who.clerk_id, month)
+    let f = rules.form(my_games(who)?, who.clerk_id, month_ago()?)
     std.json.encode(StatsJson {
         sampled_games: f.games, form: f.verdict.clone(), overall: window_json(f.overall), last_10_games: window_json(f.recent),
         last_30_days: window_json(f.month), places: f.places.clone(),

@@ -1,0 +1,29 @@
+/// Previews, invitations and pictures of a result.
+namespace app
+
+test "a finished game can be shared, and says no more than its public page" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
+            let game = seed_game("CIRCLE", 40)?
+            let me = "ana-$game"
+            let _ = sql"""
+                UPDATE "User" SET username = 'Zoë <b>' || right($me, 4) WHERE clerk_user_id = $me
+                """.exec()?
+            let early = shown(send(.Get, "/games/$game", "", "none", ""))?
+            assert early.contains("A game of Dutch Blitz on Blitzer") && early.contains("noindex")
+            assert send(.Post, "/games/$game/rounds/new", "$me:org_1", "same-origin", "number=1&mode=cards&b0=0&c0=40&b1=3&c1=14").status == 303
+            let public = shown(send(.Get, "/games/$game", "", "none", ""))?
+            assert public.contains("won at Dutch Blitz, 40 to 8") && public.contains("https://blitzer.example.test/games/$game")
+            assert public.contains("Scored with Blitzer") && !public.contains("Bring your guests along") && !public.contains("<b>")
+            assert shown(send(.Get, "/games/$game?invite=1", "", "none", ""))?.contains("Make your next game count")
+            let mine = shown(send(.Get, "/games/$game", "$me:org_1", "none", ""))?
+            assert mine.contains("Ben, you finished our Dutch Blitz game with 8 points!") && !mine.contains("Create a free account")
+            let year = today()?[0..4].clone()
+            assert shown(send(.Get, "/year/$year", "$me:org_1", "none", ""))?.contains("Share your year")
+            assert shown(send(.Get, "/year/$year/circle", "$me:org_1", "none", ""))?.contains("Our $year")
+        }
+    }
+    assert possessive("Chris") == "Chris’" && possessive("Mary") == "Mary’s"
+}

@@ -2,7 +2,7 @@
 namespace app
 
 /// The table between rounds, or the result: who is where, and every round.
-pub fn game_page(g: Game, may_score: bool, won: [(rules.Badge, str)], assisted: bool, photos: [Photo], photos_on: bool, p: Page) -> http.Response {
+pub fn game_page(g: Game, may_score: bool, won: [(rules.Badge, str)], assisted: bool, photos: [Photo], photos_on: bool, origin: str, invited: bool, p: Page) -> http.Response {
     let rounds = g.hands()
     let sums = rules.totals(g.seats.len(), rounds)
     let order = rules.ranking(sums)
@@ -18,7 +18,7 @@ pub fn game_page(g: Game, may_score: bool, won: [(rules.Badge, str)], assisted: 
         b.elem("h1", [], headline(g, sums, order))
         if g.tag is .Some(tag) {
             b.raw(r#"<p><a class="sub""#)
-            let _ = b.attr_url("href", games_url("all", tag, ""))
+            let _ = b.attr_url("href", games_url(Filter { tag: tag.clone() }, ""))
             b.raw(">")
             b.text("#$tag")
             b.raw("</a></p>")
@@ -38,6 +38,11 @@ pub fn game_page(g: Game, may_score: bool, won: [(rules.Badge, str)], assisted: 
         if g.rounds.len() > 0 { round_table(mut b, g, may_score) }
         photo_section(mut b, g, photos, may_score && photos_on)
         note_section(mut b, g, may_score)
+        if g.finished {
+            result_share(mut b, g, origin)
+            if may_score { guest_invites(mut b, g, origin) }
+        }
+        if !p.signed_in { scored_with(mut b, invited) }
         if may_score { actions(mut b, g) }
     }
 }
