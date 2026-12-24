@@ -1,0 +1,95 @@
+/// What is told to PostHog and Sentry, against stand-ins for both.
+namespace app
+
+const VISITOR: str = "0b7b5d5e-1111-4222-8333-123456789abc"
+
+priv fn taken(waiting: std.sync.Channel<Note>) -> str {
+    let all: Vec<Note> = []
+    let _ = waiting.drain(mut all)
+    let lines: Vec<str> = []
+    for note in all {
+        match note {
+            .Event { who, name, facts, .. } => lines.push("$who $name $facts"),
+            .Fault { fault } => lines.push("fault ${std.json.encode(fault)}"),
+        }
+    }
+    std.text.join(lines, "\n")
+}
+
+test "addresses lose join tokens and queries" {
+    assert scrub("https://b.test/join/s3cret/x?a=1#b") == "https://b.test/join/[token]/x"
+    assert scrub("at go (https://b.test/join/s3cret:3:4) and /games?tag=Mom's done") == "at go (https://b.test/join/[token]) and /games's done"
+    assert scrub("/games/1") == "/games/1"
+    assert stable_id("user_signed_up:user_1").len() == 36 && stable_id("a") == stable_id("a") && stable_id("a") != stable_id("b")
+}
+
+test "a page's reports belong to whoever is signed in, and hold only what is expected" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        let waiting: std.sync.Channel<Note> = std.sync.Channel.new(50)
+        defer waiting.close_drain({ move _note => })
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Queue(waiting), Photos.Off, Blitzer(site()) } {
+            let view = "{\"visitor\":\"$VISITOR\",\"name\":\"$$pageview\",\"path\":\"/join/s3cret?x=1\",\"from\":\"news.test\"}"
+            assert send(.Post, "/seen", "", "same-origin", view).status == 204
+            let anonymous = taken(waiting)
+            assert anonymous.starts_with("$VISITOR $$pageview") && anonymous.contains("/join/[token]\"") && !anonymous.contains("s3cret")
+            assert send(.Post, "/seen", "ana:org_1", "same-origin", view).status == 204
+            let known = taken(waiting)
+            assert known.contains("ana $$identify {\"$$anon_distinct_id\":\"$VISITOR\"}") && known.contains("\nana $$pageview")
+            // Nobody can speak as someone else, from elsewhere, or about anything they like.
+            assert send(.Post, "/seen", "", "same-origin", "{\"visitor\":\"user_ana\",\"name\":\"$$pageview\",\"path\":\"/\"}").status == 400
+            assert send(.Post, "/seen", "", "cross-site", view).status == 403
+            assert send(.Post, "/seen", "ana", "same-origin", "{\"name\":\"delete_account\",\"path\":\"/\"}").status == 400
+            assert send(.Post, "/seen", "", "same-origin", "{\"path\":\"/join/s3cret\",\"fault\":{\"kind\":\"TypeError\",\"message\":\"bad /join/s3cret\",\"place\":\"\"}}").status == 204
+            let fault = taken(waiting)
+            assert fault.contains("TypeError") && fault.contains("\"place\":\"/join/[token]\"") && !fault.contains("s3cret")
+        }
+    }
+}
+
+test "what players do is counted without names" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        let waiting: std.sync.Channel<Note> = std.sync.Channel.new(50)
+        defer waiting.close_drain({ move _note => })
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Queue(waiting), Photos.Off, Blitzer(site()) } {
+            let seed = seed_game("CIRCLE", 75)?
+            let ana = "ana-$seed"
+            assert send(.Post, "/games", "$ana:org_1", "same-origin", "guest=ANA-$seed&guest=Secretname&target=50").status == 303
+            let made = taken(waiting)
+            assert made.starts_with("$ana create_game") && made.contains("\"guestPlayerCount\":1") && made.contains("\"source\":\"app\"") && !made.contains("Secretname")
+            assert send(.Post, "/join", ana, "same-origin", "code=NOPE99").status == 422
+            assert taken(waiting) == "$ana join_pickup_game_rejected {\"reason\":\"invalid_link\"}"
+            assert send(.Post, "/games/$seed/note", "$ana:org_1", "same-origin", "note=Private+words&tag=").status == 303
+            assert taken(waiting) == "$ana game_note_saved {\"game_id\":\"$seed\",\"has_note\":true,\"has_tag\":false}"
+        }
+    }
+}
+
+test "reports go out together, and a failure reaches both services" {
+    provide { std.sys.Host, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/batch/", 200, "{}")
+        http.ClientStubCtrl.on_post("/api/77/envelope/", 200, "{}")
+        let waiting: std.sync.Channel<Note> = std.sync.Channel.new(10)
+        defer waiting.close_drain({ move _note => })
+        provide { Reports.Queue(waiting) } {
+            report("user_1", "create_game", [("game_id", .Text("g\"1"))])
+            Reports.send(.Event { who: "user_2", name: "user_signed_up", facts: "{}", id: stable_id("x"), at: "2026-01-01T00:00:00Z" })
+            report_fault("/games/{id}", "POST", "Busy")
+        }
+        waiting.close()
+        report_all(waiting, ReportsConfig { posthog_key: "phc", posthog_url: "https://ph.test", sentry: sentry_site("https://abc@sentry.test/77"), environment: "preview", release: "r1" })
+        let out = http.ClientStubCtrl.requests()
+        assert out.len() == 2
+        let sentry: str = match out[0].body { .Bytes { data } => std.bytes.to_str(data)?, _ => "" }
+        assert out[0].headers.get("x-sentry-auth") is .Some(auth) && auth.contains("sentry_key=abc")
+        assert sentry.contains("\"transaction\":\"POST /games/{id}\"") && sentry.contains("\"type\":\"Busy\"") && sentry.contains("\"environment\":\"preview\"")
+        let batch = std.json.Value.parse(match out[1].body { .Json { data } => data.clone(), _ => "" })?.get("batch")?
+        assert batch.at(0)?.get("properties")?.get("game_id")?.as_str() == .Some("g\"1")
+        assert batch.at(1)?.get("uuid")?.as_str() == .Some(stable_id("x"))
+        assert batch.at(2)?.get("event")?.as_str() == .Some("$$exception")
+    }
+    assert sentry_site("nonsense") is .None && sentry_site("") is .None
+}

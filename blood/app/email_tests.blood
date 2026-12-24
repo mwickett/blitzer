@@ -16,7 +16,7 @@ test "players hear once when a game is won, and not about later corrections" {
         provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool), Assistant.Off } {
             let waiting: std.sync.Channel<Job> = std.sync.Channel.new(10)
             defer waiting.close_drain({ move _job => })
-            provide { Jobs.Queue(waiting) } {
+            provide { Jobs.Queue(waiting), Reports.Off } {
             http.ClientStubCtrl.on_post(RESEND, 200, "{\"id\":\"1\"}")
             let game = seed_game("CIRCLE", 40)?
             let me = ana(game, .Some("org_1"))
@@ -46,10 +46,10 @@ test "only being told to slow down is worth another try" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic } {
         let pool = connect()?
         defer pool.close()
-        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool), Assistant.Off } {
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool), Assistant.Off, Reports.Off } {
             let game = seed_game("CIRCLE", 40)?
             for (status, tries) in [(429u16, 3u64), (500u16, 1u64)] {
-                provide { http.Client.Stub(.empty()) } {
+                provide { http.Client.Stub(.empty()), Reports.Off } {
                     http.ClientStubCtrl.on_post(RESEND, status, "{}")
                     send_welcome("ana-$game", post())?
                     assert http.ClientStubCtrl.request_count() == tries
@@ -70,7 +70,7 @@ test "a player who asked for a style gets their own story" {
     provide { std.sys.Host, std.tasks.Tasks.Deterministic } {
         let pool = connect()?
         defer pool.close()
-        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool), Jobs.Off, Assistant.Fake("") } {
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool), Jobs.Off, Reports.Off, Assistant.Fake("") } {
             http.ClientStubCtrl.on_post(RESEND, 200, "{}")
             let game = seed_game("CIRCLE", 40)?
             assert attempt(game, ana(game, .Some("org_1")), .New { number: 1 }, cards((0, 40), (5, 10))) == "saved"

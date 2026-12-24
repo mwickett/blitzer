@@ -39,7 +39,7 @@ pub fn letter_key(scope: str, about: str) -> str {
     out
 }
 
-priv fn deliver(l: Letter, post: Post) -> bool needs { http.Client, std.tasks.Tasks, std.sys.Stdio } {
+priv fn deliver(l: Letter, post: Post) -> bool needs { http.Client, Reports, std.tasks.Tasks, std.sys.Stdio } {
     let body = std.json.encode(LetterJson {
         from: SENDER, to: [l.to.clone()], subject: l.subject.clone(), html: letter_html(l, post.origin), text: letter_text(l),
     })
@@ -53,6 +53,7 @@ priv fn deliver(l: Letter, post: Post) -> bool needs { http.Client, std.tasks.Ta
         // Only being told to slow down is worth another try.
         if status != 429 || attempt == TRIES {
             std.sys.Stdio.eprintln("An email was not sent (status $status)")
+            report("blitzer-server", "email_send_failed", [("status", .Number(status.to_i64())), ("attempts", .Number(attempt))])
             return false
         }
         pause(post.pause_ms * 2 * attempt)
@@ -64,7 +65,7 @@ priv fn pause(ms: i64) needs { std.tasks.Tasks } {
     if ms > 0 { std.tasks.sleep(std.time.millis(ms)) catch { _ => return } }
 }
 
-pub fn send_welcome(clerk_id: str, post: Post) needs { sql.Db, http.Client, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error } {
+pub fn send_welcome(clerk_id: str, post: Post) needs { sql.Db, http.Client, Reports, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error } {
     if post.key.len() == 0 { return }
     let found = sql"""
         SELECT id, clerk_user_id AS clerk_id, email, username, '' AS style FROM "User" WHERE clerk_user_id = $clerk_id AND deactivated_at IS NULL
@@ -108,7 +109,7 @@ priv fn stories(g: Game, players: [Recipient]) -> Vec<(str, str)> needs { sql.Db
 }
 
 /// Tells everyone with an account who won, unless a correction has changed the result since.
-pub fn send_results(game: str, winner: str, post: Post) needs { sql.Db, http.Client, Assistant, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error } {
+pub fn send_results(game: str, winner: str, post: Post) needs { sql.Db, http.Client, Assistant, Reports, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error } {
     if post.key.len() == 0 { return }
     let .Some(g) = load_game(game)? else { return }
     if !g.finished || g.winner_id != .Some(winner.clone()) { return }
@@ -118,6 +119,7 @@ pub fn send_results(game: str, winner: str, post: Post) needs { sql.Db, http.Cli
     let .Some(now) = load_game(game)? else { return }
     let .Some(seat) = seat_of(now.seats, winner) else { return }
     let name = now.seats[seat].name.clone()
+    let failed: i64 = 0
     for i in 0..players.len() {
         if i > 0 { pause(post.pause_ms) }
         let r = players[i]
@@ -126,7 +128,7 @@ pub fn send_results(game: str, winner: str, post: Post) needs { sql.Db, http.Cli
         for (id, text) in told {
             if id == r.id { story = text.clone() }
         }
-        let _ = deliver(Letter {
+        let sent = deliver(Letter {
             to: r.email.clone(),
             subject: if won { "You won at Dutch Blitz" } else { "$name won at Dutch Blitz" },
             title: "Game over",
@@ -136,7 +138,9 @@ pub fn send_results(game: str, winner: str, post: Post) needs { sql.Db, http.Cli
             link: "${post.origin}/games/$game",
             key: letter_key("game-complete", "$game:${r.email}"),
         }, post)
+        if !sent { failed += 1 }
     }
+    report("blitzer-server", "email_batch_completed", [("game_id", .Text(game.clone())), ("recipient_count", .Number(players.len().to_i64())), ("failed_count", .Number(failed))])
 }
 
 priv fn letter_text(l: Letter) -> str {

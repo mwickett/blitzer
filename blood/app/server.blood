@@ -70,12 +70,13 @@ priv const ROBOTS: u32 = 45
 priv const MANIFEST: u32 = 46
 priv const ADD_PHOTO: u32 = 47
 priv const REMOVE_PHOTO: u32 = 48
+priv const SEEN: u32 = 49
 // Agents' addresses come last. Each method needs an id of its own: MCP takes four, the others two.
 priv const MCP: u32 = 100
 priv const MCP_RESOURCE: u32 = 104
 priv const MCP_SIGN_IN: u32 = 106
 
-pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, Assistant, Jobs, Photos, std.sys.Stdio, std.sys.Clock } {
+pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, Assistant, Jobs, Reports, Photos, std.sys.Stdio, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b, .Buffer {})? }
 
     fn handle(mut req: http.Request) -> http.Response { secured(site, respond(site, req)) }
@@ -140,10 +141,11 @@ pub fn add_routes(mut b: http.RouterBuilder, pages: http.BodyPlan) fails { http.
     b.add_with_plan(.Options, "/.well-known/oauth-authorization-server", MCP_SIGN_IN + 1, pages)?
     b.add_with_plan(.Get, "/sign-in", SIGN_IN, pages)?
     b.add_with_plan(.Post, "/sign-out", SIGN_OUT, pages)?
+    b.add_with_plan(.Post, "/seen", SEEN, pages)?
     b.add_with_plan(.Get, "/healthz", HEALTH, pages)?
 }
 
-priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, Assistant, Jobs, Photos, std.sys.Stdio, std.sys.Clock } {
+priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, Assistant, Jobs, Reports, Photos, std.sys.Stdio, std.sys.Clock } {
     if http.unmatched_response(req) is .Some(answer) { return answer }
     if req.route_id == ASSET { return asset(site, req.param(0) ?? "") }
     if req.route_id == WEBHOOK { return webhook(site, req) }
@@ -166,14 +168,16 @@ priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, 
     } catch {
         AccountsUnavailable {} => message_page(p, 503, "Your Circle can't be reached right now. Please try again in a moment."),
         e => {
-            std.sys.Stdio.eprintln("${req.route_pattern() ?? "?"} failed: $e")
+            let place = req.route_pattern() ?? "?"
+            std.sys.Stdio.eprintln("$place failed: $e")
+            report_fault(place, if req.method() is .Post { "POST" } else { "GET" }, "$e")
             message_page(p, 503, "Something went wrong. Please try again.")
         }
     }
 }
 
 /// Clerk's deliveries carry a signature instead of a session.
-priv fn webhook(site: Site, req: http.Request) -> http.Response needs { sql.Db, Jobs, std.sys.Stdio, std.sys.Clock } {
+priv fn webhook(site: Site, req: http.Request) -> http.Response needs { sql.Db, Jobs, Reports, std.sys.Stdio, std.sys.Clock } {
     let now = std.sys.Clock.wall().ns / 1_000_000_000
     let genuine = signed_by_clerk(site.webhook_secret, req.header("svix-id") ?? "", req.header("svix-timestamp") ?? "",
         req.header("svix-signature") ?? "", req.body_bytes(), now)
@@ -181,6 +185,7 @@ priv fn webhook(site: Site, req: http.Request) -> http.Response needs { sql.Db, 
     let status = apply_event(std.bytes.to_str(req.body_bytes()) ?? "") catch {
         e => {
             std.sys.Stdio.eprintln("Webhook failed: $e")
+            report_fault("/api/webhooks", "POST", "$e")
             500
         }
     }
@@ -205,13 +210,20 @@ pub fn settle_account(viewer: Viewer) -> str needs { sql.Db, Accounts } fails { 
 }
 
 priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) -> http.Response
-    needs { sql.Db, Accounts, Assistant, Jobs, Photos } fails { sql.Error, AccountsUnavailable }
+    needs { sql.Db, Accounts, Assistant, Jobs, Reports, Photos } fails { sql.Error, AccountsUnavailable }
 {
     let id = req.param(0) ?? ""
     match req.route_id {
+        SEEN => http.Response.status(if page_report(site, viewer, std.bytes.to_str(req.body_bytes()) ?? "") { 204 } else { 400 }),
         HOME => landing_page(site, p),
         GUIDE | GUIDE_TOPIC => guide_page(site, id, p) ?? message_page(p, 404, "There is no such page in the guide."),
-        SCANNED => if p.signed_in { redirect("/games/new") } else { start_page(site, p) },
+        SCANNED => {
+            if viewer is .Some(v) {
+                report(v.clerk_id, "start_link_opened", [])
+                return redirect("/games/new")
+            }
+            start_page(site, p)
+        }
         PRIVACY => policy_page(site, "privacy", p),
         TERMS => policy_page(site, "terms", p),
         SITEMAP => sitemap(site.origin),
@@ -275,7 +287,7 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
 }
 
 priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.Response
-    needs { sql.Db, Accounts, Assistant, Jobs, Photos } fails { sql.Error, AccountsUnavailable }
+    needs { sql.Db, Accounts, Assistant, Jobs, Reports, Photos } fails { sql.Error, AccountsUnavailable }
 {
     match req.route_id {
         DASHBOARD => {
@@ -317,11 +329,19 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
             let blocked = settle_account(viewer)?
             if blocked.len() > 0 { return http.Response.text(403, blocked) }
             let (status, said) = add_photo(g, viewer, req.body_bytes(), query(req, "caption"), query(req, "round"))?
+            if status == 201 {
+                report(viewer.clerk_id, "key_moment_uploaded", [
+                    ("game_id", .Text(id.clone())), ("has_caption", .Flag(query(req, "caption").trim().len() > 0)),
+                    ("has_round", .Flag(query(req, "round").len() > 0)), ("size_kb", .Number(req.body_bytes().len().to_i64() / 1024)),
+                ])
+            }
             http.Response.text(status, said)
         }
         REMOVE_PHOTO => {
             let (status, said) = remove_photo(id, req.param(1) ?? "", viewer)?
-            if status == 200 { redirect("/games/$id") } else { message_page(p, status, said) }
+            if status != 200 { return message_page(p, status, said) }
+            report(viewer.clerk_id, "key_moment_deleted", [("game_id", .Text(id.clone()))])
+            redirect("/games/$id")
         }
         STORY | RECAP => written(viewer, id, req.route_id == STORY)?,
         INSIGHTS | ASK | STYLE => insights(req, viewer, p)?,
@@ -336,8 +356,10 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
                 return account_page("Tick the box to confirm.", 422, Page { title: "Your account", ..p.clone() })
             }
             // Ours first: if Clerk then can't be reached, trying again finishes the job.
-            deactivate(viewer.clerk_id, field(fields, "anonymize") == "on")?
+            let anonymize = field(fields, "anonymize") == "on"
+            deactivate(viewer.clerk_id, anonymize)?
             Accounts.remove(viewer.clerk_id)?
+            report(viewer.clerk_id, "delete_account", [("anonymized", .Flag(anonymize))])
             signed_out()
         }
         NEW_GAME | CREATE_GAME => new_game(req, viewer, p)?,
@@ -346,12 +368,19 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
             if !g.scored_by(.Some(viewer.clone())) { return message_page(p, 403, "You can't write on this game.") }
             let fields = form(req)
             let problem = save_note(id, field(fields, "note"), field(fields, "tag"))?
-            if problem.len() > 0 { message_page(p, 422, problem) } else { redirect("/games/$id") }
+            if problem.len() > 0 { return message_page(p, 422, problem) }
+            report(viewer.clerk_id, "game_note_saved", [
+                ("game_id", .Text(id.clone())), ("has_note", .Flag(field(fields, "note").trim().len() > 0)), ("has_tag", .Flag(field(fields, "tag").trim().len() > 0)),
+            ])
+            redirect("/games/$id")
         }
         REMATCH => {
             let .Some(circle) = viewer.circle.clone() else { return message_page(p, 403, "No active circle.") }
             match rematch(id, circle)? {
-                .Some(next) => redirect("/games/$next"),
+                .Some(next) => {
+                    report(viewer.clerk_id, "clone_game", [("game_id", .Text(next.clone())), ("original_game_id", .Text(id.clone()))])
+                    redirect("/games/$next")
+                }
                 .None => message_page(p, 409, "A rematch needs at least 2 players who are still here."),
             }
         }
@@ -396,7 +425,7 @@ priv fn insights(req: http.Request, viewer: Viewer, p: Page) -> http.Response ne
 }
 
 priv fn new_game(req: http.Request, viewer: Viewer, p: Page) -> http.Response
-    needs { sql.Db, Accounts, Assistant, Jobs, Photos } fails { sql.Error, AccountsUnavailable }
+    needs { sql.Db, Accounts, Assistant, Jobs, Reports, Photos } fails { sql.Error, AccountsUnavailable }
 {
     let own = Page { title: "New game", section: "/games/new", ..p.clone() }
     let .Some(circle) = viewer.circle.clone() else {
@@ -408,7 +437,7 @@ priv fn new_game(req: http.Request, viewer: Viewer, p: Page) -> http.Response
     if req.route_id == CREATE_GAME {
         let setup = read_setup(form(req))
         problem = try {
-            return redirect("/games/${create_game(viewer, circle, setup)?}")
+            return redirect("/games/${create_game(viewer, circle, setup, "app")?}")
         } catch {
             SetupProblem { message } => message.clone(),
             _ => ?,
@@ -419,21 +448,36 @@ priv fn new_game(req: http.Request, viewer: Viewer, p: Page) -> http.Response
 }
 
 /// Every pickup page that needs a player: opening, watching and starting a lobby, and joining one.
-priv fn pickup(site: Site, req: http.Request, viewer: Viewer, id: str, p: Page) -> http.Response needs { sql.Db } fails { sql.Error } {
+priv fn pickup(site: Site, req: http.Request, viewer: Viewer, id: str, p: Page) -> http.Response needs { sql.Db, Reports } fails { sql.Error } {
+    let me = viewer.clerk_id
     let setup = read_setup(form(req))
     let problem = try {
         match req.route_id {
-            OPEN_PICKUP => { return redirect("/games/${create_pickup(viewer, setup.new_guests, setup.target)?}/lobby") }
+            OPEN_PICKUP => {
+                let made = create_pickup(viewer, setup.new_guests, setup.target)?
+                report(me, "create_pickup_game", [
+                    ("game_id", .Text(made.clone())), ("guest_player_count", .Number(setup.new_guests.len().to_i64())), ("win_threshold", .Number(setup.target)),
+                ])
+                return redirect("/games/$made/lobby")
+            }
             JOIN_CODE => { return redirect("/join/${token_for_code(field(form(req), "code"))?}") }
-            JOIN => { return redirect("/games/${join_pickup(viewer, id)?}/lobby") }
+            JOIN => {
+                let joined = join_pickup(viewer, id)?
+                report(me, "join_pickup_game", [("game_id", .Text(joined.clone()))])
+                return redirect("/games/$joined/lobby")
+            }
             START => {
                 start_pickup(viewer, id)?
+                report(me, "start_pickup_game", [("game_id", .Text(id.clone()))])
                 return redirect("/games/$id")
             }
             _ => "",
         }
     } catch {
-        LobbyProblem { message } => message.clone(),
+        LobbyProblem { message, why } => {
+            report(me, match req.route_id { OPEN_PICKUP => "create_pickup_game_rejected", START => "start_pickup_game_rejected", _ => "join_pickup_game_rejected" }, [("reason", .Text(why.clone()))])
+            message.clone()
+        }
         _ => ?,
     }
     let status: u16 = if problem.len() > 0 { 422 } else { 200 }

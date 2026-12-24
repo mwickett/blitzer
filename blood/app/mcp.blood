@@ -76,13 +76,13 @@ priv fn bearer(header: str) -> str {
     if parts.len() == 2 && std.text.lower(parts[0]) == "bearer" { parts[1].clone() } else { "" }
 }
 
-pub fn mcp(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, Assistant, Jobs, std.sys.Stdio } {
+pub fn mcp(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, Assistant, Jobs, Reports, std.sys.Stdio, std.sys.Clock } {
     if req.method() is .Options { return shared(http.Response.status(204)) }
     shared(admitted(site, req))
 }
 
 /// Checks the token before anything else is read.
-priv fn admitted(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, Assistant, Jobs, std.sys.Stdio } {
+priv fn admitted(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, Assistant, Jobs, Reports, std.sys.Stdio, std.sys.Clock } {
     let token = bearer(req.header("authorization") ?? "")
     if token.len() == 0 { return challenge(site, 401, "") }
     // Not a challenge when Clerk is down, or the agent would throw a good token away.
@@ -95,7 +95,7 @@ priv fn admitted(site: Site, req: http.Request) -> http.Response needs { sql.Db,
     if req.header("mcp-protocol-version") is .Some(version) && !speaks(version) {
         return json(400, rpc_error("null", -32000, "Unsupported protocol version. Supported: ${std.text.join([p.clone() for p in PROTOCOLS], ", ")}."))
     }
-    answer_message(site, agent, std.bytes.to_str(req.body_bytes()) ?? "")
+    answer_message(site, agent, req.header("user-agent") ?? "", std.bytes.to_str(req.body_bytes()) ?? "")
 }
 
 priv fn rpc_error(id: str, code: i64, message: str) -> str {
@@ -108,7 +108,15 @@ priv fn text_at(v: std.json.Value, key: str) -> str {
     found.as_str() ?? ""
 }
 
-priv fn answer_message(site: Site, agent: Agent, body: str) -> http.Response needs { sql.Db, Accounts, Assistant, Jobs, std.sys.Stdio } {
+/// Which assistant is calling, from the name its program gives.
+pub fn client_family(program: str) -> str {
+    let name = std.text.lower(program)
+    if name.contains("claude") || name.contains("anthropic") { return "claude" }
+    if name.contains("openai") || name.contains("chatgpt") { return "chatgpt" }
+    if name.trim().len() > 0 { "other" } else { "unknown" }
+}
+
+priv fn answer_message(site: Site, agent: Agent, program: str, body: str) -> http.Response needs { sql.Db, Accounts, Assistant, Jobs, Reports, std.sys.Stdio, std.sys.Clock } {
     let message = std.json.Value.parse(body) catch { _ => return json(400, rpc_error("null", -32700, "Parse error")) }
     if !message.is_object() || text_at(message, "jsonrpc") != "2.0" { return json(400, rpc_error("null", -32600, "Invalid request")) }
     let method = text_at(message, "method")
@@ -129,7 +137,15 @@ priv fn answer_message(site: Site, agent: Agent, body: str) -> http.Response nee
         "tools/call" => {
             let name = text_at(params, "name")
             let input = params.get("arguments") catch { std.NotFound {} => std.json.Value.Null }
+            let from = std.sys.Clock.now()
             let (text, refused) = run_tool(site.origin, agent, name, if input.is_object() { input.encode() } else { "{}" })
+            let facts: Vec<(str, Fact)> = [
+                ("tool", .Text(if known_tool(name) { name.clone() } else { "unknown" })), ("ok", .Flag(!refused)),
+                ("duration_ms", .Number(((std.sys.Clock.now() - from) / 1_000_000).to_i64())), ("client", .Text(client_family(program))),
+            ]
+            let game = text_at(input, "game_id")
+            if game.len() == 36 { facts.push(("game_id", .Text(game))) }
+            report(agent.clerk_id, "mcp_tool_called", facts)
             "{\"content\":[{\"type\":\"text\",\"text\":${quoted(text)}}]${if refused { ",\"isError\":true" } else { "" }}}"
         }
         _ => return json(200, rpc_error(id, -32601, "Method not found")),
@@ -141,7 +157,7 @@ priv fn answer_message(site: Site, agent: Agent, body: str) -> http.Response nee
 priv struct Refused { error: str }
 
 /// Runs a tool as the agent's player. Gives the text to send back, and whether it was a refusal.
-priv fn run_tool(origin: str, agent: Agent, name: str, input: str) -> (str, bool) needs { sql.Db, Accounts, Assistant, Jobs, std.sys.Stdio } {
+priv fn run_tool(origin: str, agent: Agent, name: str, input: str) -> (str, bool) needs { sql.Db, Accounts, Assistant, Jobs, Reports, std.sys.Stdio, std.sys.Clock } {
     let why = try {
         return (call_tool(origin, agent.clerk_id, name, input)?, false)
     } catch {
@@ -149,6 +165,7 @@ priv fn run_tool(origin: str, agent: Agent, name: str, input: str) -> (str, bool
         AccountsUnavailable {} => "Your Circles can't be reached right now. Try again in a moment.",
         e => {
             std.sys.Stdio.eprintln("Tool ${if known_tool(name) { name } else { "?" }} failed: $e")
+            report_fault("/mcp", "POST", "$e")
             "Something went wrong in Blitzer. Try again in a moment."
         }
     }

@@ -140,6 +140,59 @@ document.addEventListener("submit", async (event) => {
   event.target.submit();
 });
 
+// Tells the server what was opened and used, and what broke. The server decides what to keep and who
+// it was: here a visitor is only a random id, handed over once when they sign in and then forgotten.
+const signedIn = "player" in document.documentElement.dataset;
+const remembered = (name, make) => {
+  try {
+    const kept = localStorage.getItem(name);
+    if (kept || !make) return kept ?? "";
+    const made = make();
+    localStorage.setItem(name, made);
+    return made;
+  } catch { return ""; }
+};
+// PostHog wants a visit's id to begin with the time it began. Half an hour away starts another.
+function visit() {
+  const now = Date.now(), [id, last] = remembered("blitzer_visit").split(" ");
+  const time = now.toString(16).padStart(12, "0");
+  const ours = id && now - last < 1800000 ? id : `${time.slice(0, 8)}-${time.slice(8)}-7${crypto.randomUUID().slice(15)}`;
+  try { localStorage.setItem("blitzer_visit", `${ours} ${now}`); } catch { /* private browsing */ }
+  return ours;
+}
+function tell(what) {
+  try {
+    const visitor = remembered("blitzer_visitor", signedIn ? null : () => crypto.randomUUID());
+    const from = document.referrer && new URL(document.referrer).host;
+    const body = JSON.stringify({
+      visitor, visit: visit(), path: location.pathname, device: matchMedia("(pointer: coarse)").matches ? "Mobile" : "Desktop",
+      from: from === location.host ? "" : from, ...what,
+    });
+    fetch("/seen", { method: "POST", body, keepalive: true }).then((r) => {
+      if (r.ok && signedIn && visitor) localStorage.removeItem("blitzer_visitor");
+    }).catch(() => {});
+  } catch { /* never in the way of the page */ }
+}
+let broken = 0;
+function broke(error) {
+  if (++broken > 5) return;
+  const frames = String(error?.stack ?? "").split("\n").flatMap((line) => {
+    const at = line.match(/^\s*(?:at )?(.*?)[ @(]*((?:https?|wasm):[^\s)]+?):(\d+)(?::(\d+))?\)?$/);
+    return at ? [{ function: at[1] || "?", filename: at[2], lineno: Number(at[3]), colno: Number(at[4] ?? 0) }] : [];
+  });
+  tell({ fault: { kind: error?.name ?? "Error", message: String(error?.message ?? error), place: "", frames: frames.slice(0, 30).reverse() } });
+}
+addEventListener("error", (event) => { if (event.error) broke(event.error); });
+addEventListener("unhandledrejection", (event) => broke(event.reason));
+Promise.resolve(renew()).then(() => tell({ name: "$pageview" }));
+addEventListener("pagehide", () => tell({ name: "$pageleave" }));
+document.addEventListener("click", (event) => {
+  const used = event.target.closest("[data-event]");
+  if (!used) return;
+  const { section, round_number } = used.dataset, name = used.dataset.event;
+  tell({ name, facts: section ? { section, destination: used.getAttribute("href") } : { round_number: Number(round_number) } });
+});
+
 const form = document.querySelector("form[data-wasm]");
 if (form) pad(form);
 const live = document.querySelector("[data-follow]");
@@ -244,6 +297,7 @@ for (const button of document.querySelectorAll("[data-copy]")) {
 
 for (const button of document.querySelectorAll("[data-prints]")) {
   button.addEventListener("click", () => {
+    tell({ name: "printable_print_clicked", facts: { printable: button.dataset.prints } });
     document.body.dataset.printing = button.dataset.prints;
     addEventListener("afterprint", () => delete document.body.dataset.printing, { once: true });
     print();
@@ -274,6 +328,7 @@ async function calculator(calc) {
     fewer.disabled = players === 2;
     more.disabled = players === rows.length;
   }
+  calc.addEventListener("input", () => tell({ name: "score_calculator_used", facts: { player_count: players } }), { once: true });
   calc.addEventListener("input", ({ target }) => {
     if (target.matches(".box")) {
       const digits = target.value.replace(/\D/g, "");

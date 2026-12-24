@@ -50,7 +50,7 @@ test "a round is saved once, however often it is sent" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Jobs.Off } {
+        provide { sql.pg.Pooled(pool), Jobs.Off, Reports.Off } {
             let game = seed_game("CIRCLE", 75)?
             let hands = cards((0, 21), (3, 14))
             assert attempt(game, ana(game, .Some("org_1")), .New { number: 1 }, hands) == "saved"
@@ -68,7 +68,7 @@ test "only the game's Circle may score it" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Jobs.Off } {
+        provide { sql.pg.Pooled(pool), Jobs.Off, Reports.Off } {
             let hands = cards((0, 21), (3, 14))
             let game = seed_game("CIRCLE", 75)?
             assert attempt(game, .None, .New { number: 1 }, hands) == "You can't score this game."
@@ -86,7 +86,7 @@ test "a correction needs the latest revision and can reopen a finished game" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Jobs.Off } {
+        provide { sql.pg.Pooled(pool), Jobs.Off, Reports.Off } {
             let game = seed_game("CIRCLE", 25)?
             assert attempt(game, ana(game, .Some("org_1")), .New { number: 1 }, cards((0, 30), (3, 14))) == "saved"
             let .Some(won) = load_game(game)? else { fail std.NotFound {} }
