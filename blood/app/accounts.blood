@@ -22,6 +22,10 @@ pub service Accounts {
     fn agent(token: str, audience: str) -> Option<Agent> fails { AccountsUnavailable };
     /// The Circles a player belongs to.
     fn circles(clerk_id: str) -> Vec<CircleName> fails { AccountsUnavailable };
+    /// The Circles a player has been asked to join.
+    fn invitations(clerk_id: str) -> Vec<Invitation> fails { AccountsUnavailable };
+    /// Makes a Circle with the player in charge of it, and gives its id.
+    fn start_circle(clerk_id: str, name: str) -> str fails { AccountsUnavailable };
     /// How agents sign in at `host`, as the JSON document Clerk publishes there.
     fn sign_in_server(host: str) -> str fails { AccountsUnavailable };
 }
@@ -30,6 +34,8 @@ pub service Accounts {
 pub struct Agent { pub clerk_id: str, pub scopes: Vec<str> }
 
 pub struct CircleName { pub id: str, pub name: str }
+
+pub struct Invitation { pub id: str, pub circle: CircleName }
 
 /// The parts of a Clerk session token the app reads. Version 2 tokens carry the active Circle in
 /// `o`, version 1 tokens in `org_id`.
@@ -174,6 +180,15 @@ priv struct Membership { organization: Organization }
 priv struct Organization { id: str, name: str }
 
 @derive(std.Json)
+priv struct InvitationPage { data: Vec<InvitationJson> }
+
+@derive(std.Json)
+priv struct InvitationJson { id: str, public_organization_data: Option<Organization> = .None }
+
+@derive(std.Json)
+priv struct NewCircle { name: str, created_by: str }
+
+@derive(std.Json)
 priv struct MemberPage { data: Vec<Member>, total_count: u64 }
 
 @derive(std.Json)
@@ -279,6 +294,27 @@ pub layer Accounts.Clerk(move config: ClerkConfig): Accounts needs { http.Client
         out
     }
 
+    fn invitations(clerk_id: str) -> Vec<Invitation> fails { AccountsUnavailable } {
+        let found = try {
+            let req = http.ClientRequest.get("${user_url(clerk_id)}/organization_invitations?status=pending&limit=$MEMBERS_PER_PAGE").with_bearer(config.secret_key)?
+            http.Client.execute(req)?.filter_status_ok()?.json<InvitationPage>()?
+        } catch { _ => fail AccountsUnavailable {} }
+        let out: Vec<Invitation> = []
+        for i in found.data {
+            if i.public_organization_data is .Some(o) { out.push(Invitation { id: i.id.clone(), circle: CircleName { id: o.id.clone(), name: o.name.clone() } }) }
+        }
+        out
+    }
+
+    fn start_circle(clerk_id: str, name: str) -> str fails { AccountsUnavailable } {
+        let made = try {
+            let req = http.ClientRequest.post("https://api.clerk.com/v1/organizations")
+                .with_json_body(std.json.encode(NewCircle { name: name.clone(), created_by: clerk_id.clone() })).with_bearer(config.secret_key)?
+            http.Client.execute(req)?.filter_status_ok()?.json<Organization>()?
+        } catch { _ => fail AccountsUnavailable {} }
+        made.id.clone()
+    }
+
     fn sign_in_server(host: str) -> str fails { AccountsUnavailable } {
         let found = try {
             let req = http.ClientRequest.get("https://$host/.well-known/oauth-authorization-server").with_timeout(http.ClientTimeout { total_ms: 5_000 })
@@ -332,6 +368,16 @@ pub layer Accounts.Local: Accounts needs { sql.Db } {
             WHERE u.clerk_user_id = $clerk_id AND g.kind = 'CIRCLE' AND g.organization_id IS NOT NULL ORDER BY 1
             """.query_as<IdRow>() catch { _ => fail AccountsUnavailable {} }
         [CircleName { id: r.id.clone(), name: r.id.clone() } for r in ids]
+    }
+
+    fn invitations(_clerk_id: str) -> Vec<Invitation> fails { AccountsUnavailable } { [] }
+    /// The name is the id, and the Circle lasts from its first game.
+    fn start_circle(_clerk_id: str, name: str) -> str fails { AccountsUnavailable } {
+        let id = "org_"
+        for c in std.text.lower(name).chars() {
+            if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { std.text.push_char(mut id, c) }
+        }
+        id
     }
 
     fn sign_in_server(_host: str) -> str fails { AccountsUnavailable } { fail AccountsUnavailable {} }

@@ -126,6 +126,31 @@ async function fetchToken() {
   renewed = performance.now();
 }
 
+// Only the browser can accept an invitation. Then the form opens the Circle like any other.
+for (const invited of document.querySelectorAll("[data-invitation]")) {
+  invited.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const button = invited.querySelector("button");
+    button.disabled = true;
+    button.textContent = "Joining…";
+    await renew();
+    const [, body] = (cookie("__session") ?? "").split(".");
+    const url = new URL(`https://${clerk}/v1/me/organization_invitations/${invited.dataset.invitation}/accept`);
+    const browser = cookie("__clerk_db_jwt");
+    if (browser) url.searchParams.set("__clerk_db_jwt", browser);
+    try {
+      url.searchParams.set("_clerk_session_id", JSON.parse(atob(body.replace(/-/g, "+").replace(/_/g, "/"))).sid);
+      const answer = await fetch(url, { method: "POST", credentials: "include", signal: AbortSignal.timeout(10000) });
+      if (!answer.ok) throw new Error();
+      invited.submit();
+    } catch {
+      button.disabled = false;
+      button.textContent = "Try again";
+    }
+  });
+}
+
 // Renewing as the page opens means a form sent soon after has nothing to wait for.
 if (document.querySelector("form[method=post]")) renew();
 let sending = false;

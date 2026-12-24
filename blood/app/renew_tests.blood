@@ -93,3 +93,24 @@ test "signing in returns to the page that asked, on this site only" {
         } }
     }
 }
+
+test "switching Circle goes through Clerk, and only to a Circle the player is in" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool) } { provide { Accounts.Clerk(renew_config()?) } {
+            http.ClientStubCtrl.on_get("/v1/users/ana/organization_memberships", 200, r#"{"data":[{"organization":{"id":"org_7","name":"Friday"}}],"total_count":1}"#)
+            http.ClientStubCtrl.on_get("/v1/users/ana/organization_invitations", 200, r#"{"data":[{"id":"orginv_1","public_organization_data":{"id":"org_8","name":"Family"}}],"total_count":1}"#)
+            http.ClientStubCtrl.on_post("/v1/organizations", 200, r#"{"id":"org_9","name":"New"}"#)
+            let mine = Accounts.circles("ana")?
+            let asked = Accounts.invitations("ana")?
+            assert mine.len() == 1 && mine[0].id == "org_7" && asked.len() == 1 && asked[0].id == "orginv_1" && asked[0].circle.name == "Family"
+            assert Accounts.start_circle("ana", "New")? == "org_9"
+            let own = live()?
+            let away = open_circle(own, "__session=old", Viewer { clerk_id: "ana" }, "org_7")
+            let to = away.header("location") ?? ""
+            assert to.starts_with("https://clerk.example.test/v1/client/handshake?") && to.contains("&organization_id=org_7") && to.contains("blitzer.example.test%2Fdashboard")
+            assert shown(my_circles_page(own, Viewer { clerk_id: "ana", circle: .Some("org_7") }, mine, asked, "", 200, Page { title: "x", version: "t" }))?.contains("https://accounts.example.test/organization")
+        } }
+    }
+}

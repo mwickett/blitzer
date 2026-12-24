@@ -34,3 +34,21 @@ test "a Circle's page ranks players and keeps records from its own finished game
         }
     }
 }
+
+test "a new Circle opens, and other people's can't be" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
+            let game = seed_game("CIRCLE", 75)?
+            let me = "ana-$game"
+            assert send(.Get, "/circles", me, "none", "").header("location") == .Some("/circles/setup")
+            assert send(.Get, "/games/new", me, "none", "").header("location") == .Some("/pickup/new")
+            assert shown(send(.Get, "/circles/setup", me, "none", ""))?.contains("value=\"org_1\"")
+            assert send(.Post, "/circles/open", me, "same-origin", "circle=org_1").header("set-cookie") == .Some("__session=$me:org_1; Path=/; SameSite=Lax")
+            assert send(.Post, "/circles/open", me, "same-origin", "circle=org_2").status == 403
+            assert send(.Post, "/circles/setup", me, "same-origin", "name=+").status == 422
+            assert send(.Post, "/circles/setup", me, "same-origin", "name=Friday+night").headers.contains("org_fridaynight")
+        }
+    }
+}
