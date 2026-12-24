@@ -41,7 +41,9 @@ priv struct Thinking { effort: str }
 @derive(std.Json)
 priv struct AskJson { model: str, instructions: str, input: Vec<Turn>, max_output_tokens: i64, reasoning: Thinking, store: bool }
 @derive(std.Json)
-priv struct AnswerJson { output: Vec<AnswerItem> }
+priv struct AnswerJson { output: Vec<AnswerItem>, usage: TokensJson = TokensJson {} }
+@derive(std.Json)
+priv struct TokensJson { input_tokens: i64 = 0, output_tokens: i64 = 0 }
 @derive(std.Json)
 priv struct AnswerItem { content: Vec<AnswerPart> = [] }
 @derive(std.Json)
@@ -61,7 +63,7 @@ priv struct FlagSet { llm_features: Option<FlagState> = .None }
 priv struct FlagState { enabled: bool, variant: Option<str> = .None }
 
 pub layer Assistant.Live(config: AssistantConfig, seen: std.sync.Shared<std.sync.Mutex<Vec<FlagSeen>>>): Assistant
-    needs { http.Client, std.sys.Clock, std.sys.Stdio }
+    needs { http.Client, Reports, std.sys.Clock, std.sys.Stdio }
 {
     fn allows(who: Reader) -> bool {
         if config.openai_key.len() == 0 || config.flags_key.len() == 0 { return false }
@@ -92,12 +94,19 @@ pub layer Assistant.Live(config: AssistantConfig, seen: std.sync.Shared<std.sync
         })
         let req = http.ClientRequest.post("${config.openai_url}/responses").with_json_body(body)
             .with_timeout(http.ClientTimeout { total_ms: 25_000 }).with_bearer(config.openai_key) catch { _ => return .None }
+        let from = std.sys.Clock.now()
         let answer = try { http.Client.execute(req)?.filter_status_ok()?.json<AnswerJson>()? } catch {
             e => {
+                report("blitzer-server", "llm_error", [("error_type", .Text(reason(e)))])
                 std.sys.Stdio.eprintln("The language model did not answer: ${reason(e)}")
                 return .None
             }
         }
+        // What was asked and answered stays out.
+        report("blitzer-server", "$$ai_generation", [
+            ("$$ai_model", .Text(MODEL)), ("$$ai_provider", .Text("openai")), ("$$ai_input_tokens", .Number(answer.usage.input_tokens)),
+            ("$$ai_output_tokens", .Number(answer.usage.output_tokens)), ("$$ai_latency", .Seconds((std.sys.Clock.now() - from).to_f64() / 1e9)),
+        ])
         let text = ""
         for item in answer.output {
             for part in item.content { text.push(part.text) }

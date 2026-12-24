@@ -25,6 +25,7 @@ pub struct Share {
 priv fn head(mut b: http.HtmlBuf, p: Page) {
     b.raw(r#"<!doctype html><html lang="en""#)
     if p.signed_in && p.clerk.len() > 0 { let _ = b.attr("data-clerk", p.clerk) }
+    if p.signed_in { b.raw(" data-player") }
     b.raw(r##"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#fff7ea"><title>"##)
     let title = if p.title.starts_with("Blitzer") { p.title.clone() } else { "${p.title} — Blitzer" }
     b.text(title)

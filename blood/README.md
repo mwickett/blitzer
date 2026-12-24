@@ -23,6 +23,10 @@ DATABASE_URL=postgres://... BLITZER_ACCOUNTS=local ./dist/blitzer
 
 `BLITZER_ACCOUNTS=local` trusts an unsigned `__session=<clerk id>:<circle id>` cookie and only listens on this machine. Without it the server checks Clerk sessions and needs `CLERK_JWT_KEY` (the PEM public key), `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` and `BLITZER_ORIGIN`. Sign-in uses Clerk's hosted page for that instance unless `BLITZER_SIGN_IN_URL` names another. `CLERK_WEBHOOK_SIGNING_SECRET` turns on `/api/webhooks`, and `RESEND_API_KEY` turns on email. Stories, recaps and Insights need `OPENAI_API_KEY` and `NEXT_PUBLIC_POSTHOG_KEY`, and show only for players with the `llm-features` flag. `OPENAI_BASE_URL` and `NEXT_PUBLIC_POSTHOG_HOST` can point at stand-ins, over plain HTTP with local accounts. It listens on this machine unless `BLITZER_LISTEN=all`.
 
+Photos need `BLOB_READ_WRITE_TOKEN`, from a public Vercel Blob store. `VERCEL_BLOB_API_URL` can point at a stand-in.
+
+`NEXT_PUBLIC_POSTHOG_KEY` also turns on analytics, and `SENTRY_DSN` turns on error reports. Both are off without them. Pages send theirs to `/seen` on this server, which keeps only the events and properties listed in `app/reports.blood`, takes join tokens and queries out of addresses, and decides from the session who it was. `VERCEL_ENV` says where a report came from, and is `development` when it isn't set.
+
 Agents connect to `/mcp` with a Clerk access token issued for that address, which is `BLITZER_ORIGIN` and `/mcp` unless `MCP_RESOURCE_URL` says otherwise. With local accounts the token is just a Clerk id.
 
 `./test.sh app` runs the server's tests against a throwaway Postgres. `blood test rules` and `blood test pad` need no database.
@@ -36,4 +40,6 @@ Agents connect to `/mcp` with a Clerk access token issued for that address, whic
 - Stories, recaps and Insights are tested against a stand-in for OpenAI and PostHog, not the real services. Insights shows each answer when it is complete, where the current app shows it as it is written.
 - The MCP server's token checks are tested against a stand-in for Clerk, and no real agent has connected. Its tools say the same sentences and numbers as the current app's, but give dates as days and name some fields differently, mostly in Year in Blitz. Clerk's tool-use reports and feedback tool are not ported.
 - Win odds stay within 1 point of the current app's when only tonight's rounds count, in 5 made-up games. With past games they were up to 5 points apart in 7, because these use how much each player's past rounds really varied, where the current app estimates it.
-- Not ported: pictures for sharing a year, photos, dashboard customising, analytics and error reporting.
+- Photos, analytics and error reports are tested against stand-ins for Vercel Blob, PostHog and Sentry, not the real services.
+- Analytics keep the current app's event names, but record only the pages and actions listed in `app/reports.blood`. There are no session replays, automatic click capture, performance traces or countries.
+- Not ported: pictures for sharing a year, dashboard customising, Circle setup, the page comparing you with one player, legacy games, and choosing a deck or colour.

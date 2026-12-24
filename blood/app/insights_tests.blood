@@ -11,7 +11,7 @@ pub layer Assistant.Fake(line: str): Assistant {
 
 priv fn finish(game: str) needs { sql.Db } fails { sql.Error, Rejection } {
     let me: Option<Viewer> = .Some(Viewer { clerk_id: "ana-$game", circle: .Some("org_1") })
-    provide { Jobs.Off } {
+    provide { Jobs.Off, Reports.Off } {
         write_round(game, me, .New { number: 1 }, [.Cards { blitz: 0, played: 20 }, .Cards { blitz: 2, played: 26 }])?
         write_round(game, me, .New { number: 2 }, [.Cards { blitz: 0, played: 30 }, .Cards { blitz: 2, played: 12 }])?
     }
@@ -21,7 +21,7 @@ test "a story is written once for the same scores" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Reports.Off } {
             let game = seed_game("CIRCLE", 40)?
             let who = "ana-$game:org_1"
             provide { Assistant.Fake("") } {
@@ -61,7 +61,7 @@ test "a recap is for the people scoring, between rounds" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Assistant.Fake("") } { provide { Photos.Off, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Reports.Off, Assistant.Fake("") } { provide { Photos.Off, Blitzer(site()) } {
             let game = seed_game("CIRCLE", 75)?
             let who = "ana-$game:org_1"
             assert send(.Post, "/games/$game/recap", who, "same-origin", "").status == 409
@@ -80,7 +80,7 @@ test "insights answer from the player's own games" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Assistant.Fake("") } { provide { Photos.Off, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Reports.Off, Assistant.Fake("") } { provide { Photos.Off, Blitzer(site()) } {
             let game = seed_game("CIRCLE", 40)?
             let _ = finish(game)?
             let who = "ana-$game:org_1"
@@ -103,7 +103,7 @@ test "the model and the flag are asked the way their services expect" {
         let config = AssistantConfig { openai_key: "sk-test", openai_url: "https://ai.test/v1", flags_key: "phc_test", flags_url: "https://flags.test" }
         let seen: std.sync.Shared<std.sync.Mutex<Vec<FlagSeen>>> = std.sync.Shared.new_mutex([])
         defer { seen.release_with({ move m => let _ = m.into_inner(); }) }
-        provide { Assistant.Live(config, seen) } {
+        provide { Reports.Off, Assistant.Live(config, seen) } {
             http.ClientStubCtrl.on_post("/v1/responses", 200, "{\"id\":\"r\",\"output\":[{\"type\":\"reasoning\",\"summary\":[]},{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\" Hello. \",\"annotations\":[]}]}]}")
             assert Assistant.reply("Be kind.", [Turn { role: "user", content: "Hi" }], 50) == .Some("Hello.")
             http.ClientStubCtrl.on_post("/flags/", 200, "{\"flags\":{\"other\":{\"key\":\"other\",\"enabled\":true},\"llm-features\":{\"key\":\"llm-features\",\"enabled\":true,\"variant\":null}}}")

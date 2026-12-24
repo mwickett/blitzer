@@ -2,7 +2,11 @@
 namespace app
 
 /// Why a lobby turned someone away, in words for the player.
-pub struct LobbyProblem { pub message: str }
+pub struct LobbyProblem {
+    pub message: str
+    /// The same reason as a short name, for counting.
+    pub why: str
+}
 
 @derive(sql.Row)
 pub struct Lobby {
@@ -22,11 +26,11 @@ priv const CODE_LETTERS: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 /// cryptographic random numbers.
 pub fn create_pickup(viewer: Viewer, guests: [str], target: i64) -> str needs { sql.Db } fails { sql.Error, LobbyProblem } {
     if target < rules.MIN_TARGET || target > rules.MAX_TARGET {
-        fail LobbyProblem { message: "Enter a target between ${rules.MIN_TARGET} and ${rules.MAX_TARGET}." }
+        fail LobbyProblem { message: "Enter a target between ${rules.MIN_TARGET} and ${rules.MAX_TARGET}.", why: "invalid_threshold" }
     }
-    if guests.len() + 1 > rules.MAX_PLAYERS { fail LobbyProblem { message: "A pickup game seats up to ${rules.MAX_PLAYERS} players." } }
+    if guests.len() + 1 > rules.MAX_PLAYERS { fail LobbyProblem { message: "A pickup game seats up to ${rules.MAX_PLAYERS} players.", why: "too_many_guests" } }
     for name in guests {
-        if name.char_count() > 50 { fail LobbyProblem { message: "Guest names must be 50 characters or fewer." } }
+        if name.char_count() > 50 { fail LobbyProblem { message: "Guest names must be 50 characters or fewer.", why: "guest_name_too_long" } }
     }
     let me = viewer.clerk_id.clone()
     let host = sql"""
@@ -61,7 +65,7 @@ pub fn create_pickup(viewer: Viewer, guests: [str], target: i64) -> str needs { 
 @derive(std.Json)
 priv struct GuestJson { name: str, color: str }
 
-priv fn no_account() -> LobbyProblem { LobbyProblem { message: "Your Blitzer account is still being set up. Try again in a moment." } }
+priv fn no_account() -> LobbyProblem { LobbyProblem { message: "Your Blitzer account is still being set up. Try again in a moment.", why: "no_account" } }
 
 /// The lobby a join token opens, or `None` once the game has started.
 pub fn lobby_by_token(token: str) -> Option<Lobby> needs { sql.Db } fails { sql.Error } {
@@ -90,7 +94,7 @@ pub fn token_for_code(raw: str) -> str needs { sql.Db } fails { sql.Error, Lobby
     let token: Option<str> = sql"""
         SELECT join_token FROM "Game" WHERE join_code = $code AND join_token IS NOT NULL
         """.scalar_opt<str>()?
-    token ?? fail LobbyProblem { message: "We couldn't find that lobby code." }
+    token ?? fail LobbyProblem { message: "We couldn't find that lobby code.", why: "invalid_link" }
 }
 
 /// Seats the player and gives the game's id. Joining twice is a success, even at a full table. The
@@ -105,12 +109,12 @@ pub fn join_pickup(viewer: Viewer, token: str) -> str needs { sql.Db } fails { s
 }
 
 priv fn join_locked(viewer: Viewer, token: str) -> str needs { sql.Db } fails { sql.Error, LobbyProblem } {
-    let .Some(lobby) = lobby_by_token(token)? else { fail LobbyProblem { message: "This lobby link is invalid or has expired." } }
-    let .Some(game) = load_game(lobby.id)? else { fail LobbyProblem { message: "This lobby no longer exists." } }
-    if !lobby.open { fail LobbyProblem { message: "This lobby is no longer accepting players." } }
+    let .Some(lobby) = lobby_by_token(token)? else { fail LobbyProblem { message: "This lobby link is invalid or has expired.", why: "invalid_link" } }
+    let .Some(game) = load_game(lobby.id)? else { fail LobbyProblem { message: "This lobby no longer exists.", why: "invalid_link" } }
+    if !lobby.open { fail LobbyProblem { message: "This lobby is no longer accepting players.", why: "not_open" } }
     if game.seats_player(viewer) { return game.id.clone() }
-    if lobby.expired { fail LobbyProblem { message: "This lobby has expired. Ask the host for a new one." } }
-    if game.seats.len() >= rules.MAX_PLAYERS { fail LobbyProblem { message: "This lobby is full (${rules.MAX_PLAYERS} players maximum)." } }
+    if lobby.expired { fail LobbyProblem { message: "This lobby has expired. Ask the host for a new one.", why: "expired" } }
+    if game.seats.len() >= rules.MAX_PLAYERS { fail LobbyProblem { message: "This lobby is full (${rules.MAX_PLAYERS} players maximum).", why: "full" } }
     let me = viewer.clerk_id.clone()
     let mine = sql"""
         SELECT id, username AS name, accent_color AS color FROM "User" WHERE clerk_user_id = $me AND deactivated_at IS NULL
@@ -142,11 +146,11 @@ priv fn start_locked(viewer: Viewer, game_id: str) needs { sql.Db } fails { sql.
     let hosting: Option<bool> = sql"""
         SELECT u.clerk_user_id = $me FROM "Game" g JOIN "User" u ON u.id = g.host_user_id WHERE g.id = $game_id AND g.kind = 'PICKUP'
         """.scalar_opt<bool>()?
-    let .Some(hosting) = hosting else { fail LobbyProblem { message: "This lobby no longer exists." } }
-    if !hosting { fail LobbyProblem { message: "Only the host can start this game." } }
+    let .Some(hosting) = hosting else { fail LobbyProblem { message: "This lobby no longer exists.", why: "invalid_link" } }
+    if !hosting { fail LobbyProblem { message: "Only the host can start this game.", why: "not_host" } }
     let .Some(game) = load_game(game_id)? else { return }
     if game.started { return }
-    if game.seats.len() < 2 { fail LobbyProblem { message: "At least two players are needed to start." } }
+    if game.seats.len() < 2 { fail LobbyProblem { message: "At least two players are needed to start.", why: "too_few_players" } }
     let _ = sql"""
         UPDATE "Game" SET started_at = now() AT TIME ZONE 'utc', join_token = NULL, join_code = NULL WHERE id = $game_id
         """.exec()?

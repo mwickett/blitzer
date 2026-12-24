@@ -73,7 +73,7 @@ test "agents without a token are told where to sign in" {
         let pool = connect()?
         defer pool.close()
         let own = Site { clerk: .Some(ClerkSite { host: "clerk.example.test", development: false }), ..site() }
-        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Photos.Off, Blitzer(own) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(own) } {
             let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#
             let turned_away = http.call(.Post, "/mcp", "Cookie: __session=ana:org_1", list)
             assert turned_away.status == 401
@@ -91,7 +91,7 @@ test "the protocol: hello, tools, and messages that make no sense" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Photos.Off, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
             let hello = shown(ask("ana", r#"{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#))?
             assert hello.contains(r#""id":"a""#) && hello.contains(r#""protocolVersion":"2025-06-18""#) && hello.contains("Call list_circles")
             assert ask("ana", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).status == 202
@@ -109,7 +109,7 @@ test "a whole game through the tools" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Photos.Off, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
             let seed = seed_game("CIRCLE", 40)?
             let me = "ana-$seed"
             // A Circle of its own, so games from other tests are never the latest one.
@@ -150,7 +150,7 @@ test "an agent only reaches its own player's games" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Photos.Off, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
             let mine = seed_game("PICKUP", 40)?
             let theirs = seed_game("PICKUP", 40)?
             let scores = r#"[{"player":"Ben","round_total":3},{"player":"Ben","round_total":18}]"#

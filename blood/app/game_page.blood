@@ -164,7 +164,8 @@ priv fn actions(mut b: http.HtmlBuf, g: Game) {
     if g.finished {
         rematch_button(mut b, g.id, "Play again, same table")
     } else {
-        b.raw(r#"<a class="btn""#)
+        b.raw(r#"<a class="btn" data-event="scoring_enter_next_round""#)
+        let _ = b.attr("data-round_number", "${g.next_round()}")
         let _ = b.attr_url("href", "/games/${g.id}/rounds/new")
         b.raw(">")
         b.text("Enter round ${g.next_round()}")

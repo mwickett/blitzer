@@ -53,9 +53,9 @@ pub struct SetupProblem { pub message: str }
 @derive(std.Json)
 priv struct SeatJson { user_id: Option<str>, guest_id: Option<str>, name: Option<str>, color: str }
 
-/// Creates the game, its new guests and its seats together.
-pub fn create_game(viewer: Viewer, circle: str, setup: Setup) -> str
-    needs { sql.Db, Accounts } fails { sql.Error, SetupProblem, AccountsUnavailable }
+/// Creates the game, its new guests and its seats together. `source` is `app` or `mcp`.
+pub fn create_game(viewer: Viewer, circle: str, setup: Setup, source: str) -> str
+    needs { sql.Db, Accounts, Reports } fails { sql.Error, SetupProblem, AccountsUnavailable }
 {
     // Only people on the roster this Circle was offered can be seated.
     let roster = load_roster(circle, Accounts.members(circle)?)?
@@ -90,7 +90,16 @@ pub fn create_game(viewer: Viewer, circle: str, setup: Setup) -> str
     }
     let colors = rules.assign_colors(wanted)
     for i in 0..seats.len() { seats[i].color = colors[i].clone() }
-    insert_game(viewer.clerk_id, circle, setup.target, std.json.encode(seats))?
+    let id = insert_game(viewer.clerk_id, circle, setup.target, std.json.encode(seats))?
+    let returning: i64 = 0
+    for s in seats {
+        if s.guest_id is .Some(_) { returning += 1 }
+    }
+    report(viewer.clerk_id, "create_game", [
+        ("game_id", .Text(id.clone())), ("playerCount", .Number(seats.len().to_i64())), ("guestPlayerCount", .Number(returning + setup.new_guests.len().to_i64())),
+        ("returning_guest_count", .Number(returning)), ("win_threshold", .Number(setup.target)), ("source", .Text(source.clone())),
+    ])
+    id
 }
 
 /// Typing the name of someone already on the roster seats that person, not a second one.

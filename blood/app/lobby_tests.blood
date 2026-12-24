@@ -21,7 +21,7 @@ test "a pickup game goes from lobby to first round" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Photos.Off, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(site()) } {
             let tag = seed_game("CIRCLE", 75)?
             let (host, friend) = ("ana-$tag", add_player("friend-$tag")?)
             let opened = send(.Post, "/pickup", host, "same-origin", "guest=&target=75")
@@ -62,7 +62,7 @@ test "a lobby closes when it is full or twelve hours old" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Jobs.Off } {
+        provide { sql.pg.Pooled(pool), Jobs.Off, Reports.Off } {
             let tag = seed_game("CIRCLE", 75)?
             let host = Viewer { clerk_id: "ana-$tag" }
             let friend = add_player("late-$tag")?

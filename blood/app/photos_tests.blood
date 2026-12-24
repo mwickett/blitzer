@@ -5,7 +5,7 @@ test "only a real picture from someone at the table is kept, and only they may t
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool), Jobs.Off } {
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool), Jobs.Off, Reports.Off } {
             http.ClientStubCtrl.on_put("/", 200, r#"{"url":"https://s.public.blob.vercel-storage.com/a-x1.jpg","pathname":"a-x1.jpg"}"#)
             http.ClientStubCtrl.on_post("/delete", 200, "null")
             provide { Photos.Blob("vercel_blob_rw_store9_secret", "https://blob.example.test") } {

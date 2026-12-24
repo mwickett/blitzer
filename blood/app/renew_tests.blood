@@ -43,7 +43,7 @@ test "an old session goes through Clerk once per page, and never round in circle
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool) } { provide { Accounts.Clerk(renew_config()?), Assistant.Off, Jobs.Off, Photos.Off, Blitzer(live()?) } {
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool) } { provide { Accounts.Clerk(renew_config()?), Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(live()?) } {
             let away = open("/games?status=active&__clerk_db_jwt=x", "__session=old; __client_uat=1000")
             let to = away.header("location") ?? ""
             assert away.status == 303 && to.starts_with("https://clerk.example.test/v1/client/handshake?")
@@ -65,7 +65,7 @@ test "only cookies that Clerk signed are kept" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool) } { provide { Accounts.Clerk(renew_config()?), Assistant.Off, Jobs.Off, Photos.Off, Blitzer(live()?) } {
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool) } { provide { Accounts.Clerk(renew_config()?), Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(live()?) } {
             let back = open("/games?status=active&__clerk_handshake=$TRIP", "")
             assert back.header("location") == .Some("https://blitzer.example.test/games?status=active")
             assert back.headers.contains("__session=fresh;") && back.headers.contains("__client_uat=1000;")
@@ -83,7 +83,7 @@ test "signing in returns to the page that asked, on this site only" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool) } { provide { Accounts.Clerk(renew_config()?), Assistant.Off, Jobs.Off, Photos.Off, Blitzer(live()?) } {
+        provide { http.Client.Stub(.empty()), sql.pg.Pooled(pool) } { provide { Accounts.Clerk(renew_config()?), Assistant.Off, Jobs.Off, Reports.Off, Photos.Off, Blitzer(live()?) } {
             assert open("/circles", "").header("location") == .Some("/sign-in?next=%2Fcircles")
             let to = open("/sign-in?next=%2Fcircles", "").header("location") ?? ""
             assert to == "https://accounts.example.test?redirect_url=https%3A%2F%2Fblitzer.example.test%2Fcircles"

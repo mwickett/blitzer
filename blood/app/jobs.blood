@@ -28,14 +28,19 @@ pub layer Jobs.Queue(waiting: std.sync.Channel<Job>): Jobs needs { std.sys.Stdio
 }
 
 /// Does each job as it arrives, one at a time, until the channel closes.
-pub fn work_through(waiting: std.sync.Channel<Job>, post: Post) needs { sql.Db, http.Client, Assistant, std.tasks.Tasks, std.sys.Stdio } {
+pub fn work_through(waiting: std.sync.Channel<Job>, post: Post) needs { sql.Db, http.Client, Assistant, Reports, std.tasks.Tasks, std.sys.Stdio } {
     loop {
         let job = waiting.recv() catch { _ => return }
-        run_job(job, post) catch { e => std.sys.Stdio.eprintln("A follow-up failed: $e") }
+        run_job(job, post) catch {
+            e => {
+                std.sys.Stdio.eprintln("A follow-up failed: $e")
+                report_fault("follow-up", "", "$e")
+            }
+        }
     }
 }
 
-pub fn run_job(job: Job, post: Post) needs { sql.Db, http.Client, Assistant, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error } {
+pub fn run_job(job: Job, post: Post) needs { sql.Db, http.Client, Assistant, Reports, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error } {
     match job {
         .GameOver { game, winner } => send_results(game, winner, post)?,
         .Welcome { clerk_id } => send_welcome(clerk_id, post)?,

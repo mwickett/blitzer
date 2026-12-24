@@ -24,7 +24,7 @@ priv fn caller(origin: str, clerk_id: str) -> Caller needs { sql.Db, Accounts } 
 
 /// Runs one tool and gives its result as JSON.
 pub fn call_tool(origin: str, clerk_id: str, name: str, input: str) -> str
-    needs { sql.Db, Accounts, Assistant, Jobs } fails { sql.Error, AccountsUnavailable, ToolRefusal }
+    needs { sql.Db, Accounts, Assistant, Jobs, Reports } fails { sql.Error, AccountsUnavailable, ToolRefusal }
 {
     if !known_tool(name) { fail no("There is no tool called ${quoted(name)}.") }
     let who = caller(origin, clerk_id)?
@@ -252,7 +252,7 @@ priv fn list_recent(who: Caller, limit: i64) -> str needs { sql.Db } fails { sql
 }
 
 priv fn start_game(who: Caller, input: StartInput) -> str
-    needs { sql.Db, Accounts } fails { sql.Error, AccountsUnavailable, ToolRefusal }
+    needs { sql.Db, Accounts, Reports } fails { sql.Error, AccountsUnavailable, ToolRefusal }
 {
     let circle = pick_circle(who, input.circle_id ?? "")?
     let roster = load_roster(circle.id, Accounts.members(circle.id)?)?
@@ -262,7 +262,7 @@ priv fn start_game(who: Caller, input: StartInput) -> str
         if name.len() == 0 { fail no("Guest names must contain 1–50 characters.") }
     }
     for name in input.players { setup.players.push("user:${people[match_one(people, name, "member of this Circle")?].0}") }
-    let id = try { create_game(Viewer { clerk_id: who.clerk_id.clone() }, circle.id, setup)? } catch {
+    let id = try { create_game(Viewer { clerk_id: who.clerk_id.clone() }, circle.id, setup, "mcp")? } catch {
         SetupProblem { message } => fail no(message),
         _ => ?,
     }
