@@ -68,12 +68,14 @@ priv const TERMS: u32 = 43
 priv const SITEMAP: u32 = 44
 priv const ROBOTS: u32 = 45
 priv const MANIFEST: u32 = 46
+priv const ADD_PHOTO: u32 = 47
+priv const REMOVE_PHOTO: u32 = 48
 // Agents' addresses come last. Each method needs an id of its own: MCP takes four, the others two.
 priv const MCP: u32 = 100
 priv const MCP_RESOURCE: u32 = 104
 priv const MCP_SIGN_IN: u32 = 106
 
-pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, Assistant, Jobs, std.sys.Stdio, std.sys.Clock } {
+pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, Assistant, Jobs, Photos, std.sys.Stdio, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b, .Buffer {})? }
 
     fn handle(mut req: http.Request) -> http.Response { secured(site, respond(site, req)) }
@@ -89,6 +91,9 @@ pub fn add_routes(mut b: http.RouterBuilder, pages: http.BodyPlan) fails { http.
     b.add_with_plan(.Get, "/games/new", NEW_GAME, pages)?
     b.add_with_plan(.Get, "/games/{id}", GAME, pages)?
     b.add_with_plan(.Get, "/games/{id}/version", GAME_VERSION, pages)?
+    let picture: http.BodyPlan = if pages is .Worker { .. } { .Worker { max_bytes: .Some(PHOTO_BYTES) } } else { .Buffer { max_bytes: .Some(PHOTO_BYTES) } }
+    b.add_with_plan(.Post, "/games/{id}/photos", ADD_PHOTO, picture)?
+    b.add_with_plan(.Post, "/games/{id}/photos/{photo}/remove", REMOVE_PHOTO, pages)?
     b.add_with_plan(.Get, "/games/{id}/odds", ODDS, pages)?
     b.add_with_plan(.Get, "/games/{id}/rounds/new", NEW_ROUND, pages)?
     b.add_with_plan(.Post, "/games/{id}/rounds/new", SAVE_NEW_ROUND, pages)?
@@ -138,7 +143,7 @@ pub fn add_routes(mut b: http.RouterBuilder, pages: http.BodyPlan) fails { http.
     b.add_with_plan(.Get, "/healthz", HEALTH, pages)?
 }
 
-priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, Assistant, Jobs, std.sys.Stdio, std.sys.Clock } {
+priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, Assistant, Jobs, Photos, std.sys.Stdio, std.sys.Clock } {
     if http.unmatched_response(req) is .Some(answer) { return answer }
     if req.route_id == ASSET { return asset(site, req.param(0) ?? "") }
     if req.route_id == WEBHOOK { return webhook(site, req) }
@@ -200,7 +205,7 @@ pub fn settle_account(viewer: Viewer) -> str needs { sql.Db, Accounts } fails { 
 }
 
 priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) -> http.Response
-    needs { sql.Db, Accounts, Assistant, Jobs } fails { sql.Error, AccountsUnavailable }
+    needs { sql.Db, Accounts, Assistant, Jobs, Photos } fails { sql.Error, AccountsUnavailable }
 {
     let id = req.param(0) ?? ""
     match req.route_id {
@@ -235,7 +240,7 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
             let won: Vec<(rules.Badge, str)> = if viewer is .Some(v) && g.finished && g.seats_player(v) { badges_from(v.clerk_id, id)? } else { [] }
             // Asked only when the page has something to show for it.
             let assisted_here = g.rounds.len() > 0 && viewer is .Some(v) && (g.finished || g.scored_by(viewer)) && assisted(v.clerk_id)?
-            game_page(g, g.scored_by(viewer), won, assisted_here, Page { title: "Game", section: "/games", ..p.clone() })
+            game_page(g, g.scored_by(viewer), won, assisted_here, photos_of(id, viewer)?, Photos.ready(), Page { title: "Game", section: "/games", ..p.clone() })
         }
         ODDS => {
             let .Some(g) = load_game(id)? else { return http.Response.text(404, "") }
@@ -270,7 +275,7 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
 }
 
 priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.Response
-    needs { sql.Db, Accounts, Assistant, Jobs } fails { sql.Error, AccountsUnavailable }
+    needs { sql.Db, Accounts, Assistant, Jobs, Photos } fails { sql.Error, AccountsUnavailable }
 {
     match req.route_id {
         DASHBOARD => {
@@ -306,6 +311,17 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
             }
             let .Some(circle) = viewer.circle.clone() else { return message_page(own, 200, "Choose an active Circle to see its year.") }
             circle_year_page(year, year < latest, past_games(Which { circle, from: "$year-01-01", until, limit: YEAR_GAMES })?, own)
+        }
+        ADD_PHOTO => {
+            let .Some(g) = load_game(id)? else { return http.Response.text(404, "Game not found.") }
+            let blocked = settle_account(viewer)?
+            if blocked.len() > 0 { return http.Response.text(403, blocked) }
+            let (status, said) = add_photo(g, viewer, req.body_bytes(), query(req, "caption"), query(req, "round"))?
+            http.Response.text(status, said)
+        }
+        REMOVE_PHOTO => {
+            let (status, said) = remove_photo(id, req.param(1) ?? "", viewer)?
+            if status == 200 { redirect("/games/$id") } else { message_page(p, status, said) }
         }
         STORY | RECAP => written(viewer, id, req.route_id == STORY)?,
         INSIGHTS | ASK | STYLE => insights(req, viewer, p)?,
@@ -380,7 +396,7 @@ priv fn insights(req: http.Request, viewer: Viewer, p: Page) -> http.Response ne
 }
 
 priv fn new_game(req: http.Request, viewer: Viewer, p: Page) -> http.Response
-    needs { sql.Db, Accounts, Assistant, Jobs } fails { sql.Error, AccountsUnavailable }
+    needs { sql.Db, Accounts, Assistant, Jobs, Photos } fails { sql.Error, AccountsUnavailable }
 {
     let own = Page { title: "New game", section: "/games/new", ..p.clone() }
     let .Some(circle) = viewer.circle.clone() else {
@@ -596,7 +612,7 @@ priv fn asset(site: Site, name: str) -> http.Response {
 /// Pages hold private scores, only ever load their own files, and talk to nobody but Clerk.
 priv fn secured(site: Site, move r: http.Response) -> http.Response {
     let clerk = if site.clerk is .Some(c) { "; connect-src 'self' https://${c.host}" } else { "" }
-    r.with_header("content-security-policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'$clerk")
+    r.with_header("content-security-policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.public.blob.vercel-storage.com; frame-ancestors 'none'; base-uri 'none'$clerk")
         .with_header("x-content-type-options", "nosniff")
         .with_header("referrer-policy", "strict-origin-when-cross-origin")
 }

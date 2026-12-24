@@ -291,3 +291,37 @@ async function calculator(calc) {
 }
 const calc = document.querySelector("[data-calc]");
 if (calc) calculator(calc);
+
+// A phone's photo is far bigger than the page needs, so it is shrunk before it is sent.
+async function shrink(file) {
+  const picture = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(picture.width, picture.height));
+  const canvas = new OffscreenCanvas(Math.round(picture.width * scale), Math.round(picture.height * scale));
+  canvas.getContext("2d").drawImage(picture, 0, 0, canvas.width, canvas.height);
+  picture.close();
+  return canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+}
+
+const photo = document.querySelector("[data-photo]");
+if (photo) {
+  const { photo: file, caption, round } = photo.elements;
+  const [seen, problem, button] = ["img", "[role=alert]", "button"].map((part) => photo.querySelector(part));
+  file.addEventListener("change", () => {
+    URL.revokeObjectURL(seen.src);
+    seen.hidden = !file.files[0];
+    if (file.files[0]) seen.src = URL.createObjectURL(file.files[0]);
+  });
+  photo.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    button.textContent = "Uploading…";
+    problem.textContent = "";
+    const body = await shrink(file.files[0]).catch(() => null);
+    const about = new URLSearchParams({ caption: caption.value, round: round.value });
+    const [ok, said] = body ? await written(`${photo.dataset.photo}?${about}`, { method: "POST", body }) : [false, "That photo couldn't be read. Try a JPEG or PNG."];
+    if (ok) return location.reload();
+    problem.textContent = said;
+    button.disabled = false;
+    button.textContent = "Upload";
+  });
+}

@@ -2,7 +2,7 @@
 namespace app
 
 /// The table between rounds, or the result: who is where, and every round.
-pub fn game_page(g: Game, may_score: bool, won: [(rules.Badge, str)], assisted: bool, p: Page) -> http.Response {
+pub fn game_page(g: Game, may_score: bool, won: [(rules.Badge, str)], assisted: bool, photos: [Photo], photos_on: bool, p: Page) -> http.Response {
     let rounds = g.hands()
     let sums = rules.totals(g.seats.len(), rounds)
     let order = rules.ranking(sums)
@@ -36,6 +36,7 @@ pub fn game_page(g: Game, may_score: bool, won: [(rules.Badge, str)], assisted: 
         if g.finished { moment_list(mut b, g, rounds) }
         if won.len() > 0 { new_badge_list(mut b, won) }
         if g.rounds.len() > 0 { round_table(mut b, g, may_score) }
+        photo_section(mut b, g, photos, may_score && photos_on)
         note_section(mut b, g, may_score)
         if may_score { actions(mut b, g) }
     }

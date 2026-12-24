@@ -1,0 +1,199 @@
+/// Photos of a game, kept in the same Vercel Blob store as the current app's.
+namespace app
+
+pub const PHOTO_BYTES: u64 = 4_194_304
+priv const PHOTOS_A_GAME: i64 = 30
+priv const CAPTION_LENGTH: u64 = 140
+
+@derive(std.Json)
+pub struct Stored { pub url: str, pub pathname: str }
+
+pub shareable service Photos {
+    /// Whether there is anywhere to keep them.
+    fn ready() -> bool;
+    /// Keeps a picture under a name nobody can guess, or gives `None` when it couldn't.
+    fn keep(name: str, kind: str, bytes: [u8]) -> Option<Stored>;
+    fn drop(url: str) -> bool;
+}
+
+pub layer Photos.Off: Photos {
+    fn ready() -> bool { false }
+    fn keep(_name: str, _kind: str, _bytes: [u8]) -> Option<Stored> { .None }
+    fn drop(_url: str) -> bool { false }
+}
+
+@derive(std.Json)
+priv struct DropJson { urls: Vec<str> }
+
+/// `api` is Blob's own address, except when a stand-in is used.
+pub layer Photos.Blob(token: str, api: str): Photos needs { http.Client, std.sys.Stdio } {
+    fn ready() -> bool { token.len() > 0 }
+
+    fn keep(name: str, kind: str, bytes: [u8]) -> Option<Stored> {
+        let to = "$api/?"
+        std.url.push_query(mut to, "pathname", name)
+        try {
+            let req = blob_request(http.ClientRequest.put(to), token)?.with_header("x-vercel-blob-access", "public")?
+                .with_header("x-add-random-suffix", "1")?.with_header("x-content-type", kind)?.with_bytes_body(bytes.to_vec())
+            .Some(http.Client.execute(req)?.filter_status_ok()?.json<Stored>()?)
+        } catch {
+            _ => {
+                std.sys.Stdio.eprintln("A photo could not be stored")
+                .None
+            }
+        }
+    }
+
+    fn drop(url: str) -> bool {
+        let done = try {
+            let req = blob_request(http.ClientRequest.post("$api/delete"), token)?.with_json_body(std.json.encode(DropJson { urls: [url.clone()] }))
+            http.Client.execute(req)?.is_ok()
+        } catch { _ => false }
+        if !done { std.sys.Stdio.eprintln("A stored photo could not be removed") }
+        done
+    }
+}
+
+/// The store's id is the fourth part of its token.
+priv fn blob_request(move r: http.ClientRequest, token: str) -> http.ClientRequest fails { http.InvalidHeader } {
+    let parts: Vec<str> = [p.clone() for p in token.split("_")]
+    (move r).with_bearer(token)?.with_header("x-api-version", "13")?.with_header("x-vercel-blob-store-id", if parts.len() > 3 { parts[3].clone() } else { "" })?
+        .with_timeout(http.ClientTimeout { total_ms: 20_000 })
+}
+
+@derive(sql.Row)
+pub struct Photo {
+    pub id: str
+    pub url: str
+    pub caption: Option<str>
+    pub round: Option<i64>
+    pub by: Option<str>
+    /// Whether the viewer added it, and so may remove it.
+    pub mine: bool
+}
+
+pub fn photos_of(game: str, viewer: Option<Viewer>) -> Vec<Photo> needs { sql.Db } fails { sql.Error } {
+    let me = if viewer is .Some(v) { v.clerk_id.clone() } else { "" }
+    sql"""
+        SELECT k.id, k.url, k.caption, r.round, u.username AS by, COALESCE(u.clerk_user_id = $me, false) AS mine
+        FROM "KeyMoment" k LEFT JOIN "Round" r ON r.id = k.round_id LEFT JOIN "User" u ON u.id = k.uploader_id
+        WHERE k.game_id = $game ORDER BY k.created_at, k.id LIMIT $PHOTOS_A_GAME
+        """.query_as<Photo>()?
+}
+
+/// The kind of picture, from its first bytes rather than what the browser says.
+pub fn picture_kind(bytes: [u8]) -> Option<(str, str)> {
+    if bytes.len() < 12 { return .None }
+    if bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff { return .Some(("image/jpeg", "jpg")) }
+    if bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G' { return .Some(("image/png", "png")) }
+    if bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P' { return .Some(("image/webp", "webp")) }
+    .None
+}
+
+/// Adds a photo to a game the player may score. Gives the status and what to tell them.
+pub fn add_photo(g: Game, viewer: Viewer, bytes: [u8], caption: str, round: str) -> (u16, str) needs { sql.Db, Photos } fails { sql.Error } {
+    if !Photos.ready() { return (503, "Photos aren't set up yet.") }
+    if !g.scored_by(.Some(viewer.clone())) { return (404, "Game not found.") }
+    let .Some((kind, ending)) = picture_kind(bytes) else { return (415, "Photos must be JPEG, PNG or WebP.") }
+    if bytes.len() > PHOTO_BYTES { return (413, "That photo is too large.") }
+    let words = caption.trim()
+    if words.char_count() > CAPTION_LENGTH { return (400, "Keep the caption to $CAPTION_LENGTH characters.") }
+    let round_id: Option<str> = .None
+    if round.len() > 0 {
+        for r in g.rounds {
+            if "${r.number}" == round { round_id = .Some(r.id.clone()) }
+        }
+        if round_id is .None { return (400, "That round isn't part of this game.") }
+    }
+    let full = "A game can hold $PHOTOS_A_GAME photos."
+    if photo_count(g.id)? >= PHOTOS_A_GAME { return (409, full) }
+    let .Some(kept) = Photos.keep("key-moments/${g.id}/photo.$ending", kind, bytes) else { return (502, "Couldn't save that photo. Please try again.") }
+    let me = viewer.clerk_id.clone()
+    let id = g.id.clone()
+    let added = try {
+        // The lock stops two uploads from both taking the last place.
+        sql.tx_write({ mut tx =>
+            let _ = tx.scalar_opt<str>(sql"""
+                SELECT id FROM "Game" WHERE id = $id FOR UPDATE
+                """)?
+            provide { sql.InTx(tx.id()) } {
+                sql"""
+                    INSERT INTO "KeyMoment" (id, game_id, round_id, uploader_id, url, pathname, caption)
+                    SELECT gen_random_uuid()::text, $id, $round_id, u.id, ${kept.url}, ${kept.pathname}, NULLIF($words, '') FROM "User" u
+                    WHERE u.clerk_user_id = $me AND u.deactivated_at IS NULL AND (SELECT count(*) FROM "KeyMoment" WHERE game_id = $id) < $PHOTOS_A_GAME
+                    """.exec()?
+            }
+        })?
+    } catch {
+        e => {
+            // Nothing would point at the file, so it goes too.
+            let _ = Photos.drop(kept.url)
+            fail e
+        }
+    }
+    if added == 0 {
+        let _ = Photos.drop(kept.url)
+        return (409, full)
+    }
+    (201, "")
+}
+
+priv fn photo_count(game: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT count(*) FROM "KeyMoment" WHERE game_id = $game
+        """.scalar<i64>()?
+}
+
+/// Takes down a photo the player added. The file goes first: a public address outlives the row, so
+/// a failure leaves the row for another try.
+pub fn remove_photo(game: str, photo: str, viewer: Viewer) -> (u16, str) needs { sql.Db, Photos } fails { sql.Error } {
+    for p in photos_of(game, .Some(viewer.clone()))? {
+        if p.id != photo || !p.mine { continue }
+        if !Photos.drop(p.url) { return (502, "Couldn't remove that photo. Please try again.") }
+        let _ = sql"""
+            DELETE FROM "KeyMoment" WHERE id = $photo
+            """.exec()?
+        return (200, "")
+    }
+    (404, "Photo not found.")
+}
+
+pub fn photo_section(mut b: http.HtmlBuf, g: Game, photos: [Photo], may_add: bool) {
+    if photos.len() == 0 && !may_add { return }
+    b.raw("<section><h2>Photos</h2>")
+    if photos.len() == 0 { b.raw(r#"<p class="sub">Snap the big Blitz, the table, or the sore loser. Everyone who opens this game sees them.</p>"#) }
+    if photos.len() > 0 { b.raw(r#"<ul class="photos">"#) }
+    for p in photos {
+        b.raw(r#"<li class="card"><img loading="lazy""#)
+        let _ = b.attr_url("src", p.url)
+        let _ = b.attr("alt", p.caption.clone() ?? "A photo from this game")
+        b.raw(r#"><div class="item">"#)
+        if p.caption is .Some(words) { b.elem("p", [("class", "name")], words) }
+        b.elem("p", [("class", "sub")], "${if p.round is .Some(n) { "Round $n" } else { "The whole game" }}${if p.by is .Some(name) { " · $name" } else { "" }}")
+        if p.mine {
+            b.raw(r#"<details class="sub"><summary>Remove</summary><form method="post""#)
+            let _ = b.attr_url("action", "/games/${g.id}/photos/${p.id}/remove")
+            b.raw(r#"><button class="btn paper small">Remove this photo</button></form></details>"#)
+        }
+        b.raw("</div></li>")
+    }
+    if photos.len() > 0 { b.raw("</ul>") }
+    if may_add && photos.len().to_i64() < PHOTOS_A_GAME {
+        // The page's script shrinks the picture and sends it.
+        b.raw(r#"<details class="card js-only"><summary class="item">Add a photo</summary><form class="item""#)
+        let _ = b.attr("data-photo", "/games/${g.id}/photos")
+        b.raw(r#"><input type="file" name="photo" accept="image/*" aria-label="Photo" required><img hidden alt="The photo you chose"><label for="caption">Caption</label><input class="field" id="caption" name="caption" placeholder="Grandpa’s first Blitz in years""#)
+        let _ = b.attr("maxlength", "$CAPTION_LENGTH")
+        b.raw(r#"><label for="round">Round</label><select class="field" id="round" name="round"><option value="">The whole game</option>"#)
+        for i in 0..g.rounds.len() {
+            b.raw("<option")
+            let _ = b.attr("value", "${g.rounds[i].number}")
+            if i + 1 == g.rounds.len() { b.raw(" selected") }
+            b.raw(">")
+            b.text("Round ${g.rounds[i].number}")
+            b.raw("</option>")
+        }
+        b.raw(r#"</select><p class="neg" role="alert"></p><button class="btn small">Upload</button></form></details>"#)
+    }
+    b.raw("</section>")
+}

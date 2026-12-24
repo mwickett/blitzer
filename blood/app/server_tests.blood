@@ -13,7 +13,7 @@ test "a round entered on the pad shows up on the game page" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Photos.Off, Blitzer(site()) } {
             let game = seed_game("CIRCLE", 75)?
             let ana = "ana-$game:org_1"
             let round = "number=1&mode=cards&b0=0&c0=21&b1=3&c1=14"
@@ -34,7 +34,7 @@ test "spectators can watch, and only the table can score" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Photos.Off, Blitzer(site()) } {
             let game = seed_game("CIRCLE", 75)?
             let round = "number=1&mode=total&t0=21&t1=3"
             let watching = send(.Get, "/games/$game", "", "none", "")
@@ -52,7 +52,7 @@ test "a new game seats a known name once and escapes a strange one" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Photos.Off, Blitzer(site()) } {
             let seed = seed_game("CIRCLE", 75)?
             let ana = "ana-$seed:org_1"
             let made = send(.Post, "/games", ana, "same-origin", "guest=ANA-$seed&guest=%3Cb%3EZed&target=50")

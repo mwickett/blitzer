@@ -25,7 +25,7 @@ test "a story is written once for the same scores" {
             let game = seed_game("CIRCLE", 40)?
             let who = "ana-$game:org_1"
             provide { Assistant.Fake("") } {
-                provide { Blitzer(site()) } {
+                provide { Photos.Off, Blitzer(site()) } {
                     assert send(.Get, "/games/$game/story", who, "none", "").status == 503
                     let _ = finish(game)?
                     assert !shown(send(.Get, "/games/$game", "", "none", ""))?.contains("data-story")
@@ -36,7 +36,7 @@ test "a story is written once for the same scores" {
                 }
             }
             provide { Assistant.Fake("Newer.") } {
-                provide { Blitzer(site()) } {
+                provide { Photos.Off, Blitzer(site()) } {
                     assert shown(send(.Get, "/games/$game/story", who, "none", ""))?.contains("Winner:")
                     // Correcting a round makes the old story wrong.
                     let _ = sql"""
@@ -61,7 +61,7 @@ test "a recap is for the people scoring, between rounds" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Assistant.Fake("") } { provide { Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Assistant.Fake("") } { provide { Photos.Off, Blitzer(site()) } {
             let game = seed_game("CIRCLE", 75)?
             let who = "ana-$game:org_1"
             assert send(.Post, "/games/$game/recap", who, "same-origin", "").status == 409
@@ -80,7 +80,7 @@ test "insights answer from the player's own games" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Assistant.Fake("") } { provide { Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Assistant.Fake("") } { provide { Photos.Off, Blitzer(site()) } {
             let game = seed_game("CIRCLE", 40)?
             let _ = finish(game)?
             let who = "ana-$game:org_1"

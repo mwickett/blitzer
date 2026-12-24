@@ -69,15 +69,17 @@ priv fn run()
         flags_key: std.sys.Env.var("NEXT_PUBLIC_POSTHOG_KEY") ?? "",
         flags_url: std.sys.Env.var("NEXT_PUBLIC_POSTHOG_HOST") ?? "https://us.i.posthog.com",
     }
+    let blob_token = std.sys.Env.var("BLOB_READ_WRITE_TOKEN") ?? ""
+    let blob_url = std.sys.Env.var("VERCEL_BLOB_API_URL") ?? "https://vercel.com/api/blob"
     let seen: std.sync.Shared<std.sync.Mutex<Vec<FlagSeen>>> = std.sync.Shared.new_mutex([])
     defer { seen.release_with({ move m => let _ = m.into_inner(); }) }
     if local {
         // Lets a stand-in for the other services run beside the app.
         provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
-            provide { Assistant.Live(config, seen) } { serve(site, pool, sign, post, port.to_u16(), everywhere)? }
+            provide { Assistant.Live(config, seen), Photos.Blob(blob_token, blob_url) } { serve(site, pool, sign, post, port.to_u16(), everywhere)? }
         }
     } else {
-        provide { Assistant.Live(config, seen) } { serve(site, pool, sign, post, port.to_u16(), everywhere)? }
+        provide { Assistant.Live(config, seen), Photos.Blob(blob_token, blob_url) } { serve(site, pool, sign, post, port.to_u16(), everywhere)? }
     }
 }
 
