@@ -10,7 +10,7 @@ test "every public page is filled in, titled and listed" {
             assert t.html.len() > 0 && !t.html.contains("<!-- ")
         }
         let own = Site { texts, ..site() }
-        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(own) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Photos.Off, Blitzer(own) } {
             let map = shown(send(.Get, "/sitemap.xml", "", "none", ""))?
             let pages: u64 = 0
             for part in map.split("<loc>https://blitzer.example.test") {
@@ -36,7 +36,7 @@ test "odds use the Circle's past games only for someone playing in it" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Photos.Off, Blitzer(site()) } {
             let game = seed_game("CIRCLE", 75)?
             let ana = "ana-$game:org_1"
             assert shown(send(.Get, "/games/$game/odds", ana, "none", ""))?.contains("start after 3 rounds")

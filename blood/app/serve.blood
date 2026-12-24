@@ -5,10 +5,12 @@ namespace app
 /// How many pages may be made at once. Most take a millisecond, but a story can hold one for
 /// several seconds while the language model writes.
 const PAGE_WORKERS: u64 = 24
+/// The most any request may send, other than a photo.
+const FORM_BYTES: u64 = 262_144
 
 /// Answers files and wrong addresses straight away. Everything else is a page, made by a worker.
 priv layer Front(site: Site): http.Exchange {
-    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b, .Worker {})? }
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b, .Worker { max_bytes: .Some(FORM_BYTES) })? }
 
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         http.Outcome.Reply(secured(site, if req.route_id == ASSET { asset(site, req.param(0) ?? "") } else { http.unmatched_response(req) ?? http.Response.status(500) }))
@@ -18,7 +20,7 @@ priv layer Front(site: Site): http.Exchange {
 pub enum Sign { Clerk { config: ClerkConfig }, Local }
 
 priv layer Pages(site: Site, pool: sql.pg.Pool, sign: Sign): http.WorkerHandler
-    needs { Assistant, Jobs, http.Client, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio }
+    needs { Assistant, Jobs, Photos, http.Client, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio }
 {
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         provide { sql.pg.Pooled(pool) } {
@@ -33,7 +35,7 @@ priv layer Pages(site: Site, pool: sql.pg.Pool, sign: Sign): http.WorkerHandler
 
 /// Serves until the process is told to stop, then finishes the requests and emails in hand.
 pub fn serve(site: Site, pool: sql.pg.Pool, sign: Sign, post: Post, port: u16, everywhere: bool)
-    needs { Assistant, http.Client, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals }
+    needs { Assistant, Photos, http.Client, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals }
     fails { BadSetting, std.sys.IoError, http.WorkerLimitExceeded }
 {
     let workers = http.WorkerPool.new(http.WorkerConfig { workers: std.num.min(PAGE_WORKERS, http.WorkerPool.max_workers()) })?
@@ -42,7 +44,7 @@ pub fn serve(site: Site, pool: sql.pg.Pool, sign: Sign, post: Post, port: u16, e
     defer waiting.close_drain({ move _job => })
     let signals = std.sys.Signals.open([.Term, .Int])?
     defer { let _ = try signals.close() }
-    let config = http.ServerConfig { port, addr: if everywhere { http.ANY_ADDR } else { http.LOOPBACK } }
+    let config = http.ServerConfig { port, config: http.Config { max_body: PHOTO_BYTES }, addr: if everywhere { http.ANY_ADDR } else { http.LOOPBACK } }
     let (server, handle) = http.BoundServer.bind(move config)?
     defer handle.release()
     provide { Jobs.Queue(waiting) } {
