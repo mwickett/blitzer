@@ -1,7 +1,7 @@
 /// Whole requests, from the router to Postgres and back.
 namespace app
 
-pub fn site() -> Site { Site { assets: [], version: "test", sign_in_url: "https://accounts.example.test", origin: "https://blitzer.example.test" } }
+pub fn site() -> Site { Site { assets: [], version: "test", sign_in_url: "https://accounts.example.test", origin: "https://blitzer.example.test", webhook_secret: "whsec_c3ludGhldGljLXNlY3JldA==" } }
 
 pub fn send(method: http.Method, path: str, cookie: str, origin: str, body: str) -> http.Response needs { http.App } {
     http.call(method, path, "Cookie: __session=$cookie\r\nSec-Fetch-Site: $origin", body)

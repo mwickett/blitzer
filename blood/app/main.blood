@@ -8,7 +8,7 @@ priv fn setting(name: str) -> str needs { std.sys.Env } fails { BadSetting } {
     std.sys.Env.var(name) ?? fail BadSetting { message: "$name is not set" }
 }
 
-priv fn load_site(dir: str, wasm: str, sign_in_url: str, origin: str) -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn load_site(dir: str, wasm: str, sign_in_url: str, origin: str, webhook_secret: str) -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
     let assets: Vec<Asset> = []
     let all = ""
     for (name, kind) in [
@@ -21,7 +21,7 @@ priv fn load_site(dir: str, wasm: str, sign_in_url: str, origin: str) -> Site ne
     for a in assets { std.enc.push_hex(mut all, std.crypto.sha256(a.bytes), 32) }
     let version = ""
     std.enc.push_hex(mut version, std.crypto.sha256(std.bytes.of_str(all)), 6)
-    Site { assets, version, sign_in_url: sign_in_url.clone(), origin: origin.clone() }
+    Site { assets, version, sign_in_url: sign_in_url.clone(), origin: origin.clone(), webhook_secret: webhook_secret.clone() }
 }
 
 priv fn clerk_config() -> ClerkConfig needs { std.sys.Env } fails { BadSetting } {
@@ -43,6 +43,7 @@ priv fn run()
         std.sys.Env.var("BLITZER_WASM") ?? "dist/pad.wasm",
         std.sys.Env.var("BLITZER_SIGN_IN_URL") ?? "/",
         std.sys.Env.var("BLITZER_ORIGIN") ?? "http://localhost:$port",
+        std.sys.Env.var("CLERK_WEBHOOK_SIGNING_SECRET") ?? "",
     )?
     let pool = sql.pg.Pool.open_url(setting("DATABASE_URL")?)?
     defer pool.close()
