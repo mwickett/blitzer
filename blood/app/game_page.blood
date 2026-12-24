@@ -1,0 +1,273 @@
+/// The game page and the score pad.
+namespace app
+
+/// The table between rounds, or the result: who is where, and every round.
+pub fn game_page(g: Game, may_score: bool, p: Page) -> http.Response {
+    let rounds = g.hands()
+    let sums = rules.totals(g.seats.len(), rounds)
+    let order = rules.ranking(sums)
+    page(p, 200) { b =>
+        if !g.finished {
+            b.raw("<div hidden")
+            let _ = b.attr("data-follow", "/games/${g.id}/version")
+            let _ = b.attr("data-version", game_version(g))
+            b.raw("></div>")
+        }
+        b.raw(r#"<div class="head">"#)
+        b.elem("p", [("class", "eyebrow")], kicker(g))
+        b.elem("h1", [], headline(g, sums, order))
+        b.raw("</div>")
+        standings(mut b, g, rounds, sums, order)
+        if g.rounds.len() > 0 { round_table(mut b, g, may_score) }
+        if g.note is .Some(note) {
+            b.raw(r#"<section class="notice"><p class="eyebrow">Note</p>"#)
+            b.elem("p", [], note)
+            b.raw("</section>")
+        }
+        if may_score { actions(mut b, g) }
+    }
+}
+
+/// Changes whenever anything on the game page does.
+pub fn game_version(g: Game) -> str {
+    let revisions: i64 = 0
+    for r in g.rounds { revisions += r.revision }
+    "${g.rounds.len()}.$revisions.${g.finished}"
+}
+
+priv fn kicker(g: Game) -> str {
+    let n = g.rounds.len()
+    if g.finished { return "Final score · ${count(n, "round")} · First to ${g.target}" }
+    if n == 0 { "Before round 1 · First to ${g.target}" } else { "After round $n · First to ${g.target}" }
+}
+
+/// The standings in one line, the way someone at the table would say it.
+pub fn headline(g: Game, sums: [i64], order: [u64]) -> str {
+    if g.finished && g.winner_id is .Some(id) && seat_of(g.seats, id) is .Some(seat) {
+        return "${g.seats[seat].name} wins on ${plain(sums[seat])}"
+    }
+    if g.rounds.len() == 0 || order.len() < 2 { return "First to ${g.target} wins" }
+    let first = g.seats[order[0]].name.clone()
+    let lead = sums[order[0]] - sums[order[1]]
+    if lead > 0 { return "$first leads by $lead" }
+    let level: u64 = 0
+    for s in sums {
+        if s == sums[order[0]] { level += 1 }
+    }
+    if level == 2 { return "$first and ${g.seats[order[1]].name} are level on ${plain(sums[order[0]])}" }
+    "$level players are level on ${plain(sums[order[0]])}"
+}
+
+priv fn standings(mut b: http.HtmlBuf, g: Game, rounds: [rules.Round], sums: [i64], order: [u64]) {
+    b.raw(r#"<ol class="card" aria-label="Standings">"#)
+    for seat in order {
+        let s = g.seats[seat]
+        let place: u64 = 1
+        for other in sums {
+            if other > sums[seat] { place += 1 }
+        }
+        b.raw(r#"<li class="row"><span class="fig place"><span class="sr">Place </span>"#)
+        b.u64(place)
+        b.raw("</span>")
+        mark(mut b, s.color, s.mark)
+        b.raw(r#"<div class="grow">"#)
+        b.elem("div", [("class", "name")], s.name)
+        let filled = std.num.min(100, std.num.max(0, sums[seat]) * 100 / g.target)
+        b.raw(r#"<span class="lane" aria-hidden="true"><i"#)
+        let _ = b.attr("style", "width:$filled%;background:${s.color}")
+        b.raw(r#"></i></span></div><div class="score">"#)
+        total(mut b, sums[seat])
+        b.raw(r#"<div class="sub">"#)
+        if g.winner_id == .Some(s.id.clone()) {
+            b.raw("Winner")
+        } else {
+            if rounds.len() > 0 { b.text("${signed(rounds[rounds.len() - 1].points(seat))} · ") }
+            b.text("${std.num.max(0, g.target - sums[seat])} to go")
+        }
+        b.raw("</div></div></li>")
+    }
+    b.raw("</ol>")
+}
+
+priv fn round_table(mut b: http.HtmlBuf, g: Game, may_score: bool) {
+    b.raw(r#"<section><h2>Round by round</h2><div class="card scroll" tabindex="0" role="region" aria-label="Round scores"><table><thead><tr><th scope="col"><span class="sr">Round</span></th>"#)
+    for s in g.seats {
+        b.raw(r#"<th scope="col"><span class="row" style="justify-content:center">"#)
+        small_mark(mut b, s.color, s.mark)
+        b.elem("span", [("class", "sr")], s.name)
+        b.raw("</span></th>")
+    }
+    b.raw("</tr></thead><tbody>")
+    let running: Vec<i64> = [0 for _ in 0..g.seats.len()]
+    for r in g.rounds {
+        b.raw(r#"<tr><th scope="row">"#)
+        if may_score {
+            b.raw("<a")
+            let _ = b.attr_url("href", "/games/${g.id}/rounds/${r.number}")
+            let _ = b.attr("aria-label", "Fix round ${r.number}")
+            b.raw(">")
+            b.i64(r.number)
+            b.raw("</a>")
+        } else {
+            b.i64(r.number)
+        }
+        b.raw("</th>")
+        for seat in 0..g.seats.len() {
+            let points = r.hands.points(seat)
+            running[seat] += points
+            b.raw("<td>")
+            gain(mut b, points)
+            b.elem("span", [("class", "run")], plain(running[seat]))
+            b.raw("</td>")
+        }
+        b.raw("</tr>")
+    }
+    b.raw("</tbody></table></div></section>")
+}
+
+priv fn actions(mut b: http.HtmlBuf, g: Game) {
+    b.raw(r#"<div class="sticky">"#)
+    if g.finished {
+        rematch_button(mut b, g.id, "Play again, same table")
+    } else {
+        b.raw(r#"<a class="btn""#)
+        let _ = b.attr_url("href", "/games/${g.id}/rounds/new")
+        b.raw(">")
+        b.text("Enter round ${g.next_round()}")
+        b.raw("</a>")
+    }
+    b.raw("</div>")
+}
+
+pub fn rematch_button(mut b: http.HtmlBuf, game_id: str, label: str) {
+    b.raw(r#"<form method="post""#)
+    let _ = b.attr_url("action", "/games/$game_id/rematch")
+    b.raw(r#"><button class="btn" style="width:100%">"#)
+    b.text(label)
+    b.raw("</button></form>")
+}
+
+// Score entry
+
+/// What is in the boxes: the raw text of each seat's three fields.
+pub struct Draft {
+    pub total_mode: bool
+    pub boxes: Vec<(str, str, str)>
+    /// Set when a saved round is being corrected.
+    pub revision: Option<i64>
+}
+
+pub fn Draft.blank(seats: u64) -> Draft {
+    Draft { total_mode: false, boxes: [("", "", "") for _ in 0..seats], revision: .None }
+}
+
+/// A saved round reopens the way it was entered. The total is filled in either way.
+pub fn Draft.of(r: SavedRound) -> Draft {
+    let boxes: Vec<(str, str, str)> = []
+    let total_mode = false
+    for h in r.hands.hands {
+        match h {
+            .Some(.Cards { blitz, played }) => boxes.push(("$blitz", "$played", "${played - blitz * rules.BLITZ_PENALTY}")),
+            .Some(.Total(points)) => {
+                total_mode = true
+                boxes.push(("", "", "$points"))
+            }
+            .None => boxes.push(("", "", "")),
+        }
+    }
+    Draft { total_mode, boxes, revision: .Some(r.revision) }
+}
+
+/// The score pad for round `number`. `before` holds the totals the round adds to.
+pub fn pad_page(g: Game, number: i64, d: Draft, problem: str, status: u16, p: Page) -> http.Response {
+    let others: Vec<rules.Round> = [rules.Round { hands: r.hands.hands.clone() } for r in g.rounds if r.number != number]
+    let before = rules.totals(g.seats.len(), others)
+    let editing = d.revision is .Some(_)
+    bare_page(p, status) { b =>
+        b.raw(r#"<form method="post""#)
+        let _ = b.attr_url("action", if editing { "/games/${g.id}/rounds/$number" } else { "/games/${g.id}/rounds/new" })
+        let _ = b.attr("data-wasm", "/assets/pad.wasm?v=${p.version}")
+        let _ = b.attr("data-target", "${g.target}")
+        let _ = b.attr("data-issues", std.json.encode(issues()))
+        if d.revision is .Some(rev) { let _ = b.attr("data-revision", "$rev") }
+        b.raw(r#"><div class="wrap bar"><a class="x" aria-label="Back to the game""#)
+        let _ = b.attr_url("href", "/games/${g.id}")
+        b.raw(">✕</a>")
+        b.elem("h1", [], if editing { "Fix round $number" } else { "Round $number" })
+        mode_switch(mut b, d.total_mode)
+        b.raw(r#"</div><div class="sheet"><div class="wrap">"#)
+        if problem.len() > 0 { b.elem("p", [("class", "notice bad"), ("role", "alert")], problem) }
+        hidden(mut b, "number", "$number")
+        if d.revision is .Some(rev) { hidden(mut b, "revision", "$rev") }
+        b.raw(r#"<div class="cols c" aria-hidden="true"><span>Blitz left</span><span>Cards</span><span>Round</span></div><ol class="card">"#)
+        for seat in 0..g.seats.len() { pad_row(mut b, g.seats[seat], seat, before[seat], d.boxes[seat]) }
+        b.raw(r#"</ol></div></div><div class="keys"><div class="wrap"><p class="status" role="status"></p>"#)
+        keypad(mut b)
+        let label = if editing { "Save changes" } else { "Save round $number" }
+        b.elem("button", [("class", "btn"), ("type", "submit"), ("data-label", label.clone())], label)
+        b.raw("</div></div></form>")
+    }
+}
+
+/// The messages for `pad_issue`, by code.
+priv fn issues() -> Vec<str> {
+    ["", "", rules.Refusal.NoBlitz.message(), rules.Refusal.ShortBlitz.message(), rules.Refusal.OutOfRange.message()]
+}
+
+priv fn hidden(mut b: http.HtmlBuf, name: str, value: str) {
+    b.void_elem("input", [("type", "hidden"), ("name", name.clone()), ("value", value.clone())])
+}
+
+priv fn mode_switch(mut b: http.HtmlBuf, total_mode: bool) {
+    b.raw(r#"<div class="modes" role="group" aria-label="How to enter scores">"#)
+    for (value, label, on) in [("cards", "Cards + Blitz", !total_mode), ("total", "Round totals", total_mode)] {
+        b.raw(r#"<label><input class="sr" type="radio" name="mode""#)
+        let _ = b.attr("value", value)
+        if on { b.raw(" checked") }
+        b.raw(">")
+        b.text(label)
+        b.raw("</label>")
+    }
+    b.raw("</div>")
+}
+
+priv fn pad_row(mut b: http.HtmlBuf, s: Seat, seat: u64, total: i64, boxes: (str, str, str)) {
+    b.raw("<li")
+    let _ = b.attr("data-total", "$total")
+    b.raw(">")
+    mark(mut b, s.color, s.mark)
+    b.raw(r#"<div class="grow" style="flex:1;min-width:0">"#)
+    b.elem("div", [("class", "name")], s.name)
+    b.raw(r#"<div class="sub">"#)
+    b.text(plain(total))
+    b.raw(r#"<span class="then"></span></div></div>"#)
+    pad_box(mut b, "b$seat", "c", "${s.name} Blitz left", boxes.0)
+    pad_box(mut b, "c$seat", "c", "${s.name} Cards played", boxes.1)
+    pad_box(mut b, "t$seat", "t", "${s.name} Round score", boxes.2)
+    b.raw(r#"<span class="gets fig c">·</span></li>"#)
+}
+
+/// A plain text field, so a hardware keyboard, a screen reader and the pad all type into it.
+priv fn pad_box(mut b: http.HtmlBuf, name: str, kind: str, label: str, value: str) {
+    b.void_elem("input", [
+        ("class", "$kind box"), ("name", name.clone()), ("aria-label", label.clone()), ("value", value.clone()),
+        ("type", "text"), ("inputmode", "numeric"), ("autocomplete", "off"), ("placeholder", " "), ("maxlength", "3"),
+    ])
+}
+
+priv fn keypad(mut b: http.HtmlBuf) {
+    b.raw(r#"<div class="grid" role="group" aria-label="Number pad">"#)
+    for label in ["1", "2", "3", "⌫", "4", "5", "6", "−", "7", "8", "9", "Next", "0"] { pad_key(mut b, label) }
+    b.raw("</div>")
+}
+
+priv fn pad_key(mut b: http.HtmlBuf, label: str) {
+    let (key, name, class): (str, str, str) = match label {
+        "⌫" => ("10", "Delete", "key"),
+        "Next" => ("11", "Next box", "key word"),
+        "−" => ("12", "Minus", "key"),
+        "0" => ("0", "0", "key zero"),
+        digit => (digit.clone(), digit.clone(), "key"),
+    }
+    b.elem("button", [("type", "button"), ("class", class), ("data-key", key), ("aria-label", name)], label)
+}

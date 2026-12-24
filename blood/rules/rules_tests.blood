@@ -1,0 +1,48 @@
+namespace rules
+
+priv fn cards(blitz: i64, played: i64) -> Hand { .Cards { blitz, played } }
+
+priv fn duel(a: Hand, b: Hand) -> Round { Round { hands: [.Some(a), .Some(b)] } }
+
+priv fn refusal(hands: [Hand]) -> Option<Refusal> { (try check_round(hands)).err() }
+
+test "a hand scores its cards less two for each Blitz card left" {
+    assert cards(5, 20).points() == 10
+    assert cards(10, 0).points() == MIN_ROUND_SCORE
+    assert Hand.Total(-7).points() == -7
+}
+
+test "a round needs a blitz and everyone entered the same way" {
+    assert refusal([cards(0, 4), cards(3, 12)]) == .None
+    assert refusal([cards(1, 20), cards(3, 12)]) == .Some(.NoBlitz)
+    assert refusal([cards(0, 3), cards(3, 12)]) == .Some(.ShortBlitz)
+    assert refusal([cards(0, 9), .Total(4)]) == .Some(.MixedModes)
+    assert refusal([.Total(12), .Total(-20)]) == .None
+    assert refusal([.Total(41), .Total(3)]) == .Some(.OutOfRange)
+    assert refusal([cards(0, 41), cards(11, 3)]) == .Some(.OutOfRange)
+    assert refusal([cards(0, 9)]) == .Some(.PlayerCount)
+}
+
+test "the highest total at the target wins" {
+    let ids: Vec<str> = ["u1", "u2"]
+    assert winner(ids, [], 75) == .None
+    assert winner(ids, [duel(cards(0, 40), cards(1, 35)), duel(cards(0, 40), cards(2, 38))], 75) == .Some(0)
+    assert winner(ids, [duel(cards(0, 40), cards(1, 35))], 75) == .None
+}
+
+test "a tie goes to the smaller Blitz pile in the last round, then the lowest id" {
+    let ids: Vec<str> = ["u1", "u2"]
+    let rounds: Vec<Round> = [duel(cards(0, 25), cards(0, 25)), duel(cards(0, 25), cards(0, 25)), duel(cards(2, 32), cards(0, 28))]
+    assert winner(ids, rounds, 75) == .Some(1)
+    let level: Vec<Round> = [duel(.Total(40), .Total(40)), duel(.Total(38), .Total(38))]
+    assert winner(["b", "a"], level, 75) == .Some(1)
+}
+
+test "correcting history below the target reopens the game" {
+    let rounds: Vec<Round> = [duel(cards(0, 30), cards(0, 4)), duel(cards(0, 30), cards(0, 4)), duel(cards(10, 0), cards(0, 4))]
+    assert winner(["a", "b"], rounds, 50) == .None
+}
+
+test "ranking is best first and stable" {
+    assert ranking([10, 30, 10, 20]) == [1, 3, 0, 2]
+}

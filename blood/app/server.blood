@@ -1,0 +1,294 @@
+/// Routes, and the checks every request passes through.
+namespace app
+
+/// Files served from `/assets`, read once at startup.
+pub struct Asset { pub name: str, pub kind: str, pub bytes: Vec<u8> }
+
+pub struct Site {
+    pub assets: Vec<Asset>
+    /// Changes with any asset, so they can be cached for good.
+    pub version: str
+    pub sign_in_url: str
+}
+
+priv const HOME: u32 = 0
+priv const ASSET: u32 = 1
+priv const DASHBOARD: u32 = 2
+priv const GAMES: u32 = 3
+priv const NEW_GAME: u32 = 4
+priv const CREATE_GAME: u32 = 5
+priv const GAME: u32 = 6
+priv const GAME_VERSION: u32 = 7
+priv const NEW_ROUND: u32 = 8
+priv const SAVE_NEW_ROUND: u32 = 9
+priv const FIX_ROUND: u32 = 10
+priv const SAVE_FIXED_ROUND: u32 = 11
+priv const REMATCH: u32 = 12
+priv const SIGN_IN: u32 = 13
+priv const HEALTH: u32 = 14
+
+pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", HOME)?
+        b.add(.Get, "/assets/{name}", ASSET)?
+        b.add(.Get, "/dashboard", DASHBOARD)?
+        b.add(.Get, "/games", GAMES)?
+        b.add(.Post, "/games", CREATE_GAME)?
+        b.add(.Get, "/games/new", NEW_GAME)?
+        b.add(.Get, "/games/{id}", GAME)?
+        b.add(.Get, "/games/{id}/version", GAME_VERSION)?
+        b.add(.Get, "/games/{id}/rounds/new", NEW_ROUND)?
+        b.add(.Post, "/games/{id}/rounds/new", SAVE_NEW_ROUND)?
+        b.add(.Get, "/games/{id}/rounds/{number}", FIX_ROUND)?
+        b.add(.Post, "/games/{id}/rounds/{number}", SAVE_FIXED_ROUND)?
+        b.add(.Post, "/games/{id}/rematch", REMATCH)?
+        b.add(.Get, "/sign-in", SIGN_IN)?
+        b.add(.Get, "/healthz", HEALTH)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response { secured(respond(site, req)) }
+}
+
+priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts } {
+    if http.unmatched_response(req) is .Some(answer) { return answer }
+    if req.route_id == ASSET { return asset(site, req.param(0) ?? "") }
+    let viewer = session(req)
+    let p = Page { title: "Blitzer", signed_in: viewer is .Some(_), version: site.version.clone() }
+    if req.method() is .Post && !same_origin(req) {
+        return message_page(p, 403, "That request came from another site.")
+    }
+    try {
+        route(site, req, viewer, p)?
+    } catch {
+        AccountsUnavailable {} => message_page(p, 503, "Your Circle can't be reached right now. Please try again in a moment."),
+        e => {
+            dbg("$e")
+            message_page(p, 503, "Something went wrong. Please try again.")
+        }
+    }
+}
+
+priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) -> http.Response
+    needs { sql.Db, Accounts } fails { sql.Error, AccountsUnavailable }
+{
+    let id = req.param(0) ?? ""
+    match req.route_id {
+        HOME => landing_page(p),
+        HEALTH => {
+            let _ = sql"SELECT 1".scalar<i64>()?
+            http.Response.text(200, "ok")
+        }
+        SIGN_IN => redirect(site.sign_in_url),
+        GAME | GAME_VERSION => {
+            let .Some(g) = load_game(id)? else { return message_page(p, 404, "Game not found.") }
+            if req.route_id == GAME_VERSION { return http.Response.text(200, game_version(g)) }
+            game_page(g, g.scored_by(viewer), Page { title: "Game", section: "/games", ..p.clone() })
+        }
+        _ => {
+            let .Some(v) = viewer else { return redirect("/sign-in") }
+            signed_in(req, v, id, p)?
+        }
+    }
+}
+
+priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.Response
+    needs { sql.Db, Accounts } fails { sql.Error, AccountsUnavailable }
+{
+    match req.route_id {
+        DASHBOARD => {
+            let playing = list_games(viewer, "active", "", 1)?
+            let active: Option<Game> = if playing.len() > 0 { load_game(playing[0].id)? } else { .None }
+            let done = if active is .None { list_games(viewer, "completed", "", 1)? } else { [] }
+            home_page(active, (try done.pop()).ok(), Page { title: "Home", section: "/dashboard", ..p.clone() })
+        }
+        GAMES => {
+            let status = known_status(query(req, "status"))
+            let games = list_games(viewer, status, query(req, "cursor"), GAMES_PER_PAGE + 1)?
+            games_page(games, status, Page { title: "Games", section: "/games", ..p.clone() })
+        }
+        NEW_GAME | CREATE_GAME => new_game(req, viewer, p)?,
+        REMATCH => {
+            let .Some(circle) = viewer.circle.clone() else { return message_page(p, 403, "No active circle.") }
+            match rematch(id, circle)? {
+                .Some(next) => redirect("/games/$next"),
+                .None => message_page(p, 409, "A rematch needs at least 2 players who are still here."),
+            }
+        }
+        _ => score_entry(req, viewer, id, p)?,
+    }
+}
+
+priv fn new_game(req: http.Request, viewer: Viewer, p: Page) -> http.Response
+    needs { sql.Db, Accounts } fails { sql.Error, AccountsUnavailable }
+{
+    let own = Page { title: "New game", section: "/games/new", ..p.clone() }
+    let .Some(circle) = viewer.circle.clone() else {
+        return message_page(own, 200, "Circle games need an active Circle.")
+    }
+    let problem = ""
+    if req.route_id == CREATE_GAME {
+        let setup = read_setup(form(req))
+        problem = try {
+            return redirect("/games/${create_game(viewer, circle, setup)?}")
+        } catch {
+            SetupProblem { message } => message.clone(),
+            _ => ?,
+        }
+    }
+    let roster = load_roster(circle, Accounts.members(circle)?)?
+    new_game_page(roster, problem, if problem.len() > 0 { 422 } else { 200 }, own)
+}
+
+priv fn read_setup(fields: [(str, str)]) -> Setup {
+    let out = Setup { players: [], new_guests: [], target: 0 }
+    for (name, value) in fields {
+        if name == "player" { out.players.push(value.clone()) }
+        if name == "guest" && value.trim().len() > 0 { out.new_guests.push(value.trim()) }
+        if name == "target" && out.target == 0 { out.target = whole(value) ?? 0 }
+    }
+    let other = http.Form.get_cloned(fields, "other") ?? ""
+    if other.trim().len() > 0 { out.target = whole(other) ?? 0 }
+    out
+}
+
+/// Shows the score pad, or saves what it sent. A refused round comes back with every box as it was
+/// typed, and a stale correction picks up the latest revision so a second save is a choice.
+priv fn score_entry(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.Response
+    needs { sql.Db } fails { sql.Error }
+{
+    let .Some(game) = load_game(id)? else { return message_page(p, 404, "Game not found.") }
+    if !game.scored_by(.Some(viewer.clone())) { return message_page(p, 403, "You can't score this game.") }
+    let editing = req.route_id == FIX_ROUND || req.route_id == SAVE_FIXED_ROUND
+    let saved: Option<u64> = .None
+    if editing {
+        let number = whole(req.param(1) ?? "") ?? 0
+        for i in 0..game.rounds.len() {
+            if game.rounds[i].number == number { saved = .Some(i) }
+        }
+        if saved is .None { return message_page(p, 404, "That round isn't in this game.") }
+    }
+    let number = if saved is .Some(i) { game.rounds[i].number } else { game.next_round() }
+    let own = Page { title: "Round $number", ..p.clone() }
+    if req.method() is .Get {
+        if !editing && game.finished { return redirect("/games/$id") }
+        let draft = if saved is .Some(i) { Draft.of(game.rounds[i]) } else { Draft.blank(game.seats.len()) }
+        return pad_page(game, number, draft, "", 200, own)
+    }
+
+    let fields = form(req)
+    let draft = read_draft(fields, game.seats.len())
+    let .Some(hands) = draft.hands() else {
+        return pad_page(game, number, draft, "Fill in every player's scores as whole numbers.", 422, own)
+    }
+    let target: Target = if saved is .Some(i) {
+        .Edit { round_id: game.rounds[i].id.clone(), revision: number_field(fields, "revision") }
+    } else {
+        .New { number: number_field(fields, "number") }
+    }
+    let reason = try {
+        write_round(id, .Some(viewer.clone()), target, hands)?
+        return redirect("/games/$id")
+    } catch {
+        Rejection { reason } => reason.clone(),
+        _ => ?,
+    }
+    let .Some(now) = load_game(id)? else { return message_page(p, 404, "Game not found.") }
+    if saved is .Some(i) && i < now.rounds.len() { draft.revision = .Some(now.rounds[i].revision) }
+    pad_page(now, if editing { number } else { now.next_round() }, draft, reason.message(), if reason is .Invalid(_) { 422 } else { 409 }, own)
+}
+
+priv fn read_draft(fields: [(str, str)], seats: u64) -> Draft {
+    let boxes: Vec<(str, str, str)> = []
+    for i in 0..seats {
+        boxes.push((field(fields, "b$i"), field(fields, "c$i"), field(fields, "t$i")))
+    }
+    Draft { total_mode: field(fields, "mode") == "total", boxes, revision: .None }
+}
+
+/// The boxes as hands, or `None` while any is empty or not a whole number.
+pub fn Draft.hands(d: Draft) -> Option<Vec<rules.Hand>> {
+    let out: Vec<rules.Hand> = []
+    for (blitz, played, points) in d.boxes {
+        out.push(if d.total_mode {
+            .Total(whole(points)?)
+        } else {
+            .Cards { blitz: whole(blitz)?, played: whole(played)? }
+        })
+    }
+    .Some(out)
+}
+
+priv fn field(fields: [(str, str)], name: str) -> str { http.Form.get_cloned(fields, name) ?? "" }
+
+priv fn number_field(fields: [(str, str)], name: str) -> i64 { whole(field(fields, name)) ?? -1 }
+
+/// A short whole number, or `None`. Nine digits cannot overflow anything they are added to.
+pub fn whole(raw: str) -> Option<i64> {
+    let s = raw.trim()
+    let negative = s.starts_with("-")
+    let from = if negative { 1 } else { 0 }
+    if s.len() == from || s.len() - from > 9 { return .None }
+    let n: i64 = 0
+    for i in from..s.len() {
+        let c = s.byte(i)
+        if c < '0' || c > '9' { return .None }
+        n = n * 10 + (c - '0').to_i64()
+    }
+    .Some(if negative { -n } else { n })
+}
+
+priv fn known_status(raw: str) -> str {
+    for (key, _) in statuses() {
+        if key == raw { return raw.clone() }
+    }
+    "all"
+}
+
+priv fn query(req: http.Request, name: str) -> str {
+    let q: str = std.bytes.to_str(req.query()) ?? ""
+    std.url.query_param(q, name) ?? ""
+}
+
+priv fn form(req: http.Request) -> Vec<(str, str)> { http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "") }
+
+/// The player holding the request's Clerk session cookie.
+priv fn session(req: http.Request) -> Option<Viewer> needs { Accounts } {
+    let cookies = req.header("cookie") ?? ""
+    let .Some(token) = http.Cookie.get(cookies, "__session") else { return .None }
+    Accounts.viewer(token)
+}
+
+/// Browsers always say where a form post came from, so anything else is refused.
+priv fn same_origin(req: http.Request) -> bool {
+    if req.header("sec-fetch-site") is .Some(site) { return site == "same-origin" }
+    let host = req.header("host") ?? ""
+    let origin = req.header("origin") ?? ""
+    host.len() > 0 && (origin == "https://$host" || origin == "http://$host")
+}
+
+priv fn redirect(to: str) -> http.Response { http.Response.status(303).with_header("location", to) }
+
+priv fn asset(site: Site, name: str) -> http.Response {
+    for a in site.assets {
+        if a.name == name {
+            return http.Response.bytes(200, a.bytes.clone()).with_content_type(a.kind)
+                .with_header("cache-control", "public, max-age=31536000, immutable")
+        }
+    }
+    http.Response.text(404, "not found")
+}
+
+/// Pages hold private scores and only ever load their own files.
+priv fn secured(move r: http.Response) -> http.Response {
+    r.with_header("content-security-policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+        .with_header("x-content-type-options", "nosniff")
+        .with_header("referrer-policy", "strict-origin-when-cross-origin")
+}
+
+priv fn landing_page(p: Page) -> http.Response {
+    page(p, 200) { b =>
+        b.raw(r#"<section class="card big"><p class="eyebrow">Dutch Blitz scorekeeper</p><h1>Keep score without losing the table.</h1><p>Tap in each round, see who leads, and settle who won last time.</p>"#)
+        b.raw(if p.signed_in { r#"<a class="btn" href="/dashboard">Open Blitzer</a>"# } else { r#"<a class="btn" href="/sign-in">Sign in</a>"# })
+        b.raw("</section>")
+    }
+}

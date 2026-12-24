@@ -1,0 +1,16 @@
+namespace rules
+
+test "a repeated colour moves to a free one" {
+    let blue = "#356f9f"
+    assert assign_colors([.Some(blue.clone()), .None, .Some(blue.clone())]) == ["#356f9f", "#c44536", "#8f6a0a"]
+    let eight: Vec<Option<str>> = [.None for _ in 0..8]
+    assert assign_colors(eight) == accents()
+}
+
+test "marks are single letters until two players share one" {
+    assert marks(["Ana", "ben"]) == ["A", "B"]
+    assert marks(["Mike", "Mary"]) == ["Mi", "Ma"]
+    assert marks(["Mike W", "Mike S", "Zed"]) == ["MW", "MS", "Z"]
+    assert marks(["Al", "Al", "Al"]) == ["Al", "A1", "A2"]
+    assert marks(["Élan"]) == ["É"]
+}

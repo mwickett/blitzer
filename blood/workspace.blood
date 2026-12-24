@@ -1,0 +1,10 @@
+/// Blitzer in Blood: shared scoring rules, the web server, and the browser score pad.
+Workspace {
+    toolchain: "0.0.22"
+    members: ["rules", "app", "pad"]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["sql.pg", "pg"], caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+}
