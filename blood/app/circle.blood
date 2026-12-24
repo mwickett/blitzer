@@ -110,7 +110,7 @@ pub fn head_to_head(circle: str) -> Vec<Pair> needs { sql.Db } fails { sql.Error
 
 pub fn circle_page(table: [Standing], records: [CircleRecord], pairs: [Pair], recap: Option<(i64, bool)>, p: Page) -> http.Response {
     page(p, 200) { b =>
-        b.raw(r#"<h1>Circle standings</h1><p class="sub">All-time results for games in your active Circle.</p>"#)
+        b.raw(r#"<h1>Circle standings</h1><p class="sub">All-time results for games in your active Circle. <a href="/circles/setup">Switch, join or start a Circle</a></p>"#)
         if recap is .Some(r) { recap_link(mut b, r, true) }
         if table.len() == 0 {
             b.raw(r#"<p>Finish a Circle game and the standings start here.</p><a class="btn" href="/games/new">Start a game</a>"#)

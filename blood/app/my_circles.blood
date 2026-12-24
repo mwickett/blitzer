@@ -1,0 +1,63 @@
+/// The player's Circles: opening another one, joining by invitation, and starting a new one. Clerk
+/// keeps them all.
+namespace app
+
+pub const CIRCLE_NAME_LENGTH: u64 = 100
+
+/// Makes `circle` the player's active one and goes Home. Clerk does the switching, on the same trip
+/// that renews a session.
+pub fn open_circle(site: Site, cookies: str, viewer: Viewer, circle: str) -> http.Response {
+    let home = "${site.origin}/dashboard"
+    let .Some(clerk) = site.clerk.clone() else {
+        return redirect("/dashboard").with_header("set-cookie", "__session=${viewer.clerk_id}:$circle; Path=/; SameSite=Lax")
+    }
+    clerk_trip(clerk, cookies, cookie(cookies, DEV_BROWSER), home, "active-organization-mismatch", circle, 1)
+}
+
+/// Whether the name can be used, or what to say about it.
+pub fn circle_name_problem(name: str) -> str {
+    if name.len() == 0 { return "Give your Circle a name." }
+    if name.char_count() > CIRCLE_NAME_LENGTH { return "Keep the name to $CIRCLE_NAME_LENGTH characters." }
+    ""
+}
+
+pub fn my_circles_page(site: Site, viewer: Viewer, mine: [CircleName], invited: [Invitation], problem: str, status: u16, p: Page) -> http.Response {
+    page(p, status) { b =>
+        b.raw(r#"<h1>Your Circles</h1><p>A Circle is the group you play Dutch Blitz with: your family, your game night crew, your coworkers. It keeps a regular table together, so you can start a game without sharing a code.</p>"#)
+        if problem.len() > 0 { b.elem("p", [("class", "notice bad"), ("role", "alert")], problem) }
+        if invited.len() > 0 {
+            b.raw(r#"<section><h2 class="eyebrow">Invitations</h2><div class="card">"#)
+            for i in invited { circle_row(mut b, i.circle, i.id, "Join", false) }
+            b.raw("</div></section>")
+        }
+        if mine.len() > 0 {
+            b.raw(r#"<section><h2 class="eyebrow">Open a Circle</h2><div class="card">"#)
+            for c in mine { circle_row(mut b, c, "", "Open", viewer.circle == .Some(c.id.clone())) }
+            b.raw("</div>")
+            if viewer.circle is .Some(_) && site.clerk is .Some(clerk) {
+                b.raw(r#"<p class="sub"><a"#)
+                let _ = b.attr_url("href", clerk.hosted_page("organization"))
+                b.raw(">Invite people or manage the open Circle</a></p>")
+            }
+            b.raw("</section>")
+        }
+        b.raw(r#"<section><h2 class="eyebrow">Start a new Circle</h2><form class="card item" method="post" action="/circles/setup"><label for="name">Name</label><input class="field" id="name" name="name" required placeholder="Such as Friday night""#)
+        let _ = b.attr("maxlength", "$CIRCLE_NAME_LENGTH")
+        b.raw(r#"><button class="btn paper small">Start this Circle</button></form></section><p class="sub">Just playing one game? <a href="/pickup/new">Start a pickup game</a> instead.</p>"#)
+    }
+}
+
+/// An invitation has an id. The page accepts it with Clerk before the form goes in.
+priv fn circle_row(mut b: http.HtmlBuf, c: CircleName, invitation: str, label: str, open: bool) {
+    b.raw(r#"<form class="row" method="post" action="/circles/open""#)
+    if invitation.len() > 0 { let _ = b.attr("data-invitation", invitation) }
+    b.raw(">")
+    b.elem("span", [("class", "grow name")], c.name)
+    if open {
+        b.raw(r#"<span class="sub">Open now</span>"#)
+    } else {
+        hidden(mut b, "circle", c.id)
+        b.elem("button", [("class", "btn small"), ("aria-label", "$label ${c.name}")], label)
+    }
+    b.raw("</form>")
+}

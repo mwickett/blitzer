@@ -249,7 +249,7 @@ priv fn issues() -> Vec<str> {
     ["", "", rules.Refusal.NoBlitz.message(), rules.Refusal.ShortBlitz.message(), rules.Refusal.OutOfRange.message()]
 }
 
-priv fn hidden(mut b: http.HtmlBuf, name: str, value: str) {
+pub fn hidden(mut b: http.HtmlBuf, name: str, value: str) {
     b.void_elem("input", [("type", "hidden"), ("name", name.clone()), ("value", value.clone())])
 }
 

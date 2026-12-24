@@ -71,6 +71,9 @@ priv const MANIFEST: u32 = 46
 priv const ADD_PHOTO: u32 = 47
 priv const REMOVE_PHOTO: u32 = 48
 priv const SEEN: u32 = 49
+priv const MY_CIRCLES: u32 = 50
+priv const START_CIRCLE: u32 = 51
+priv const OPEN_CIRCLE: u32 = 52
 // Agents' addresses come last. Each method needs an id of its own: MCP takes four, the others two.
 priv const MCP: u32 = 100
 priv const MCP_RESOURCE: u32 = 104
@@ -108,6 +111,9 @@ pub fn add_routes(mut b: http.RouterBuilder, pages: http.BodyPlan) fails { http.
     b.add_with_plan(.Post, "/insights/ask", ASK, pages)?
     b.add_with_plan(.Post, "/insights/style", STYLE, pages)?
     b.add_with_plan(.Get, "/circles", CIRCLE, pages)?
+    b.add_with_plan(.Get, "/circles/setup", MY_CIRCLES, pages)?
+    b.add_with_plan(.Post, "/circles/setup", START_CIRCLE, pages)?
+    b.add_with_plan(.Post, "/circles/open", OPEN_CIRCLE, pages)?
     b.add_with_plan(.Get, "/badges", BADGES, pages)?
     b.add_with_plan(.Get, "/year", YEAR_INDEX, pages)?
     b.add_with_plan(.Get, "/year/{year}", YEAR, pages)?
@@ -281,12 +287,12 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
         }
         _ => {
             let .Some(v) = viewer else { return redirect(sign_in_path(req)) }
-            signed_in(req, v, id, p)?
+            signed_in(site, req, v, id, p)?
         }
     }
 }
 
-priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.Response
+priv fn signed_in(site: Site, req: http.Request, viewer: Viewer, id: str, p: Page) -> http.Response
     needs { sql.Db, Accounts, Assistant, Jobs, Reports, Photos } fails { sql.Error, AccountsUnavailable }
 {
     match req.route_id {
@@ -305,7 +311,7 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
         }
         CIRCLE => {
             let own = Page { title: "Circle standings", section: "/circles", ..p.clone() }
-            let .Some(circle) = viewer.circle.clone() else { return message_page(own, 200, "Choose an active Circle to see its standings.") }
+            let .Some(circle) = viewer.circle.clone() else { return redirect("/circles/setup") }
             circle_page(circle_standings(circle)?, circle_records(circle)?, head_to_head(circle)?, season(today()?), own)
         }
         BADGES => badges_page(load_badges(viewer.clerk_id)?, Page { title: "Badges", section: "/dashboard", ..p.clone() }),
@@ -321,7 +327,7 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
                 let games = past_games(Which { player: viewer.clerk_id.clone(), until, limit: YEAR_GAMES })?
                 return year_page(year, year < latest, games, viewer, own)
             }
-            let .Some(circle) = viewer.circle.clone() else { return message_page(own, 200, "Choose an active Circle to see its year.") }
+            let .Some(circle) = viewer.circle.clone() else { return redirect("/circles/setup") }
             circle_year_page(year, year < latest, past_games(Which { circle, from: "$year-01-01", until, limit: YEAR_GAMES })?, own)
         }
         ADD_PHOTO => {
@@ -361,6 +367,23 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
             Accounts.remove(viewer.clerk_id)?
             report(viewer.clerk_id, "delete_account", [("anonymized", .Flag(anonymize))])
             signed_out()
+        }
+        MY_CIRCLES | START_CIRCLE => {
+            let own = Page { title: "Your Circles", section: "/circles", ..p.clone() }
+            let name = field(form(req), "name").trim()
+            let problem = if req.route_id == START_CIRCLE { circle_name_problem(name) } else { "" }
+            if req.route_id == START_CIRCLE && problem.len() == 0 {
+                return open_circle(site, req.header("cookie") ?? "", viewer, Accounts.start_circle(viewer.clerk_id, name)?)
+            }
+            let me = viewer.clerk_id
+            my_circles_page(site, viewer, Accounts.circles(me)?, Accounts.invitations(me)?, problem, if problem.len() > 0 { 422 } else { 200 }, own)
+        }
+        OPEN_CIRCLE => {
+            let circle = field(form(req), "circle")
+            for c in Accounts.circles(viewer.clerk_id)? {
+                if c.id == circle { return open_circle(site, req.header("cookie") ?? "", viewer, circle) }
+            }
+            message_page(p, 403, "You aren't in that Circle yet. Reload the page and try joining it again.")
         }
         NEW_GAME | CREATE_GAME => new_game(req, viewer, p)?,
         NOTE => {
@@ -429,7 +452,7 @@ priv fn new_game(req: http.Request, viewer: Viewer, p: Page) -> http.Response
 {
     let own = Page { title: "New game", section: "/games/new", ..p.clone() }
     let .Some(circle) = viewer.circle.clone() else {
-        return message_page(own, 200, "Circle games need an active Circle. You can still open a pickup game at /pickup/new.")
+        return redirect("/pickup/new")
     }
     let blocked = settle_account(viewer)?
     if blocked.len() > 0 { return message_page(own, 403, blocked) }
@@ -641,7 +664,7 @@ priv fn same_origin(req: http.Request) -> bool {
     host.len() > 0 && (origin == "https://$host" || origin == "http://$host")
 }
 
-priv fn redirect(to: str) -> http.Response { http.Response.status(303).with_header("location", to) }
+pub fn redirect(to: str) -> http.Response { http.Response.status(303).with_header("location", to) }
 
 priv fn asset(site: Site, name: str) -> http.Response {
     for a in site.assets {
