@@ -7,7 +7,7 @@ pub fn connect() -> sql.pg.Pool needs { std.sys.Env, std.sys.Clock, std.sys.Rand
 }
 
 /// Ana's Clerk id in a game is `ana-` and the game's id, so tests never share a player.
-priv fn ana(game: str, circle: Option<str>) -> Option<Viewer> {
+pub fn ana(game: str, circle: Option<str>) -> Option<Viewer> {
     .Some(Viewer { clerk_id: "ana-$game", circle: circle.clone() })
 }
 
@@ -31,12 +31,12 @@ pub fn seed_game(kind: str, target: i64) -> str needs { sql.Db } fails { sql.Err
     game
 }
 
-priv fn cards(a: (i64, i64), b: (i64, i64)) -> Vec<rules.Hand> {
+pub fn cards(a: (i64, i64), b: (i64, i64)) -> Vec<rules.Hand> {
     [.Cards { blitz: a.0, played: a.1 }, .Cards { blitz: b.0, played: b.1 }]
 }
 
 /// `"saved"`, or the message the player would see.
-priv fn attempt(game: str, viewer: Option<Viewer>, target: Target, hands: [rules.Hand]) -> str needs { sql.Db } {
+pub fn attempt(game: str, viewer: Option<Viewer>, target: Target, hands: [rules.Hand]) -> str needs { sql.Db, Jobs } {
     try {
         write_round(game, viewer, target, hands)?
         "saved"
@@ -50,7 +50,7 @@ test "a round is saved once, however often it is sent" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool) } {
+        provide { sql.pg.Pooled(pool), Jobs.Off } {
             let game = seed_game("CIRCLE", 75)?
             let hands = cards((0, 21), (3, 14))
             assert attempt(game, ana(game, .Some("org_1")), .New { number: 1 }, hands) == "saved"
@@ -68,7 +68,7 @@ test "only the game's Circle may score it" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool) } {
+        provide { sql.pg.Pooled(pool), Jobs.Off } {
             let hands = cards((0, 21), (3, 14))
             let game = seed_game("CIRCLE", 75)?
             assert attempt(game, .None, .New { number: 1 }, hands) == "You can't score this game."
@@ -86,7 +86,7 @@ test "a correction needs the latest revision and can reopen a finished game" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool) } {
+        provide { sql.pg.Pooled(pool), Jobs.Off } {
             let game = seed_game("CIRCLE", 25)?
             assert attempt(game, ana(game, .Some("org_1")), .New { number: 1 }, cards((0, 30), (3, 14))) == "saved"
             let .Some(won) = load_game(game)? else { fail std.NotFound {} }

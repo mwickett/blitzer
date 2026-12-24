@@ -13,7 +13,7 @@ priv fn load_site(dir: str, wasm: str, sign_in_url: str, origin: str, webhook_se
     let all = ""
     for (name, kind) in [
         ("app.css", "text/css; charset=utf-8"), ("app.js", "text/javascript; charset=utf-8"),
-        ("inter.woff2", "font/woff2"), ("fraunces.woff2", "font/woff2"), ("icon.png", "image/png"),
+        ("inter.woff2", "font/woff2"), ("fraunces.woff2", "font/woff2"), ("icon.png", "image/png"), ("logo.png", "image/png"),
     ] {
         assets.push(Asset { name: name.clone(), kind: kind.clone(), bytes: std.sys.Fs.read("$dir/$name")? })
     }
@@ -38,8 +38,8 @@ priv fn clerk_instance() -> ClerkSite needs { std.sys.Env } fails { BadSetting }
 }
 
 priv fn run()
-    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots }
-    fails { BadSetting, sql.Error, std.sys.IoError, http.RouteConflict }
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, std.sys.Signals, std.tasks.Tasks }
+    fails { BadSetting, sql.Error, std.sys.IoError, http.WorkerLimitExceeded }
 {
     let .Some(port) = whole(std.sys.Env.var("PORT") ?? "8080") else { fail BadSetting { message: "PORT must be a number" } }
     if port < 1 || port > 65_535 { fail BadSetting { message: "PORT must be from 1 to 65535" } }
@@ -54,23 +54,14 @@ priv fn run()
         std.sys.Env.var("CLERK_WEBHOOK_SIGNING_SECRET") ?? "",
         clerk,
     )?
+    let post = Post { key: std.sys.Env.var("RESEND_API_KEY") ?? "", origin: site.origin.clone() }
+    // Unsigned local accounts never leave this machine.
+    let everywhere = !local && (std.sys.Env.var("BLITZER_LISTEN") ?? "") == "all"
+    let sign: Sign = if local { .Local } else { .Clerk(clerk_config()?) }
     let pool = sql.pg.Pool.open_url(setting("DATABASE_URL")?)?
     defer pool.close()
-    provide { sql.pg.Pooled(pool) } {
-        // Unsigned local accounts never leave this machine.
-        if local {
-            std.sys.Stdio.eprintln("Blitzer is on http://localhost:$port with local accounts, for development only")
-            provide { Accounts.Local, Blitzer(move site) } { http.serve(port.to_u16())? }
-        } else {
-            let config = clerk_config()?
-            let everywhere = (std.sys.Env.var("BLITZER_LISTEN") ?? "") == "all"
-            let options = http.ServeOptions { addr: if everywhere { http.ANY_ADDR } else { http.LOOPBACK } }
-            std.sys.Stdio.eprintln("Blitzer is on port $port")
-            provide { Accounts.Clerk(move config), Blitzer(move site) } {
-                http.serve_with(port.to_u16(), options, { _ => .Continue })?
-            }
-        }
-    }
+    std.sys.Stdio.eprintln("Blitzer is on port $port${if local { " with local accounts, for development only" } else { "" }}")
+    serve(site, pool, sign, post, port.to_u16(), everywhere)?
 }
 
 pub fn main() -> u8 {

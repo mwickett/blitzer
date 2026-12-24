@@ -48,20 +48,23 @@ priv struct ScoreJson {
 ///
 /// The game row is locked first, so creates, corrections and completion happen one at a time, and
 /// access is checked again inside the lock. Sending the same scores twice is a success, so a retry
-/// after a lost response never makes a second round.
+/// after a lost response never makes a second round. Players hear about it when it ends the game.
 pub fn write_round(game_id: str, viewer: Option<Viewer>, target: Target, hands: [rules.Hand])
-    needs { sql.Db } fails { sql.Error, Rejection }
+    needs { sql.Db, Jobs } fails { sql.Error, Rejection }
 {
     rules.check_round(hands) catch { why => fail Rejection { reason: .Invalid(why.message()) } }
-    sql.tx_write({ mut tx =>
+    let won: Option<str> = sql.tx_write({ mut tx =>
         let _ = tx.scalar_opt<str>(sql"""
         SELECT id FROM "Game" WHERE id = $game_id FOR UPDATE
         """)?
         provide { sql.InTx(tx.id()) } { write_locked(game_id, viewer, target, hands)? }
     })?
+    // Only once it is saved for good.
+    if won is .Some(winner) { Jobs.add(.GameOver { game: game_id.clone(), winner }) }
 }
 
-priv fn write_locked(game_id: str, viewer: Option<Viewer>, target: Target, hands: [rules.Hand])
+/// Gives the winner when this round ended the game.
+priv fn write_locked(game_id: str, viewer: Option<Viewer>, target: Target, hands: [rules.Hand]) -> Option<str>
     needs { sql.Db } fails { sql.Error, Rejection }
 {
     let .Some(game) = load_game(game_id)? else { fail Rejection { reason: .Missing } }
@@ -73,8 +76,7 @@ priv fn write_locked(game_id: str, viewer: Option<Viewer>, target: Target, hands
     let history = game.hands()
     let entered: Vec<Option<rules.Hand>> = [.Some(h) for h in hands]
     if at is .Some(i) && history[i].hands == entered {
-        settle(game, history)?
-        return
+        return settle(game, history)?
     }
     let scores = std.json.encode(score_rows(game.seats, hands))
     match target {
@@ -155,8 +157,8 @@ priv fn update_round(round_id: str, scores: str) needs { sql.Db } fails { sql.Er
 }
 
 /// Brings the finished flag, winner and end time in line with the rounds. A correction can finish
-/// a game, change who won, or reopen it.
-priv fn settle(game: Game, history: [rules.Round]) needs { sql.Db } fails { sql.Error } {
+/// a game, change who won, or reopen it. Gives the winner of a game that was not over before.
+priv fn settle(game: Game, history: [rules.Round]) -> Option<str> needs { sql.Db } fails { sql.Error } {
     let ids: Vec<str> = [s.id.clone() for s in game.seats]
     let id = game.id.clone()
     let winner: Option<str> = match rules.winner(ids, history, game.target) {
@@ -164,10 +166,11 @@ priv fn settle(game: Game, history: [rules.Round]) needs { sql.Db } fails { sql.
         .None => .None,
     }
     let finished = winner is .Some(_)
-    if finished == game.finished && winner == game.winner_id { return }
+    if finished == game.finished && winner == game.winner_id { return .None }
     let _ = sql"""
         UPDATE "Game" SET is_finished = $finished, "winnerId" = $winner,
         ended_at = CASE WHEN $finished THEN COALESCE(ended_at, now() AT TIME ZONE 'utc') END
         WHERE id = $id
         """.exec()?
+    if game.finished { .None } else { winner }
 }
