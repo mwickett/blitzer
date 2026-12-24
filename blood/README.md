@@ -23,6 +23,8 @@ DATABASE_URL=postgres://... BLITZER_ACCOUNTS=local ./dist/blitzer
 
 `BLITZER_ACCOUNTS=local` trusts an unsigned `__session=<clerk id>:<circle id>` cookie and only listens on this machine. Without it the server checks Clerk sessions and needs `CLERK_JWT_KEY` (the PEM public key), `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` and `BLITZER_ORIGIN`. Sign-in uses Clerk's hosted page for that instance unless `BLITZER_SIGN_IN_URL` names another. `CLERK_WEBHOOK_SIGNING_SECRET` turns on `/api/webhooks`, and `RESEND_API_KEY` turns on email. Stories, recaps and Insights need `OPENAI_API_KEY` and `NEXT_PUBLIC_POSTHOG_KEY`, and show only for players with the `llm-features` flag. `OPENAI_BASE_URL` and `NEXT_PUBLIC_POSTHOG_HOST` can point at stand-ins, over plain HTTP with local accounts. It listens on this machine unless `BLITZER_LISTEN=all`.
 
+A `DATABASE_URL` for Neon's pooler, with `-pooler.` in its host, turns off prepared statements, which a transaction pooler loses.
+
 Photos need `BLOB_READ_WRITE_TOKEN`, from a public Vercel Blob store. `VERCEL_BLOB_API_URL` can point at a stand-in.
 
 `NEXT_PUBLIC_POSTHOG_KEY` also turns on analytics, and `SENTRY_DSN` turns on error reports. Both are off without them. Pages send theirs to `/seen` on this server, which keeps only the events and properties listed in `app/reports.blood`, takes join tokens and queries out of addresses, and decides from the session who it was. `VERCEL_ENV` says where a report came from, and is `development` when it isn't set.
