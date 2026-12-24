@@ -1,0 +1,190 @@
+/// What stands out in one player's games: form, rivals, comebacks and named moments.
+namespace rules
+
+/// How often a player has met someone, and who won. Games someone else won count in `games` only.
+pub struct Opponent { pub id: str, pub name: str, pub games: i64, pub wins: i64, pub losses: i64 }
+
+/// A game worth remembering, and the number that makes it so.
+pub struct Memory { pub game: str, pub day: str, pub points: i64 }
+
+pub struct Highlights {
+    pub games: u64
+    /// Won or lost, newest first. Games without a winner are left out.
+    pub results: Vec<bool>
+    /// How many of the latest results are the same.
+    pub run: u64
+    pub best_run: u64
+    pub most_played: Option<Opponent>
+    pub nemesis: Option<Opponent>
+    pub favorite: Option<Opponent>
+    /// Won after being this far behind.
+    pub comeback: Option<Memory>
+    pub closest_win: Option<Memory>
+    pub biggest_win: Option<Memory>
+    /// The narrowest loss.
+    pub heartbreaker: Option<Memory>
+    /// Rounds blitzed in a row in one game, from two up.
+    pub blitz_run: Option<Memory>
+}
+
+/// `games` run from the oldest to the newest. Between equals, the newest game is the one to tell.
+pub fn highlights(games: [Finished], player: str) -> Highlights {
+    let out = Highlights {
+        games: 0, results: [], run: 0, best_run: 0, most_played: .None, nemesis: .None, favorite: .None,
+        comeback: .None, closest_win: .None, biggest_win: .None, heartbreaker: .None, blitz_run: .None,
+    }
+    let met: Vec<Opponent> = []
+    let run: u64 = 0
+    for back in 0..games.len() {
+        let g = games[games.len() - 1 - back]
+        let .Some(me) = g.seat(player) else { continue }
+        out.games += 1
+        for i in 0..g.players.len() {
+            if i != me { meet(mut met, g.players[i], g.winner == .Some(me), g.winner == .Some(i)) }
+        }
+        let blitzes = longest_blitz_run(g, me)
+        if blitzes >= 2 { keep(mut out.blitz_run, g, blitzes, true) }
+        let .Some(winner) = g.winner else { continue }
+        let won = winner == me
+        out.results.push(won)
+        run = if won { run + 1 } else { 0 }
+        out.best_run = std.num.max(out.best_run, run)
+        if g.rounds.len() == 0 || g.players.len() < 2 { continue }
+        let (margin, behind) = margins(g, me)
+        if won {
+            if behind > 0 { keep(mut out.comeback, g, behind, true) }
+            // Level totals still have a winner, by the tiebreak.
+            if margin >= 0 { keep(mut out.closest_win, g, margin, false) }
+            if margin > 0 { keep(mut out.biggest_win, g, margin, true) }
+        } else if margin <= 0 {
+            keep(mut out.heartbreaker, g, -margin, false)
+        }
+    }
+    for won in out.results {
+        if won != out.results[0] { break }
+        out.run += 1
+    }
+    for o in met {
+        if out.most_played is .None || out.most_played is .Some(best) && (o.games > best.games || o.games == best.games && o.name < best.name) {
+            out.most_played = .Some(copy(o))
+        }
+        if o.losses > 0 && o.losses >= o.wins && (out.nemesis is .None || out.nemesis is .Some(n) && beats(o.losses, o.wins, n.losses, n.wins)) {
+            out.nemesis = .Some(copy(o))
+        }
+        if o.wins > o.losses && (out.favorite is .None || out.favorite is .Some(f) && beats(o.wins, o.losses, f.wins, f.losses)) {
+            out.favorite = .Some(copy(o))
+        }
+    }
+    out
+}
+
+/// Whether `up` to `down` is the more lopsided record.
+priv fn beats(up: i64, down: i64, best_up: i64, best_down: i64) -> bool {
+    up > best_up || up == best_up && down < best_down
+}
+
+priv fn copy(o: Opponent) -> Opponent {
+    Opponent { id: o.id.clone(), name: o.name.clone(), games: o.games, wins: o.wins, losses: o.losses }
+}
+
+priv fn meet(mut met: Vec<Opponent>, p: Player, won: bool, lost: bool) {
+    let at = met.len()
+    for i in 0..met.len() {
+        if met[i].id == p.id { at = i }
+    }
+    if at == met.len() { met.push(Opponent { id: p.id.clone(), name: p.name.clone(), games: 0, wins: 0, losses: 0 }) }
+    met[at].games += 1
+    if won { met[at].wins += 1 }
+    if lost { met[at].losses += 1 }
+}
+
+priv fn keep(mut best: Option<Memory>, g: Finished, points: i64, highest: bool) {
+    if best is .Some(b) && (if highest { points <= b.points } else { points >= b.points }) { return }
+    best = .Some(Memory { game: g.id.clone(), day: g.day.clone(), points })
+}
+
+/// How far ahead of the best opponent a seat finished, and the furthest behind it ever was.
+priv fn margins(g: Finished, me: u64) -> (i64, i64) {
+    let margin: i64 = 0
+    let behind: i64 = 0
+    for r in 0..g.rounds.len() {
+        let sums = totals(g.players.len(), g.rounds[0..r + 1])
+        let rival: Option<i64> = .None
+        for i in 0..sums.len() {
+            if i != me && (rival is .None || rival is .Some(best) && sums[i] > best) { rival = .Some(sums[i]) }
+        }
+        margin = sums[me] - (rival ?? 0)
+        behind = std.num.max(behind, -margin)
+    }
+    (margin, behind)
+}
+
+priv fn longest_blitz_run(g: Finished, seat: u64) -> i64 {
+    let best: i64 = 0
+    let run: i64 = 0
+    for round in g.rounds {
+        run = if round.hands[seat] is .Some(hand) && hand.blitzed() { run + 1 } else { 0 }
+        best = std.num.max(best, run)
+    }
+    best
+}
+
+/// Named moments and changes of lead across a player's games.
+@derive(Eq, Show)
+pub struct MomentTally {
+    pub games: u64 = 0
+    pub tornadoes: u64 = 0
+    /// Led when someone else's tornado began, and finished last.
+    pub tornadoes_suffered: u64 = 0
+    pub u_turns: u64 = 0
+    pub short_fuses: u64 = 0
+    pub shortcomings: u64 = 0
+    /// Won the game straight after losing one.
+    pub bounce_backs: u64 = 0
+    pub leads_taken: u64 = 0
+    pub leads_lost: u64 = 0
+    pub wins_from_behind: u64 = 0
+    /// The most changes of lead in one game, and the day it was played.
+    pub wildest: u64 = 0
+    pub wildest_day: str = ""
+}
+
+/// `games` run from the oldest to the newest.
+pub fn moment_tally(games: [Finished], player: str) -> MomentTally {
+    let t = MomentTally {}
+    let lost_last = false
+    for g in games {
+        let .Some(me) = g.seat(player) else { continue }
+        if g.rounds.len() == 0 || g.players.len() < 2 { continue }
+        t.games += 1
+        let changes = lead_changes(g.players.len(), g.rounds)
+        for c in changes {
+            if c.to == me { t.leads_taken += 1 }
+            if c.from == me { t.leads_lost += 1 }
+        }
+        if changes.len() > 0 && changes.len() >= t.wildest {
+            t.wildest = changes.len()
+            t.wildest_day = g.day.clone()
+        }
+        let .Some(winner) = g.winner else { continue }
+        if winner == me {
+            let (_, behind) = margins(g, me)
+            if behind > 0 { t.wins_from_behind += 1 }
+            if lost_last { t.bounce_backs += 1 }
+        }
+        lost_last = winner != me
+        for m in moments(g.players.len(), g.rounds, winner, g.target) {
+            match m {
+                .Tornado { seat, victim, .. } => {
+                    if seat == me { t.tornadoes += 1 }
+                    if victim == me { t.tornadoes_suffered += 1 }
+                }
+                .UTurn { seat, .. } => { if seat == me { t.u_turns += 1 } }
+                .ShortFuse { seat, .. } => { if seat == me { t.short_fuses += 1 } }
+                .Shortcoming { seat, .. } => { if seat == me { t.shortcomings += 1 } }
+                _ => {}
+            }
+        }
+    }
+    t
+}

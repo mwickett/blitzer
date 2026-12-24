@@ -1,0 +1,33 @@
+namespace rules
+
+priv fn past(id: str, winner: u64, scores: [(i64, i64)]) -> Finished {
+    Finished {
+        id: id.clone(), day: "2026-01-0${id}", winner: .Some(winner), target: 75,
+        players: [Player { id: "me", name: "Ana" }, Player { id: "ben", name: "Ben" }],
+        rounds: [Round { hands: [.Some(if a == 12 { .Cards { blitz: 0, played: 12 } } else { .Total(a) }), .Some(.Total(b))] } for (a, b) in scores],
+    }
+}
+
+test "highlights pick out the games worth retelling" {
+    let games = [
+        past("1", 1, [(12, 40), (12, 40)]),
+        past("2", 0, [(0, 30), (76, 20)]),
+        past("3", 0, [(40, 39), (40, 39)]),
+    ]
+    let h = highlights(games, "me")
+    assert h.games == 3 && h.results == [true, true, false] && h.run == 2 && h.best_run == 2
+    assert h.comeback is .Some(c) && c.game == "2" && c.points == 30
+    assert h.closest_win is .Some(w) && w.game == "3" && w.points == 2
+    assert h.biggest_win is .Some(big) && big.game == "2" && big.points == 26
+    assert h.heartbreaker is .Some(l) && l.game == "1" && l.points == 56
+    assert h.blitz_run is .Some(z) && z.points == 2
+    assert h.favorite is .Some(f) && f.name == "Ben" && f.wins == 2 && f.losses == 1 && h.nemesis is .None
+}
+
+test "tallies count leads and bounce backs" {
+    let games = [past("1", 1, [(12, 40), (12, 40)]), past("2", 0, [(0, 30), (76, 20)])]
+    let t = moment_tally(games, "me")
+    assert t.games == 2 && t.leads_taken == 1 && t.leads_lost == 0 && t.wins_from_behind == 1 && t.bounce_backs == 1
+    assert t.short_fuses == 1 && t.wildest == 1 && t.wildest_day == "2026-01-02"
+    assert moment_tally(games, "ben").leads_lost == 1
+}

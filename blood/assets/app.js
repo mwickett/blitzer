@@ -144,3 +144,83 @@ const form = document.querySelector("form[data-wasm]");
 if (form) pad(form);
 const live = document.querySelector("[data-follow]");
 if (live) follow(live.dataset.follow, live.dataset.version);
+
+// Asks the server for something the language model writes. Gives whether it worked, and the text.
+async function written(url, options) {
+  await renew();
+  try {
+    const answer = await fetch(url, options);
+    return [answer.ok, await answer.text()];
+  } catch {
+    return [false, "Couldn't reach Blitzer. Please try again."];
+  }
+}
+
+// The story of a finished game may still have to be written. Without one the page says nothing.
+const tale = document.querySelector("[data-story]");
+if (tale) {
+  tale.hidden = false;
+  written(tale.dataset.story).then(([ok, text]) => {
+    if (ok) tale.querySelector(".told").textContent = text;
+    else tale.hidden = true;
+  });
+}
+
+const recap = document.querySelector("[data-recap]");
+if (recap) {
+  const button = recap.querySelector("button"), told = recap.querySelector(".told"), voice = window.speechSynthesis;
+  let text = "";
+  recap.hidden = false;
+  const stop = () => { voice?.cancel(); button.textContent = "Play again"; };
+  const speak = () => {
+    if (!voice) { button.hidden = true; return; }
+    voice.cancel();
+    const line = new SpeechSynthesisUtterance(text);
+    line.onend = () => { button.textContent = "Play again"; };
+    voice.speak(line);
+    button.textContent = "Stop";
+  };
+  button.addEventListener("click", async () => {
+    if (text) return button.textContent === "Stop" ? stop() : speak();
+    button.disabled = true;
+    button.textContent = "Writing…";
+    const [ok, said] = await written(recap.dataset.recap, { method: "POST" });
+    button.disabled = false;
+    button.textContent = "Play recap";
+    told.textContent = said;
+    told.hidden = false;
+    if (ok) { text = said; speak(); }
+  });
+  addEventListener("pagehide", () => voice?.cancel());
+}
+
+const chat = document.querySelector("[data-chat]");
+if (chat) {
+  const log = chat.querySelector(".log"), ask = chat.querySelector("form"), box = ask.elements.ask, messages = [];
+  const say = (text, kind) => {
+    const line = document.createElement("p");
+    line.className = "said " + kind;
+    line.textContent = text;
+    log.append(line);
+    log.scrollTop = log.scrollHeight;
+    return line;
+  };
+  const send = async (question) => {
+    if (!question.trim() || box.disabled) return;
+    chat.querySelector(".asks")?.remove();
+    say(question, "mine");
+    box.value = "";
+    box.disabled = true;
+    const waiting = say("Thinking…", "");
+    messages.push({ role: "user", content: question });
+    const [ok, text] = await written(chat.dataset.chat, { method: "POST", body: JSON.stringify({ messages }) });
+    waiting.textContent = text;
+    if (ok) messages.push({ role: "assistant", content: text });
+    else { waiting.classList.add("bad"); messages.pop(); }
+    log.scrollTop = log.scrollHeight;
+    box.disabled = false;
+    box.focus();
+  };
+  ask.addEventListener("submit", (event) => { event.preventDefault(); send(box.value); });
+  log.addEventListener("click", (event) => { if (event.target.matches(".chip")) send(event.target.textContent); });
+}

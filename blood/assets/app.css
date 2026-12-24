@@ -118,3 +118,7 @@ a.tile { display: grid; align-content: start; gap: 4px; text-decoration: none; c
 .recap { display: grid; gap: 4px; padding: 16px; border-radius: 16px; background: var(--ink); color: var(--cream); font-size: 14px; text-decoration: none; } .recap .fig { font-size: 22px; color: inherit; } .recap .eyebrow { color: inherit; opacity: .75; }
 section > .sub + .card { margin-top: 10px; }
 summary { font-weight: 600; cursor: pointer; } details form { display: grid; gap: 8px; } textarea.field { height: auto; padding: 10px 12px; resize: vertical; }
+.tale { padding: 14px 16px; } .tale[hidden] { display: none; } .tale h2 { font-family: Inter, sans-serif; } .told { margin: 8px 0; white-space: pre-wrap; font: 17px/1.55 Fraunces, Georgia, serif; color: var(--ink); }
+.chat { margin-top: 10px; } .log { display: grid; gap: 10px; max-height: 60dvh; overflow-y: auto; padding: 14px; } .asks { display: flex; flex-wrap: wrap; gap: 8px; } .chat form { padding: 10px; border-top: 1px solid var(--hair); }
+.said { justify-self: start; max-width: 85%; padding: 10px 14px; border-radius: 14px; background: var(--well); white-space: pre-wrap; overflow-wrap: anywhere; } .said.mine { justify-self: end; background: var(--ink); color: var(--cream); } .said.bad { background: #fef2f2; color: #8f1616; }
+.stack { display: grid; gap: 8px; margin-top: 10px; }

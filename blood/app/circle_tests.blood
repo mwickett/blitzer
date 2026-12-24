@@ -4,7 +4,7 @@ test "a Circle's page ranks players and keeps records from its own finished game
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(site()) } {
             let game = seed_game("CIRCLE", 40)?
             let me = "ana-$game"
             // A Circle of its own, so other tests' games stay out of the standings.

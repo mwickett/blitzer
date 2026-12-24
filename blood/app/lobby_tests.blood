@@ -21,7 +21,7 @@ test "a pickup game goes from lobby to first round" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(site()) } {
             let tag = seed_game("CIRCLE", 75)?
             let (host, friend) = ("ana-$tag", add_player("friend-$tag")?)
             let opened = send(.Post, "/pickup", host, "same-origin", "guest=&target=75")
