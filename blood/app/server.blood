@@ -51,47 +51,50 @@ priv const YEAR: u32 = 30
 priv const CIRCLE_YEAR: u32 = 31
 priv const NOTE: u32 = 32
 
-pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.Stdio, std.sys.Clock } {
-    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(.Get, "/", HOME)?
-        b.add(.Get, "/assets/{name}", ASSET)?
-        b.add(.Get, "/dashboard", DASHBOARD)?
-        b.add(.Get, "/games", GAMES)?
-        b.add(.Post, "/games", CREATE_GAME)?
-        b.add(.Get, "/games/new", NEW_GAME)?
-        b.add(.Get, "/games/{id}", GAME)?
-        b.add(.Get, "/games/{id}/version", GAME_VERSION)?
-        b.add(.Get, "/games/{id}/rounds/new", NEW_ROUND)?
-        b.add(.Post, "/games/{id}/rounds/new", SAVE_NEW_ROUND)?
-        b.add(.Get, "/games/{id}/rounds/{number}", FIX_ROUND)?
-        b.add(.Post, "/games/{id}/rounds/{number}", SAVE_FIXED_ROUND)?
-        b.add(.Post, "/games/{id}/rematch", REMATCH)?
-        b.add(.Post, "/games/{id}/note", NOTE)?
-        b.add(.Get, "/circles", CIRCLE)?
-        b.add(.Get, "/badges", BADGES)?
-        b.add(.Get, "/year", YEAR_INDEX)?
-        b.add(.Get, "/year/{year}", YEAR)?
-        b.add(.Get, "/year/{year}/circle", CIRCLE_YEAR)?
-        b.add(.Get, "/pickup/new", PICKUP_FORM)?
-        b.add(.Post, "/pickup", OPEN_PICKUP)?
-        b.add(.Get, "/games/{id}/lobby", LOBBY)?
-        b.add(.Post, "/games/{id}/start", START)?
-        b.add(.Get, "/join", CODE_FORM)?
-        b.add(.Post, "/join", JOIN_CODE)?
-        b.add(.Get, "/join/{token}", JOIN_FORM)?
-        b.add(.Post, "/join/{token}", JOIN)?
-        b.add(.Get, "/account", ACCOUNT)?
-        b.add(.Post, "/account", DELETE_ACCOUNT)?
-        b.add(.Post, "/api/webhooks", WEBHOOK)?
-        b.add(.Get, "/sign-in", SIGN_IN)?
-        b.add(.Post, "/sign-out", SIGN_OUT)?
-        b.add(.Get, "/healthz", HEALTH)?
-    }
+pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, Jobs, std.sys.Stdio, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b, .Buffer {})? }
 
     fn handle(mut req: http.Request) -> http.Response { secured(site, respond(site, req)) }
 }
 
-priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, std.sys.Stdio, std.sys.Clock } {
+/// Every address the site answers. `pages` says how requests for pages are run.
+pub fn add_routes(mut b: http.RouterBuilder, pages: http.BodyPlan) fails { http.RouteConflict } {
+    b.add_with_plan(.Get, "/", HOME, pages)?
+    b.add_with_plan(.Get, "/assets/{name}", ASSET, .Discard)?
+    b.add_with_plan(.Get, "/dashboard", DASHBOARD, pages)?
+    b.add_with_plan(.Get, "/games", GAMES, pages)?
+    b.add_with_plan(.Post, "/games", CREATE_GAME, pages)?
+    b.add_with_plan(.Get, "/games/new", NEW_GAME, pages)?
+    b.add_with_plan(.Get, "/games/{id}", GAME, pages)?
+    b.add_with_plan(.Get, "/games/{id}/version", GAME_VERSION, pages)?
+    b.add_with_plan(.Get, "/games/{id}/rounds/new", NEW_ROUND, pages)?
+    b.add_with_plan(.Post, "/games/{id}/rounds/new", SAVE_NEW_ROUND, pages)?
+    b.add_with_plan(.Get, "/games/{id}/rounds/{number}", FIX_ROUND, pages)?
+    b.add_with_plan(.Post, "/games/{id}/rounds/{number}", SAVE_FIXED_ROUND, pages)?
+    b.add_with_plan(.Post, "/games/{id}/rematch", REMATCH, pages)?
+    b.add_with_plan(.Post, "/games/{id}/note", NOTE, pages)?
+    b.add_with_plan(.Get, "/circles", CIRCLE, pages)?
+    b.add_with_plan(.Get, "/badges", BADGES, pages)?
+    b.add_with_plan(.Get, "/year", YEAR_INDEX, pages)?
+    b.add_with_plan(.Get, "/year/{year}", YEAR, pages)?
+    b.add_with_plan(.Get, "/year/{year}/circle", CIRCLE_YEAR, pages)?
+    b.add_with_plan(.Get, "/pickup/new", PICKUP_FORM, pages)?
+    b.add_with_plan(.Post, "/pickup", OPEN_PICKUP, pages)?
+    b.add_with_plan(.Get, "/games/{id}/lobby", LOBBY, pages)?
+    b.add_with_plan(.Post, "/games/{id}/start", START, pages)?
+    b.add_with_plan(.Get, "/join", CODE_FORM, pages)?
+    b.add_with_plan(.Post, "/join", JOIN_CODE, pages)?
+    b.add_with_plan(.Get, "/join/{token}", JOIN_FORM, pages)?
+    b.add_with_plan(.Post, "/join/{token}", JOIN, pages)?
+    b.add_with_plan(.Get, "/account", ACCOUNT, pages)?
+    b.add_with_plan(.Post, "/account", DELETE_ACCOUNT, pages)?
+    b.add_with_plan(.Post, "/api/webhooks", WEBHOOK, pages)?
+    b.add_with_plan(.Get, "/sign-in", SIGN_IN, pages)?
+    b.add_with_plan(.Post, "/sign-out", SIGN_OUT, pages)?
+    b.add_with_plan(.Get, "/healthz", HEALTH, pages)?
+}
+
+priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, Jobs, std.sys.Stdio, std.sys.Clock } {
     if http.unmatched_response(req) is .Some(answer) { return answer }
     if req.route_id == ASSET { return asset(site, req.param(0) ?? "") }
     if req.route_id == WEBHOOK { return webhook(site, req) }
@@ -118,7 +121,7 @@ priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, 
 }
 
 /// Clerk's deliveries carry a signature instead of a session.
-priv fn webhook(site: Site, req: http.Request) -> http.Response needs { sql.Db, std.sys.Stdio, std.sys.Clock } {
+priv fn webhook(site: Site, req: http.Request) -> http.Response needs { sql.Db, Jobs, std.sys.Stdio, std.sys.Clock } {
     let now = std.sys.Clock.wall().ns / 1_000_000_000
     let genuine = signed_by_clerk(site.webhook_secret, req.header("svix-id") ?? "", req.header("svix-timestamp") ?? "",
         req.header("svix-signature") ?? "", req.body_bytes(), now)
@@ -150,7 +153,7 @@ priv fn settle_account(viewer: Viewer) -> str needs { sql.Db, Accounts } fails {
 }
 
 priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) -> http.Response
-    needs { sql.Db, Accounts } fails { sql.Error, AccountsUnavailable }
+    needs { sql.Db, Accounts, Jobs } fails { sql.Error, AccountsUnavailable }
 {
     let id = req.param(0) ?? ""
     match req.route_id {
@@ -203,7 +206,7 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
 }
 
 priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.Response
-    needs { sql.Db, Accounts } fails { sql.Error, AccountsUnavailable }
+    needs { sql.Db, Accounts, Jobs } fails { sql.Error, AccountsUnavailable }
 {
     match req.route_id {
         DASHBOARD => {
@@ -275,7 +278,7 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
 }
 
 priv fn new_game(req: http.Request, viewer: Viewer, p: Page) -> http.Response
-    needs { sql.Db, Accounts } fails { sql.Error, AccountsUnavailable }
+    needs { sql.Db, Accounts, Jobs } fails { sql.Error, AccountsUnavailable }
 {
     let own = Page { title: "New game", section: "/games/new", ..p.clone() }
     let .Some(circle) = viewer.circle.clone() else {
@@ -347,7 +350,7 @@ priv fn read_setup(fields: [(str, str)]) -> Setup {
 /// Shows the score pad, or saves what it sent. A refused round comes back with every box as it was
 /// typed, and a stale correction picks up the latest revision so a second save is a choice.
 priv fn score_entry(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.Response
-    needs { sql.Db } fails { sql.Error }
+    needs { sql.Db, Jobs } fails { sql.Error }
 {
     let .Some(game) = load_game(id)? else { return message_page(p, 404, "Game not found.") }
     if !game.scored_by(.Some(viewer.clone())) { return message_page(p, 403, "You can't score this game.") }

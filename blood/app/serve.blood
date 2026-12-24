@@ -1,0 +1,69 @@
+/// Runs the server. One thread talks to the network and hands every page to a few workers, so a
+/// slow query or a slow provider holds up only the person who asked.
+namespace app
+
+/// How many pages may be made at once.
+const PAGE_WORKERS: u64 = 8
+
+/// Answers files and wrong addresses straight away. Everything else is a page, made by a worker.
+priv layer Front(site: Site): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b, .Worker {})? }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        http.Outcome.Reply(secured(site, if req.route_id == ASSET { asset(site, req.param(0) ?? "") } else { http.unmatched_response(req) ?? http.Response.status(500) }))
+    }
+}
+
+pub enum Sign { Clerk { config: ClerkConfig }, Local }
+
+priv layer Pages(site: Site, pool: sql.pg.Pool, sign: Sign): http.WorkerHandler
+    needs { Jobs, http.Client, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio }
+{
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        provide { sql.pg.Pooled(pool) } {
+            let answer = match sign {
+                .Clerk { config } => provide { Accounts.Clerk(config.clone()) } { respond(site, req) },
+                .Local => provide { Accounts.Local } { respond(site, req) },
+            }
+            http.Outcome.Reply(secured(site, move answer))
+        }
+    }
+}
+
+/// Serves until the process is told to stop, then finishes the requests and emails in hand.
+pub fn serve(site: Site, pool: sql.pg.Pool, sign: Sign, post: Post, port: u16, everywhere: bool)
+    needs { http.Client, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, std.sys.Signals }
+    fails { BadSetting, std.sys.IoError, http.WorkerLimitExceeded }
+{
+    let workers = http.WorkerPool.new(http.WorkerConfig { workers: std.num.min(PAGE_WORKERS, http.WorkerPool.max_workers()) })?
+    defer workers.release()
+    let waiting: std.sync.Channel<Job> = std.sync.Channel.new(JOBS_WAITING)
+    defer waiting.close_drain({ move _job => })
+    let signals = std.sys.Signals.open([.Term, .Int])?
+    defer { let _ = try signals.close() }
+    let config = http.ServerConfig { port, addr: if everywhere { http.ANY_ADDR } else { http.LOOPBACK } }
+    let (server, handle) = http.BoundServer.bind(move config)?
+    defer handle.release()
+    provide { Jobs.Queue(waiting) } {
+        provide { http.SseHub.None, Pages(site, pool, sign) } {
+            scope {
+                let pages = fork { workers.run() }
+                let jobs = fork { provide { sql.pg.Pooled(pool) } { work_through(waiting, post) } }
+                let fault: str = provide { http.WorkerLane.FromPool(workers) } {
+                    provide { Front(site), http.Ticker.None, http.PipeLane.None } {
+                        try { (move server).run_on_signals(signals)?; "" } catch {
+                            std.sys.IoError { kind, .. } => "the network failed ($kind)",
+                            _ => "two routes clash",
+                        }
+                    }
+                }
+                workers.close()
+                pages.join_ok()
+                // Email that is already waiting still goes out.
+                waiting.close()
+                jobs.join_ok()
+                if fault.len() > 0 { fail BadSetting { message: fault } }
+            }
+        }
+    }
+}

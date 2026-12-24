@@ -31,7 +31,7 @@ test "an account follows Clerk until it is deleted, then stays frozen" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool) } {
+        provide { sql.pg.Pooled(pool), Jobs.Off } {
             let tag = seed_game("CIRCLE", 75)?
             let id = "new-$tag"
             assert apply_event(event("user.created", id, "Nia-$tag", "nia-$tag@example.test"))? == 200
@@ -62,7 +62,7 @@ test "deleting an account takes a tick, and can take the name out of past games"
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Blitzer(site()) } {
             let game = seed_game("CIRCLE", 75)?
             let me = "ana-$game"
             assert send(.Post, "/account", me, "same-origin", "anonymize=on").status == 422
@@ -80,7 +80,7 @@ test "someone who just signed up can open a lobby before the webhook arrives" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Blitzer(site()) } {
             let me = "first-${seed_game("CIRCLE", 75)?}"
             assert account_active(me)? is .None
             assert send(.Post, "/pickup", me, "same-origin", "target=75").status == 303
@@ -93,7 +93,7 @@ test "webhooks without a signature change nothing" {
     provide { std.sys.Host } {
         let pool = connect()?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Accounts.Local, Blitzer(site()) } {
+        provide { sql.pg.Pooled(pool), Accounts.Local, Jobs.Off, Blitzer(site()) } {
             assert send(.Post, "/api/webhooks", "", "cross-site", event("user.created", "forged", "F", "f@example.test")).status == 400
             assert account_active("forged")? is .None
         }

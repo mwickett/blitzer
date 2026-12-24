@@ -73,14 +73,19 @@ pub fn ClerkUser.profile(u: ClerkUser) -> Option<Profile> {
 
 /// Applies one verified delivery and answers with the status Clerk should see. Anything but a 2xx
 /// makes Clerk send it again, and every change here is safe to repeat.
-pub fn apply_event(body: str) -> u16 needs { sql.Db } fails { sql.Error } {
+pub fn apply_event(body: str) -> u16 needs { sql.Db, Jobs } fails { sql.Error } {
     let kind = std.json.decode<Event>(body) catch { _ => return 400 }
     match kind.kind {
         "user.created" | "user.updated" => {
             let user = std.json.decode<UserEvent>(body) catch { _ => return 400 }
             let .Some(profile) = user.data.profile() else { return 422 }
             try {
-                if kind.kind == "user.updated" { sync_profile(profile)? } else { provision(profile)? }
+                if kind.kind == "user.updated" {
+                    sync_profile(profile)?
+                } else {
+                    provision(profile)?
+                    Jobs.add(.Welcome { clerk_id: profile.clerk_id.clone() })
+                }
                 200
             } catch {
                 EmailTaken {} => 409,
