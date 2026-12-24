@@ -13,6 +13,8 @@ pub struct Site {
     pub origin: str
     /// Checks deliveries from Clerk. Empty turns webhooks off.
     pub webhook_secret: str
+    /// Set when players sign in with Clerk, and `None` with local accounts.
+    pub clerk: Option<ClerkSite> = .None
 }
 
 priv const HOME: u32 = 0
@@ -42,6 +44,7 @@ priv const JOIN: u32 = 23
 priv const ACCOUNT: u32 = 24
 priv const DELETE_ACCOUNT: u32 = 25
 priv const WEBHOOK: u32 = 26
+priv const SIGN_OUT: u32 = 27
 
 pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.Stdio, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -71,10 +74,11 @@ pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.S
         b.add(.Post, "/account", DELETE_ACCOUNT)?
         b.add(.Post, "/api/webhooks", WEBHOOK)?
         b.add(.Get, "/sign-in", SIGN_IN)?
+        b.add(.Post, "/sign-out", SIGN_OUT)?
         b.add(.Get, "/healthz", HEALTH)?
     }
 
-    fn handle(mut req: http.Request) -> http.Response { secured(respond(site, req)) }
+    fn handle(mut req: http.Request) -> http.Response { secured(site, respond(site, req)) }
 }
 
 priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, std.sys.Stdio, std.sys.Clock } {
@@ -82,9 +86,15 @@ priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, 
     if req.route_id == ASSET { return asset(site, req.param(0) ?? "") }
     if req.route_id == WEBHOOK { return webhook(site, req) }
     let viewer = session(req)
-    let p = Page { title: "Blitzer", signed_in: viewer is .Some(_), version: site.version.clone() }
+    if req.route_id != HEALTH && renewal(site, req, viewer is .Some(_)) is .Some(trip) { return trip }
+    let host = if site.clerk is .Some(c) { c.host.clone() } else { "" }
+    let p = Page { title: "Blitzer", signed_in: viewer is .Some(_), version: site.version.clone(), clerk: host }
     if req.method() is .Post && !same_origin(req) {
         return message_page(p, 403, "That request came from another site.")
+    }
+    // Forms renew their token before sending. This is for a browser that couldn't.
+    if viewer is .None && req.method() is .Post && cookie(req.header("cookie") ?? "", "__session").len() > 0 {
+        return message_page(p, 401, "Your sign-in ran out before this was saved. Go back to the last page, reload it and try again.")
     }
     try {
         route(site, req, viewer, p)?
@@ -139,7 +149,14 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
             let _ = sql"SELECT 1".scalar<i64>()?
             http.Response.text(200, "ok")
         }
-        SIGN_IN => redirect(site.sign_in_url),
+        SIGN_IN => {
+            let next = local_path(query(req, "next"))
+            if viewer is .Some(_) { return redirect(next) }
+            if site.clerk is .None { return redirect(site.sign_in_url) }
+            let to = ""
+            std.url.push_with_query(mut to, site.sign_in_url, "redirect_url", "${site.origin}$next")
+            redirect(to)
+        }
         GAME | GAME_VERSION => {
             let .Some(g) = load_game(id)? else { return message_page(p, 404, "Game not found.") }
             if g.in_lobby() {
@@ -160,7 +177,7 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
             join_page(lobby, g.seats.len(), Page { title: "Join a pickup game", ..p.clone() })
         }
         PICKUP_FORM | OPEN_PICKUP | LOBBY | START | JOIN_CODE | JOIN => {
-            let .Some(v) = viewer else { return redirect("/sign-in") }
+            let .Some(v) = viewer else { return redirect(sign_in_path(req)) }
             if req.route_id == OPEN_PICKUP || req.route_id == JOIN {
                 let blocked = settle_account(v)?
                 if blocked.len() > 0 { return message_page(p, 403, blocked) }
@@ -168,7 +185,7 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
             pickup(site, req, v, id, p)?
         }
         _ => {
-            let .Some(v) = viewer else { return redirect("/sign-in") }
+            let .Some(v) = viewer else { return redirect(sign_in_path(req)) }
             signed_in(req, v, id, p)?
         }
     }
@@ -195,16 +212,20 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
             let .Some(circle) = viewer.circle.clone() else { return message_page(own, 200, "Choose an active Circle to see its standings.") }
             circle_page(circle_standings(circle)?, circle_records(circle)?, head_to_head(circle)?, own)
         }
-        ACCOUNT => account_page("", 200, Page { title: "Delete account", ..p.clone() }),
+        ACCOUNT => account_page("", 200, Page { title: "Your account", ..p.clone() }),
+        SIGN_OUT => {
+            Accounts.end(viewer.session)?
+            signed_out()
+        }
         DELETE_ACCOUNT => {
             let fields = form(req)
             if field(fields, "sure") != "on" {
-                return account_page("Tick the box to confirm.", 422, Page { title: "Delete account", ..p.clone() })
+                return account_page("Tick the box to confirm.", 422, Page { title: "Your account", ..p.clone() })
             }
             // Ours first: if Clerk then can't be reached, trying again finishes the job.
             deactivate(viewer.clerk_id, field(fields, "anonymize") == "on")?
             Accounts.remove(viewer.clerk_id)?
-            redirect("/").with_header("set-cookie", "__session=; Path=/; Max-Age=0; Secure; SameSite=Lax")
+            signed_out()
         }
         NEW_GAME | CREATE_GAME => new_game(req, viewer, p)?,
         REMATCH => {
@@ -388,6 +409,23 @@ priv fn query(req: http.Request, name: str) -> str {
 
 priv fn form(req: http.Request) -> Vec<(str, str)> { http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "") }
 
+priv fn signed_out() -> http.Response {
+    redirect("/").with_header("set-cookie", "__session=; Path=/; Max-Age=0; Secure; SameSite=Lax")
+}
+
+/// The way to sign in and come back to the page being asked for.
+priv fn sign_in_path(req: http.Request) -> str {
+    if !(req.method() is .Get) { return "/sign-in" }
+    let to = ""
+    std.url.push_with_query(mut to, "/sign-in", "next", std.bytes.to_str(req.path()) ?? "/")
+    to
+}
+
+/// A path on this site to go to after signing in. Anything else becomes Home.
+priv fn local_path(raw: str) -> str {
+    if raw.starts_with("/") && !raw.starts_with("//") && !raw.contains("\\") { raw.clone() } else { "/dashboard" }
+}
+
 /// The player holding the request's Clerk session cookie.
 priv fn session(req: http.Request) -> Option<Viewer> needs { Accounts } {
     let cookies = req.header("cookie") ?? ""
@@ -415,9 +453,10 @@ priv fn asset(site: Site, name: str) -> http.Response {
     http.Response.text(404, "not found")
 }
 
-/// Pages hold private scores and only ever load their own files.
-priv fn secured(move r: http.Response) -> http.Response {
-    r.with_header("content-security-policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+/// Pages hold private scores, only ever load their own files, and talk to nobody but Clerk.
+priv fn secured(site: Site, move r: http.Response) -> http.Response {
+    let clerk = if site.clerk is .Some(c) { "; connect-src 'self' https://${c.host}" } else { "" }
+    r.with_header("content-security-policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'$clerk")
         .with_header("x-content-type-options", "nosniff")
         .with_header("referrer-policy", "strict-origin-when-cross-origin")
 }

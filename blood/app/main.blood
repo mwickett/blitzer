@@ -8,7 +8,7 @@ priv fn setting(name: str) -> str needs { std.sys.Env } fails { BadSetting } {
     std.sys.Env.var(name) ?? fail BadSetting { message: "$name is not set" }
 }
 
-priv fn load_site(dir: str, wasm: str, sign_in_url: str, origin: str, webhook_secret: str) -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn load_site(dir: str, wasm: str, sign_in_url: str, origin: str, webhook_secret: str, clerk: Option<ClerkSite>) -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
     let assets: Vec<Asset> = []
     let all = ""
     for (name, kind) in [
@@ -21,7 +21,7 @@ priv fn load_site(dir: str, wasm: str, sign_in_url: str, origin: str, webhook_se
     for a in assets { std.enc.push_hex(mut all, std.crypto.sha256(a.bytes), 32) }
     let version = ""
     std.enc.push_hex(mut version, std.crypto.sha256(std.bytes.of_str(all)), 6)
-    Site { assets, version, sign_in_url: sign_in_url.clone(), origin: origin.clone(), webhook_secret: webhook_secret.clone() }
+    Site { assets, version, sign_in_url: sign_in_url.clone(), origin: origin.clone(), webhook_secret: webhook_secret.clone(), clerk: clerk.clone() }
 }
 
 priv fn clerk_config() -> ClerkConfig needs { std.sys.Env } fails { BadSetting } {
@@ -32,24 +32,33 @@ priv fn clerk_config() -> ClerkConfig needs { std.sys.Env } fails { BadSetting }
     ClerkConfig { modulus, origin: setting("BLITZER_ORIGIN")?, secret_key: setting("CLERK_SECRET_KEY")? }
 }
 
+priv fn clerk_instance() -> ClerkSite needs { std.sys.Env } fails { BadSetting } {
+    let key = setting("CLERK_PUBLISHABLE_KEY")?
+    clerk_site(key) catch { std.Malformed { .. } => fail BadSetting { message: "CLERK_PUBLISHABLE_KEY is not a Clerk publishable key" } }
+}
+
 priv fn run()
     needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots }
     fails { BadSetting, sql.Error, std.sys.IoError, http.RouteConflict }
 {
     let .Some(port) = whole(std.sys.Env.var("PORT") ?? "8080") else { fail BadSetting { message: "PORT must be a number" } }
     if port < 1 || port > 65_535 { fail BadSetting { message: "PORT must be from 1 to 65535" } }
+    let local = (std.sys.Env.var("BLITZER_ACCOUNTS") ?? "clerk") == "local"
+    let clerk: Option<ClerkSite> = if local { .None } else { .Some(clerk_instance()?) }
+    let sign_in = if clerk is .Some(c) { c.sign_in_page() } else { "/" }
     let site = load_site(
         std.sys.Env.var("BLITZER_ASSETS") ?? "assets",
         std.sys.Env.var("BLITZER_WASM") ?? "dist/pad.wasm",
-        std.sys.Env.var("BLITZER_SIGN_IN_URL") ?? "/",
+        std.sys.Env.var("BLITZER_SIGN_IN_URL") ?? sign_in,
         std.sys.Env.var("BLITZER_ORIGIN") ?? "http://localhost:$port",
         std.sys.Env.var("CLERK_WEBHOOK_SIGNING_SECRET") ?? "",
+        clerk,
     )?
     let pool = sql.pg.Pool.open_url(setting("DATABASE_URL")?)?
     defer pool.close()
     provide { sql.pg.Pooled(pool) } {
         // Unsigned local accounts never leave this machine.
-        if (std.sys.Env.var("BLITZER_ACCOUNTS") ?? "clerk") == "local" {
+        if local {
             std.sys.Stdio.eprintln("Blitzer is on http://localhost:$port with local accounts, for development only")
             provide { Accounts.Local, Blitzer(move site) } { http.serve(port.to_u16())? }
         } else {

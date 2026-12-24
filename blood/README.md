@@ -18,13 +18,13 @@ blood build app -o dist/blitzer
 DATABASE_URL=postgres://... BLITZER_ACCOUNTS=local ./dist/blitzer
 ```
 
-`BLITZER_ACCOUNTS=local` trusts an unsigned `__session=<clerk id>:<circle id>` cookie and only listens on this machine. Without it the server checks Clerk sessions and needs `CLERK_JWT_KEY` (the PEM public key), `CLERK_SECRET_KEY` and `BLITZER_ORIGIN`. `CLERK_WEBHOOK_SIGNING_SECRET` turns on `/api/webhooks`. It listens on this machine unless `BLITZER_LISTEN=all`.
+`BLITZER_ACCOUNTS=local` trusts an unsigned `__session=<clerk id>:<circle id>` cookie and only listens on this machine. Without it the server checks Clerk sessions and needs `CLERK_JWT_KEY` (the PEM public key), `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` and `BLITZER_ORIGIN`. Sign-in uses Clerk's hosted page for that instance unless `BLITZER_SIGN_IN_URL` names another. `CLERK_WEBHOOK_SIGNING_SECRET` turns on `/api/webhooks`. It listens on this machine unless `BLITZER_LISTEN=all`.
 
 `./test.sh app` runs the server's tests against a throwaway Postgres. `blood test rules` and `blood test pad` need no database.
 
 ## Before this could replace the live app
 
 - Upstream calls Blood pre-alpha and not for production. Its TLS and cryptography are unaudited, and this server uses them to reach Clerk and to check sessions.
-- Clerk session renewal is not built, so an expired session has to go back through sign-in.
+- Clerk session renewal (`app/renew.blood` and `renew` in `assets/app.js`) follows Clerk's own SDK but has only been tested with made-up keys.
 - One thread answers every request, and a database query holds it. That is quick beside a local database and will not be beside a distant one.
 - Not ported: badges, Year in Blitz, Insights and AI stories, email (including the welcome email), MCP, photos, notes and tags, forecasts, guides, dashboard customising, analytics and error reporting.

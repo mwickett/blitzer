@@ -6,6 +6,8 @@ namespace app
 pub struct Viewer {
     pub clerk_id: str
     pub circle: Option<str> = .None
+    /// Clerk's id for this sign-in, for ending it.
+    pub session: str = ""
 }
 
 pub struct Seat {

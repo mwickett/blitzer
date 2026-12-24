@@ -95,10 +95,42 @@ async function pad(form) {
 function follow(url, seen) {
   setInterval(async () => {
     if (document.hidden) return;
+    await renew().catch(() => {});
     const now = await fetch(url).then((r) => (r.ok ? r.text() : seen), () => seen);
     if (now !== seen) location.reload();
   }, 5000);
 }
+
+// Clerk's session tokens last a minute. A page left open longer renews its token before it sends
+// anything, so a round that took a while to enter still saves.
+const clerk = document.documentElement.dataset.clerk;
+const cookie = (name) => document.cookie.split("; ").find((c) => c.startsWith(name + "="))?.slice(name.length + 1);
+let renewed = -Infinity;
+const current = () => !clerk || performance.now() - renewed < 40000;
+
+async function renew() {
+  if (current()) return;
+  const [, body] = (cookie("__session") ?? "").split(".");
+  if (!body) return;
+  const claims = JSON.parse(atob(body.replace(/-/g, "+").replace(/_/g, "/")));
+  const url = new URL(`https://${clerk}/v1/client/sessions/${claims.sid}/tokens`);
+  const browser = cookie("__clerk_db_jwt");
+  if (browser) url.searchParams.set("__clerk_db_jwt", browser);
+  const answer = await fetch(url, {
+    method: "POST", credentials: "include", signal: AbortSignal.timeout(5000),
+    body: new URLSearchParams({ organization_id: claims.o?.id ?? claims.org_id ?? "" }),
+  });
+  if (!answer.ok) return;
+  document.cookie = `__session=${(await answer.json()).jwt}; path=/; secure; samesite=lax`;
+  renewed = performance.now();
+}
+
+document.addEventListener("submit", async (event) => {
+  if (current() || event.target.method !== "post") return;
+  event.preventDefault();
+  await renew().catch(() => {});
+  event.target.submit();
+});
 
 const form = document.querySelector("form[data-wasm]");
 if (form) pad(form);
