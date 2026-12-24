@@ -1,0 +1,134 @@
+/// A QR code big enough for a join link: version 5, error correction level L.
+namespace rules
+
+/// Modules along one side.
+pub const QR_SIZE: u64 = 37
+/// The longest text, in bytes, the code can hold.
+pub const QR_MAX: u64 = 106
+
+priv const DATA_LEN: u64 = 108
+priv const CHECK_LEN: u64 = 26
+/// Error correction level L with mask 0, as the standard encodes the pair.
+priv const FORMAT: u64 = 0b111011111000100
+
+/// The code for `text` row by row, true where dark, or `None` when the text is too long.
+pub fn qr(text: str) -> Option<Vec<bool>> {
+    if text.len() > QR_MAX { return .None }
+    let words = with_check(data_words(text))
+    let dark: Vec<bool> = Vec.filled(QR_SIZE * QR_SIZE, false)
+    let fixed: Vec<bool> = Vec.filled(QR_SIZE * QR_SIZE, false)
+    rings(mut dark, mut fixed, 3, 3, 4)
+    rings(mut dark, mut fixed, 3, QR_SIZE - 4, 4)
+    rings(mut dark, mut fixed, QR_SIZE - 4, 3, 4)
+    rings(mut dark, mut fixed, 30, 30, 2)
+    for i in 8..QR_SIZE - 8 {
+        set(mut dark, mut fixed, 6, i, i % 2 == 0)
+        set(mut dark, mut fixed, i, 6, i % 2 == 0)
+    }
+    format_bits(mut dark, mut fixed)
+
+    // Data runs up and down in columns two wide from the right, skipping the timing column.
+    let at: u64 = 0
+    let upward = true
+    let right = QR_SIZE - 1
+    loop {
+        for step in 0..QR_SIZE {
+            let row = if upward { QR_SIZE - 1 - step } else { step }
+            for col in [right, right - 1] {
+                if fixed[row * QR_SIZE + col] { continue }
+                let bit = at / 8 < words.len() && (words[at / 8] >> (7 - at % 8)) & 1 == 1
+                dark[row * QR_SIZE + col] = bit != ((row + col) % 2 == 0)
+                at += 1
+            }
+        }
+        if right == 1 { break }
+        upward = !upward
+        right = if right == 8 { 5 } else { right - 2 }
+    }
+    .Some(dark)
+}
+
+priv fn set(mut dark: Vec<bool>, mut fixed: Vec<bool>, row: u64, col: u64, on: bool) {
+    dark[row * QR_SIZE + col] = on
+    fixed[row * QR_SIZE + col] = true
+}
+
+/// A finder (`reach` 4, with its quiet edge) or alignment (`reach` 2) pattern around a centre.
+priv fn rings(mut dark: Vec<bool>, mut fixed: Vec<bool>, row: u64, col: u64, reach: u64) {
+    for r in 0..QR_SIZE {
+        for c in 0..QR_SIZE {
+            let down = if r > row { r - row } else { row - r }
+            let across = if c > col { c - col } else { col - c }
+            let ring = std.num.max(down, across)
+            if ring > reach { continue }
+            set(mut dark, mut fixed, r, c, if reach == 4 { ring != 2 && ring != 4 } else { ring != 1 })
+        }
+    }
+}
+
+/// Both copies of the format, and the one module that is always dark.
+priv fn format_bits(mut dark: Vec<bool>, mut fixed: Vec<bool>) {
+    for i in 0..15 {
+        let on = (FORMAT >> i) & 1 == 1
+        let down = if i < 6 { i } else if i < 8 { i + 1 } else { QR_SIZE - 15 + i }
+        let across = if i < 8 { QR_SIZE - 1 - i } else if i == 8 { 7 } else { 14 - i }
+        set(mut dark, mut fixed, down, 8, on)
+        set(mut dark, mut fixed, 8, across, on)
+    }
+    set(mut dark, mut fixed, QR_SIZE - 8, 8, true)
+}
+
+/// Byte mode, the length, the text, then the standard's filler.
+priv fn data_words(text: str) -> Vec<u64> {
+    let n = text.len()
+    let out: Vec<u64> = [0x40 | (n >> 4)]
+    let carry = n & 15
+    for i in 0..n {
+        let byte = text.byte(i).to_u64()
+        out.push((carry << 4) | (byte >> 4))
+        carry = byte & 15
+    }
+    out.push(carry << 4)
+    let filler = true
+    while out.len() < DATA_LEN {
+        out.push(if filler { 0xEC } else { 0x11 })
+        filler = !filler
+    }
+    out
+}
+
+/// The data followed by its Reed-Solomon check words.
+priv fn with_check(data: Vec<u64>) -> Vec<u64> {
+    let divisor: Vec<u64> = Vec.filled(CHECK_LEN, 0)
+    divisor[CHECK_LEN - 1] = 1
+    let root: u64 = 1
+    for _ in 0..CHECK_LEN {
+        for j in 0..CHECK_LEN {
+            divisor[j] = times(divisor[j], root)
+            if j + 1 < CHECK_LEN { divisor[j] = divisor[j] ^ divisor[j + 1] }
+        }
+        root = times(root, 2)
+    }
+    let rest: Vec<u64> = Vec.filled(CHECK_LEN, 0)
+    for word in data {
+        let factor = word ^ rest[0]
+        for j in 0..CHECK_LEN {
+            let next = if j + 1 < CHECK_LEN { rest[j + 1] } else { 0 }
+            rest[j] = next ^ times(divisor[j], factor)
+        }
+    }
+    let out = data.clone()
+    for word in rest { out.push(word) }
+    out
+}
+
+/// Multiplication in the field QR codes use, GF(256) over 0x11D.
+priv fn times(a: u64, b: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..8 {
+        let bit = 7 - i
+        out = (out << 1) ^ ((out >> 7) * 0x11D)
+        if (b >> bit) & 1 == 1 { out = out ^ a }
+    }
+    out
+}

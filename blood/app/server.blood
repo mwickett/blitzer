@@ -9,6 +9,8 @@ pub struct Site {
     /// Changes with any asset, so they can be cached for good.
     pub version: str
     pub sign_in_url: str
+    /// Where players reach the site, for join links.
+    pub origin: str
 }
 
 priv const HOME: u32 = 0
@@ -27,6 +29,14 @@ priv const REMATCH: u32 = 12
 priv const SIGN_IN: u32 = 13
 priv const HEALTH: u32 = 14
 priv const CIRCLE: u32 = 15
+priv const PICKUP_FORM: u32 = 16
+priv const OPEN_PICKUP: u32 = 17
+priv const LOBBY: u32 = 18
+priv const START: u32 = 19
+priv const CODE_FORM: u32 = 20
+priv const JOIN_CODE: u32 = 21
+priv const JOIN_FORM: u32 = 22
+priv const JOIN: u32 = 23
 
 pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.Stdio } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -44,6 +54,14 @@ pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.S
         b.add(.Post, "/games/{id}/rounds/{number}", SAVE_FIXED_ROUND)?
         b.add(.Post, "/games/{id}/rematch", REMATCH)?
         b.add(.Get, "/circles", CIRCLE)?
+        b.add(.Get, "/pickup/new", PICKUP_FORM)?
+        b.add(.Post, "/pickup", OPEN_PICKUP)?
+        b.add(.Get, "/games/{id}/lobby", LOBBY)?
+        b.add(.Post, "/games/{id}/start", START)?
+        b.add(.Get, "/join", CODE_FORM)?
+        b.add(.Post, "/join", JOIN_CODE)?
+        b.add(.Get, "/join/{token}", JOIN_FORM)?
+        b.add(.Post, "/join/{token}", JOIN)?
         b.add(.Get, "/sign-in", SIGN_IN)?
         b.add(.Get, "/healthz", HEALTH)?
     }
@@ -83,8 +101,26 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
         SIGN_IN => redirect(site.sign_in_url),
         GAME | GAME_VERSION => {
             let .Some(g) = load_game(id)? else { return message_page(p, 404, "Game not found.") }
+            if g.in_lobby() {
+                let seated = viewer is .Some(v) && g.seats_player(v)
+                if !seated { return message_page(p, 404, "Game not found.") }
+                if req.route_id == GAME { return redirect("/games/$id/lobby") }
+            }
             if req.route_id == GAME_VERSION { return http.Response.text(200, game_version(g)) }
             game_page(g, g.scored_by(viewer), Page { title: "Game", section: "/games", ..p.clone() })
+        }
+        CODE_FORM => code_page("", 200, Page { title: "Join a pickup game", ..p.clone() }),
+        JOIN_FORM => {
+            let .Some(lobby) = lobby_by_token(id)? else { return message_page(p, 404, "This pickup lobby is invalid or has already started.") }
+            let .Some(g) = load_game(lobby.id)? else { return message_page(p, 404, "Game not found.") }
+            if viewer is .Some(v) && g.seats_player(v) { return redirect("/games/${lobby.id}/lobby") }
+            if lobby.expired { return message_page(p, 410, "This pickup lobby has expired. Ask the host to start a new one.") }
+            if g.seats.len() >= rules.MAX_PLAYERS { return message_page(p, 409, "This pickup game is full at ${rules.MAX_PLAYERS} players.") }
+            join_page(lobby, g.seats.len(), Page { title: "Join a pickup game", ..p.clone() })
+        }
+        PICKUP_FORM | OPEN_PICKUP | LOBBY | START | JOIN_CODE | JOIN => {
+            let .Some(v) = viewer else { return redirect("/sign-in") }
+            pickup(site, req, v, id, p)?
         }
         _ => {
             let .Some(v) = viewer else { return redirect("/sign-in") }
@@ -131,7 +167,7 @@ priv fn new_game(req: http.Request, viewer: Viewer, p: Page) -> http.Response
 {
     let own = Page { title: "New game", section: "/games/new", ..p.clone() }
     let .Some(circle) = viewer.circle.clone() else {
-        return message_page(own, 200, "Circle games need an active Circle.")
+        return message_page(own, 200, "Circle games need an active Circle. You can still open a pickup game at /pickup/new.")
     }
     let problem = ""
     if req.route_id == CREATE_GAME {
@@ -145,6 +181,41 @@ priv fn new_game(req: http.Request, viewer: Viewer, p: Page) -> http.Response
     }
     let roster = load_roster(circle, Accounts.members(circle)?)?
     new_game_page(roster, problem, if problem.len() > 0 { 422 } else { 200 }, own)
+}
+
+/// Every pickup page that needs a player: opening, watching and starting a lobby, and joining one.
+priv fn pickup(site: Site, req: http.Request, viewer: Viewer, id: str, p: Page) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let setup = read_setup(form(req))
+    let problem = try {
+        match req.route_id {
+            OPEN_PICKUP => { return redirect("/games/${create_pickup(viewer, setup.new_guests, setup.target)?}/lobby") }
+            JOIN_CODE => { return redirect("/join/${token_for_code(field(form(req), "code"))?}") }
+            JOIN => { return redirect("/games/${join_pickup(viewer, id)?}/lobby") }
+            START => {
+                start_pickup(viewer, id)?
+                return redirect("/games/$id")
+            }
+            _ => "",
+        }
+    } catch {
+        LobbyProblem { message } => message.clone(),
+        _ => ?,
+    }
+    let status: u16 = if problem.len() > 0 { 422 } else { 200 }
+    match req.route_id {
+        PICKUP_FORM | OPEN_PICKUP => pickup_page(problem, status, Page { title: "New pickup game", ..p.clone() }),
+        JOIN_CODE | JOIN => code_page(problem, status, Page { title: "Join a pickup game", ..p.clone() }),
+        _ => {
+            let .Some(g) = load_game(id)? else { return message_page(p, 404, "Game not found.") }
+            if g.kind != "PICKUP" || !g.seats_player(viewer) { return message_page(p, 404, "Game not found.") }
+            let .Some(lobby) = lobby_of(id)? else { return redirect("/games/$id") }
+            let hosting = false
+            for s in g.seats {
+                if s.clerk_id == .Some(viewer.clerk_id.clone()) && lobby.host == .Some(s.id.clone()) { hosting = true }
+            }
+            lobby_page(lobby, g, hosting, site.origin, problem, status, Page { title: "Pickup lobby", ..p.clone() })
+        }
+    }
 }
 
 priv fn read_setup(fields: [(str, str)]) -> Setup {

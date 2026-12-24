@@ -180,19 +180,10 @@ pub fn new_game_page(r: Roster, problem: str, status: u16, p: Page) -> http.Resp
         for m in r.members { seat_choice(mut b, "user:${m.id}", m, "", r.last) }
         for g in r.guests { seat_choice(mut b, "guest:${g.id}", g, "Guest", r.last) }
         b.raw(r#"</div></fieldset><fieldset><legend class="eyebrow">New guests</legend>"#)
-        for i in 1..4 {
-            b.void_elem("input", [("class", "field"), ("name", "guest"), ("aria-label", "New guest $i"), ("placeholder", "Name"), ("maxlength", "50"), ("autocomplete", "off")])
-        }
-        b.raw(r#"</fieldset><fieldset><legend class="eyebrow">Playing to</legend><div class="chips">"#)
-        for t in ["50", "75", "100"] {
-            b.raw(r#"<label class="chip"><input class="sr" type="radio" name="target""#)
-            let _ = b.attr("value", t)
-            if t == "75" { b.raw(" checked") }
-            b.raw(">")
-            b.text(t)
-            b.raw("</label>")
-        }
-        b.raw(r#"<input class="field" style="width:110px;flex:none" name="other" inputmode="numeric" maxlength="3" aria-label="Another target" placeholder="Other"></div></fieldset><div class="sticky"><button class="btn" style="width:100%">Start game</button></div></form>"#)
+        guest_fields(mut b)
+        b.raw("</fieldset>")
+        target_choice(mut b)
+        b.raw(r#"<div class="sticky"><button class="btn" style="width:100%">Start game</button></div></form><p class="sub">Playing with people outside your Circle? <a href="/pickup/new">Open a pickup game</a> or <a href="/join">join one</a>.</p>"#)
     }
 }
 
@@ -208,4 +199,25 @@ priv fn seat_choice(mut b: http.HtmlBuf, key: str, r: RosterRow, kind: str, last
         if k == key { b.raw(" checked") }
     }
     b.raw("></label>")
+}
+
+/// Three names for people without an account.
+pub fn guest_fields(mut b: http.HtmlBuf) {
+    for i in 1..4 {
+        b.void_elem("input", [("class", "field"), ("name", "guest"), ("aria-label", "New guest $i"), ("placeholder", "Name"), ("maxlength", "50"), ("autocomplete", "off")])
+    }
+}
+
+/// The usual targets, or another one.
+pub fn target_choice(mut b: http.HtmlBuf) {
+    b.raw(r#"<fieldset><legend class="eyebrow">Playing to</legend><div class="chips">"#)
+    for t in ["50", "75", "100"] {
+        b.raw(r#"<label class="chip"><input class="sr" type="radio" name="target""#)
+        let _ = b.attr("value", t)
+        if t == "75" { b.raw(" checked") }
+        b.raw(">")
+        b.text(t)
+        b.raw("</label>")
+    }
+    b.raw(r#"<input class="field" style="width:110px;flex:none" name="other" inputmode="numeric" maxlength="3" aria-label="Another target" placeholder="Other"></div></fieldset>"#)
 }
