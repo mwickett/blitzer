@@ -47,3 +47,37 @@ jobs:
           RESEND_API_KEY: re_fixture
           OPENAI_API_KEY: sk_fixture
           NEXT_PUBLIC_POSTHOG_KEY: phc_fixture
+
+  blood:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: blood
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # The installer is pinned to a commit, and checks the toolchain it downloads.
+      - name: Install Blood
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/install.sh" https://raw.githubusercontent.com/anomalyco/blood/0d07ddcf89721ce27cff19f8a346029fc0f28937/tools/install/install.sh
+          sh "$RUNNER_TEMP/install.sh" --version 0.0.22
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Install the WebAssembly linker
+        run: sudo apt-get update && sudo apt-get install -y lld
+
+      - name: Fetch packages
+        run: blood pkg fetch
+
+      - name: Build
+        run: |
+          mkdir -p dist
+          blood build pad --target wasm32-unknown-unknown --emit cdylib -o dist/pad.wasm
+          blood build app -o dist/blitzer --release
+
+      - name: Test the rules and score pad
+        run: blood test rules && blood test pad
+
+      - name: Test the server against PostgreSQL
+        run: ./test.sh app
