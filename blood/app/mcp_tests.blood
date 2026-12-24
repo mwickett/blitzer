@@ -1,0 +1,167 @@
+/// Agents: their tokens, the protocol, and playing a game through the tools.
+namespace app
+
+/// Made for these tests. Both tokens are for one address and valid from 1000 to 1060.
+priv const AGENT_KEY: str = """
+    -----BEGIN PUBLIC KEY-----
+    MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2HdK0Cca4y2PSWfgwKYK
+    VnmNpo8prCywbz4n+KhsWEIv/2e2dkkGInX8gNRAMwkSAjpq/KRxqBI+FVbc6kjT
+    CK1dgXjlxkll0LuBpEdUlCgRNe9043hb+YXqCY3PidPug0tl5g4O+pFxNR4Hm0to
+    TYDiiEVyxS9W0crqGMGXb1gd+iRG4CvgKBan4Jk/Qjs4PfUw2n4LkdYRS4/1+kyI
+    b6QeD7ZWGF48KbxP/txwjjok6j77m/Ou2ukQWq+Ll5sygjtCFX9Rw6sbw683Oqlt
+    AYO+Rg9XHEz03LyPrhtHfWorVXzSJJTL6mX9dTe6MXWgXMJDoHeatAGtQIQDXveX
+    GQIDAQAB
+    -----END PUBLIC KEY-----
+    """
+priv const ACCESS: str = "eyJhbGciOiJSUzI1NiIsInR5cCI6ImF0K2p3dCIsImtpZCI6Imluc190ZXN0In0.eyJpc3MiOiJodHRwczovL2NsZXJrLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXJfYW5hIiwiY2xpZW50X2lkIjoiY2xpZW50XzEiLCJhdWQiOlsiaHR0cHM6Ly9ibGl0emVyLmV4YW1wbGUudGVzdC9tY3AiXSwiaWF0IjoxMDAwLCJleHAiOjEwNjAsInNjb3BlIjoicHJvZmlsZSBlbWFpbCJ9.atqxPcQatduP2lCtcnXJ7tGcX1lLoSD0g0TiB2Ssjyw1y6KspVfiDHluoh0MhOgxW16k45YKVcFXDZqSa0ZfcFtmXVK-phZWbxmxCMDxBwNgzsvW9SGO2TZXm96tQqyuWQueR2R3oFVK1oYqn147j2wn5sRVvHUIlkkxScxyv082U4-8nDXkBS4BU9F8OW3qKqe8M-JLDf_PBfaWgiXJzw7NwrLxvpVtKs1WBBMPTbcsN3yCGgv6D-xMF06X_aoZXfpoQi_eHVc37Es8HzFJhLvx5CyaGuQVqHY5lDHNgTjZSWM_bvRZKcG2odx3GfEIcZR3jaJcLmGf09l5z-1cEw"
+/// The same claims in a session token.
+priv const NOT_ACCESS: str = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6Imluc190ZXN0In0.eyJpc3MiOiJodHRwczovL2NsZXJrLmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXJfYW5hIiwiY2xpZW50X2lkIjoiY2xpZW50XzEiLCJhdWQiOlsiaHR0cHM6Ly9ibGl0emVyLmV4YW1wbGUudGVzdC9tY3AiXSwiaWF0IjoxMDAwLCJleHAiOjEwNjAsInNjb3BlIjoicHJvZmlsZSBlbWFpbCJ9.Zpab1PxN4xHflNkRCfMsXSbeuf39EiV9SPeLnxWzXMhKVvTJ39qnbh_jE04JMt0Gvsa8G710ZSHETQELdGmvK2cWmk4VnAAid1FtQlDezRZ75Uy3IUcY_8z_79kGmaQfCSapAGlcc7YSfjcnCjMCk_7wWQtWpN_m1Q1cFw1L_gXiFqc-yOuaA59a3mIPI9ahOqmiFXCZ5TfvHViwMW6psCsYVCe8IC9SBJRe-wXmbOxJOrwPkfxp0vSlLXFuAaM2XU_5ht4xy5kJN5Y89mz4-yjz04J-EO1-gd1y-XpoqgAqRm3x_LHSgMenLHDvhb_2gDP5OKJna9f7A-DOdrVxJQ"
+priv const ADDRESS: str = "https://blitzer.example.test/mcp"
+
+priv fn agent_config() -> ClerkConfig fails { std.Malformed } {
+    ClerkConfig { modulus: rsa_modulus(AGENT_KEY)?, origin: "https://blitzer.example.test", secret_key: "sk_test" }
+}
+
+priv fn ask(token: str, body: str) -> http.Response needs { http.App } { http.call(.Post, "/mcp", "Authorization: Bearer $token", body) }
+
+/// What a tool says, as the text an agent reads.
+priv fn use_tool(game: str, tool: str, input: str) -> str needs { http.App } fails { std.Malformed, std.json.Bad, std.NotFound } {
+    let r = ask("ana-$game", "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":$input}}")
+    let v = std.json.Value.parse(shown(r)?)?
+    v.get("result")?.get("content")?.at(0)?.get("text")?.as_str() ?? ""
+}
+
+test "an access token is only good for this address, this type and its own time" {
+    let config = agent_config()?
+    let .Some(a) = read_access(ACCESS, ADDRESS, config, 1030) else { fail std.NotFound {} }
+    assert a.clerk_id == "user_ana" && a.scopes == ["profile", "email"]
+    assert read_access(ACCESS, "https://other.example.test/mcp", config, 1030) is .None
+    assert read_access(ACCESS, ADDRESS, config, 1100) is .None
+    assert read_access(NOT_ACCESS, ADDRESS, config, 1030) is .None
+    assert read_session(ACCESS, config, 1030) is .None
+}
+
+test "Clerk is asked about tokens that say nothing themselves" {
+    let path = "/v1/oauth_applications/access_tokens/verify"
+    for (status, body, known, down) in [
+        (200u16, r#"{"object":"clerk_idp_oauth_access_token","id":"oat_x","revocation_reason":null,"expiration":2000,"client_id":"c","subject":"user_ana","scopes":["profile"],"revoked":false,"expired":false,"aud":["https://blitzer.example.test/mcp"]}"#, true, false),
+        (200, r#"{"client_id":"c","subject":"user_ana","scopes":["profile"],"revoked":false,"expired":false,"aud":["https://other.example.test/mcp"]}"#, false, false),
+        (200, r#"{"client_id":"c","subject":"user_ana","scopes":["profile"],"revoked":true,"expired":false,"aud":["https://blitzer.example.test/mcp"]}"#, false, false),
+        (200, r#"{"client_id":"c","subject":"user_ana","scopes":["profile"]}"#, false, false),
+        (404, "{}", false, false), (401, "{}", false, true), (500, "{}", false, true),
+    ] {
+        provide { std.sys.Host } {
+            provide { http.Client.Stub(.empty()) } {
+                http.ClientStubCtrl.on_post(path, status, body)
+                provide { Accounts.Clerk(agent_config()?) } {
+                    let failed = false
+                    let found: Option<Agent> = Accounts.agent("oat_1", ADDRESS) catch {
+                        AccountsUnavailable {} => {
+                            failed = true
+                            .None
+                        }
+                    }
+                    assert failed == down && found is .Some(_) == known
+                }
+            }
+        }
+    }
+}
+
+test "agents without a token are told where to sign in" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        let own = Site { clerk: .Some(ClerkSite { host: "clerk.example.test", development: false }), ..site() }
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(own) } {
+            let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#
+            let turned_away = http.call(.Post, "/mcp", "Cookie: __session=ana:org_1", list)
+            assert turned_away.status == 401
+            assert turned_away.header("www-authenticate") == .Some(r#"Bearer resource_metadata="https://blitzer.example.test/.well-known/oauth-protected-resource/mcp", scope="profile""#)
+            assert !shown(turned_away)?.contains("start_game")
+            let about = shown(http.call(.Get, "/.well-known/oauth-protected-resource/mcp", "", ""))?
+            assert about.contains(r#""resource":"https://blitzer.example.test/mcp""#) && about.contains(r#""authorization_servers":["https://clerk.example.test"]"#)
+            assert http.call(.Options, "/mcp", "", "").header("access-control-allow-origin") == .Some("*")
+            assert http.call(.Get, "/mcp", "Authorization: Bearer ana", "").status == 405
+        }
+    }
+}
+
+test "the protocol: hello, tools, and messages that make no sense" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(site()) } {
+            let hello = shown(ask("ana", r#"{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#))?
+            assert hello.contains(r#""id":"a""#) && hello.contains(r#""protocolVersion":"2025-06-18""#) && hello.contains("Call list_circles")
+            assert ask("ana", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).status == 202
+            let listed = std.json.Value.parse(shown(ask("ana", r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#))?)?
+            let all = listed.get("result")?.get("tools")?
+            assert all.len() == 13
+            for i in 0..all.len() { assert all.at(i)?.get("inputSchema")?.get("properties")?.is_object() }
+            assert ask("ana", "{").status == 400 && ask("ana", "[]").status == 400
+            assert shown(ask("ana", r#"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"#))?.contains("-32601")
+        }
+    }
+}
+
+test "a whole game through the tools" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(site()) } {
+            let seed = seed_game("CIRCLE", 40)?
+            let me = "ana-$seed"
+            // A Circle of its own, so games from other tests are never the latest one.
+            let _ = sql"""
+                UPDATE "Game" SET organization_id = 'org-' || id WHERE id = $seed
+                """.exec()?
+            assert use_tool(seed, "list_circles", "{}")?.contains("\"circle_id\":\"org-$seed\"")
+            assert use_tool(seed, "get_game", "{}")?.contains(seed)
+            let round = "\"game_id\":\"$seed\",\"round_number\":1,\"scores\":[{\"player\":\" ANA-$seed\",\"blitz_pile_left\":0,\"cards_played\":20},{\"player\":\"ben\",\"blitz_pile_left\":2,\"cards_played\":14}]"
+            let saved = use_tool(seed, "record_round", "{$round}")?
+            assert saved.contains("After round 1: $me 20, Ben 10. First to 40 wins.") && saved.contains(r#""next_round":2"#)
+            assert saved.contains("$me took round 1 with 20.")
+            // The same scores again are fine. Different ones have to be a correction.
+            assert use_tool(seed, "record_round", "{$round}")?.contains(r#""rounds_played":1"#)
+            assert use_tool(seed, "record_round", "{${round.replace("20}", "25}")}}")?.contains("change it with correct_round")
+            assert use_tool(seed, "correct_round", "{${round.replace("20}", "25}")},\"round_revision\":3}")?.contains("Someone changed that round just now")
+            assert use_tool(seed, "correct_round", "{${round.replace("20}", "25}")},\"round_revision\":0}")?.contains("$me 25, Ben 10")
+            assert use_tool(seed, "record_round", "{\"game_id\":\"$seed\",\"round_number\":2,\"scores\":[{\"player\":\"Ben\",\"round_total\":3}]}")?.contains("Missing: $me.")
+            assert use_tool(seed, "get_game_situation", "{}")?.contains(r#""lead_margin":15"#)
+            let last = "{\"game_id\":\"$seed\",\"round_number\":2,\"scores\":[{\"player\":\"Ben\",\"round_total\":3},{\"player\":\"$me\",\"round_total\":18}]}"
+            assert use_tool(seed, "record_round", last)?.contains("$me won after 2 rounds. Final scores: $me 43, Ben 13.")
+            assert use_tool(seed, "get_my_stats", "{}")?.contains("You've won 1 of 1 game, 100 percent.")
+            assert use_tool(seed, "get_head_to_head", r#"{"opponent":"be"}"#)?.contains("You lead 1 to 0")
+            assert use_tool(seed, "get_head_to_head", r#"{"opponent":"Zed"}"#)?.contains("You've played: Ben.")
+            assert use_tool(seed, "get_circle_summary", "{}")?.contains("recent_winners")
+            assert use_tool(seed, "get_my_badges", "{}")?.contains("You have ")
+            assert use_tool(seed, "get_year_in_blitz", "{\"year\":${today()?[0..4]}}")?.contains("you finished 1 game and won 1")
+            assert use_tool(seed, "get_game_story", "{}")?.contains("aren't turned on")
+            let made = use_tool(seed, "start_game", "{\"players\":[\"$me\"],\"guests\":[\"Cy\"],\"win_threshold\":50}")?
+            assert made.contains("First to 50 wins.") && made.contains(r#""name":"Cy""#)
+            assert use_tool(seed, "start_game", r#"{"players":["Nobody"]}"#)?.contains("No member of this Circle called")
+            assert use_tool(seed, "list_games", r#"{"limit":2}"#)?.contains("started_at")
+        }
+    }
+}
+
+test "an agent only reaches its own player's games" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(site()) } {
+            let mine = seed_game("PICKUP", 40)?
+            let theirs = seed_game("PICKUP", 40)?
+            let scores = r#"[{"player":"Ben","round_total":3},{"player":"Ben","round_total":18}]"#
+            assert use_tool(mine, "get_game", "{\"game_id\":\"$theirs\"}")?.contains("No game with that id.")
+            assert use_tool(mine, "record_round", "{\"game_id\":\"$theirs\",\"round_number\":1,\"scores\":$scores}")?.contains("No game with that id.")
+            assert use_tool(mine, "get_circle_summary", "{}")?.contains("You are not in a Circle yet.")
+            let old = seed_game("LEGACY", 40)?
+            assert use_tool(old, "record_round", "{\"game_id\":\"$old\",\"round_number\":1,\"scores\":$scores}")?.contains("You can't score this game.")
+            assert use_tool(mine, "drop_tables", "{}")?.contains("There is no tool called")
+            deactivate("ana-$mine", false)?
+            assert use_tool(mine, "get_game", "{}")?.contains("This account has been deleted.")
+        }
+    }
+}

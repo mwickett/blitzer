@@ -1,0 +1,119 @@
+/// What agents are told about Blitzer: how to use it, and every tool with its inputs.
+namespace app
+
+priv const ABOUT_BLITZER: str = """
+    Blitzer keeps score for Dutch Blitz. You act as the signed-in player.
+    - One person enters every player's score for the round, as at the table.
+    - Call list_circles to learn the players, then start_game. Call get_game to see standings and the next round number.
+    - Each round, every player needs either blitz_pile_left plus cards_played, or a round_total, entered the same way for everyone. At least one player must have blitzed (0 left) and played at least 4 cards.
+    - Read the scores back to the players and get a yes before record_round. Use correct_round with the round's revision from get_game to fix a recorded round.
+    - Each result includes a summary sentence you can read aloud. Game results also carry commentary lines (who took the round, blitz runs, who could finish next); mention one when it's interesting.
+    - For questions about how someone is playing, use get_game_situation (this game), get_my_stats (form, style, bests), get_head_to_head (against one person) and get_circle_summary (standings, records, who's hot).
+    - get_my_badges says what's earned and what's close; get_game_story tells a finished game's story; get_year_in_blitz recaps a year for you or your Circle.
+    """
+
+/// What a tool does to the player's games. Repeating any of them with the same input is safe but `Adds`.
+priv enum Effect { Reads, Adds, Saves, Replaces }
+
+priv struct Tool {
+    name: str
+    title: str
+    about: str
+    effect: Effect
+    /// JSON Schema for each input, as the inside of an object.
+    inputs: str = ""
+    /// Names of the inputs it can't do without, as the inside of a list.
+    required: str = ""
+}
+
+priv const GAME_ID: str = r#""game_id":{"type":"string"}"#
+priv const CIRCLE_ID: str = r#""circle_id":{"type":"string","description":"Needed only when you are in more than one Circle."}"#
+
+priv fn round_inputs() -> str {
+    let score = r#"{"type":"object","description":"One player's round.","required":["player"],"properties":{"player":{"type":"string","minLength":1,"description":"The player's name as listed in the game, or their player_id."},"#
+    let boxes = r#""blitz_pile_left":{"type":"integer","minimum":0,"maximum":10,"description":"Cards left in their Blitz pile. 0 means they blitzed."},"cards_played":{"type":"integer","minimum":0,"maximum":40,"description":"Cards they put in the middle (Dutch piles)."},"round_total":{"type":"integer","minimum":-20,"maximum":40,"description":"The round score if the table already did the math. Leave out blitz_pile_left and cards_played when set."}}}"#
+    let number = r#""game_id":{"type":"string","minLength":1},"round_number":{"type":"integer","minimum":1,"description":"The round being scored: next_round from get_game when recording."}"#
+    let list = r#""scores":{"type":"array","minItems":2,"maxItems":8,"description":"Exactly one entry per player in the game.","items":"#
+    "$number,$list$score$boxes}"
+}
+
+priv fn tools() -> Vec<Tool> {
+    [
+        Tool {
+            name: "list_circles", title: "List Circles and players", effect: .Reads,
+            about: "Who you are, your Circles, and the members of each, to pick players for a new game.",
+        },
+        Tool {
+            name: "start_game", title: "Start a game", effect: .Adds,
+            about: "Start a Circle game. Name the Circle members playing (include yourself if you're playing) and any guests.",
+            inputs: "$CIRCLE_ID,${r#""players":{"type":"array","maxItems":8,"items":{"type":"string","minLength":1},"description":"Circle members playing, by name or player_id."},"guests":{"type":"array","maxItems":8,"items":{"type":"string","minLength":1,"maxLength":50},"description":"Names of players without a Blitzer account."},"win_threshold":{"type":"integer","minimum":25,"maximum":200,"description":"Points to win. Defaults to 75."}"#}",
+            required: r#""players""#,
+        },
+        Tool {
+            name: "get_game", title: "Get standings", effect: .Reads, inputs: GAME_ID,
+            about: "Standings, round scores and the next round number. Without game_id, your latest game in progress.",
+        },
+        Tool {
+            name: "list_games", title: "List recent games", effect: .Reads,
+            about: "Your most recent games, newest first, with final or current standings.",
+            inputs: r#""limit":{"type":"integer","minimum":1,"maximum":10}"#,
+        },
+        Tool {
+            name: "record_round", title: "Record a round", effect: .Saves,
+            about: "Save one round's scores for the whole table. Sending the same round again with the same scores is safe.",
+            inputs: round_inputs(), required: r#""game_id","round_number","scores""#,
+        },
+        Tool {
+            name: "correct_round", title: "Correct a round", effect: .Replaces,
+            about: "Replace the scores of a round already recorded, for every player. Pass the round_revision from get_game; if the round changed since, read it again. Can reopen or finish the game.",
+            inputs: "${round_inputs()},${r#""round_revision":{"type":"integer","minimum":0,"description":"The round's revision from get_game's rounds list, as read before this correction."}"#}",
+            required: r#""game_id","round_number","scores","round_revision""#,
+        },
+        Tool {
+            name: "get_game_situation", title: "How the game stands", effect: .Reads, inputs: GAME_ID,
+            about: "Gap to the leader, each player's pace and rounds to win at that pace, blitz runs, lead changes, who could finish next round, and Circle record watch. Without game_id, your latest game in progress.",
+        },
+        Tool {
+            name: "get_my_stats", title: "My stats", effect: .Reads,
+            about: "Your form (last 10 games and last 30 days against your usual), wins against an even share for the table size, places, playing style and personal bests, from your latest 300 finished games.",
+        },
+        Tool {
+            name: "get_head_to_head", title: "Head to head", effect: .Reads,
+            about: "Your record against one person you've played: who finished ahead, outright wins, average margin, current run and last meeting.",
+            inputs: r#""opponent":{"type":"string","minLength":1,"maxLength":50,"description":"Their name as said at the table; a first name or the start of it is enough."}"#,
+            required: r#""opponent""#,
+        },
+        Tool {
+            name: "get_circle_summary", title: "Circle summary", effect: .Reads, inputs: CIRCLE_ID,
+            about: "A Circle's all-time standings, record book, recent winners and who's hot.",
+        },
+        Tool {
+            name: "get_my_badges", title: "My badges", effect: .Reads,
+            about: "Badges you've earned, the ones still locked with how to earn them, and how close each milestone's next tier is.",
+        },
+        Tool {
+            name: "get_game_story", title: "Game story", effect: .Reads, inputs: GAME_ID,
+            about: "A short story of a finished game, the same one the game page shows. Without game_id, your latest finished game. Only for accounts with game stories turned on.",
+        },
+        Tool {
+            name: "get_year_in_blitz", title: "Year in Blitz", effect: .Reads,
+            about: "Your year (games, wins, best round, rival, moments, badges) or your Circle's year. Defaults to the current recap year: this year from December, otherwise last year.",
+            inputs: r#""year":{"type":"integer","minimum":2000,"maximum":2100},"scope":{"type":"string","enum":["me","circle"],"description":"Defaults to me."},"circle_id":{"type":"string","description":"For scope circle, needed only when you are in more than one Circle."}"#,
+        },
+    ]
+}
+
+/// The answer to `tools/list`.
+priv fn tool_list() -> str {
+    let all: Vec<str> = []
+    for t in tools() {
+        let hints = match t.effect {
+            .Reads => r#""readOnlyHint":true"#,
+            .Adds => r#""readOnlyHint":false,"destructiveHint":false"#,
+            .Saves => r#""readOnlyHint":false,"destructiveHint":false,"idempotentHint":true"#,
+            .Replaces => r#""readOnlyHint":false,"destructiveHint":true,"idempotentHint":true"#,
+        }
+        all.push("{\"name\":${quoted(t.name)},\"title\":${quoted(t.title)},\"description\":${quoted(t.about)},\"inputSchema\":{\"type\":\"object\",\"properties\":{${t.inputs}},\"required\":[${t.required}]},\"annotations\":{$hints,\"openWorldHint\":false}}")
+    }
+    "{\"tools\":[${std.text.join(all, ",")}]}"
+}

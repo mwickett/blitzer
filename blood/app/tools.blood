@@ -1,0 +1,682 @@
+/// The tools agents call. Each does what the site does, through the same functions, as the player
+/// whose token it is.
+namespace app
+
+/// Why a tool did nothing, in words to read back to the player.
+pub struct ToolRefusal { pub message: str }
+
+/// The player an agent speaks for. No Circle is active here, so all of theirs count.
+priv struct Caller { id: str, clerk_id: str, name: str, circles: Vec<CircleName>, origin: str }
+
+@derive(sql.Row)
+priv struct CallerRow { id: str, name: str }
+
+priv fn no(message: str) -> ToolRefusal { ToolRefusal { message: message.clone() } }
+
+priv fn caller(origin: str, clerk_id: str) -> Caller needs { sql.Db, Accounts } fails { sql.Error, AccountsUnavailable, ToolRefusal } {
+    let blocked = settle_account(Viewer { clerk_id: clerk_id.clone() })?
+    if blocked.len() > 0 { fail no(blocked) }
+    let row = sql"""
+        SELECT id, username AS name FROM "User" WHERE clerk_user_id = $clerk_id
+        """.query_one<CallerRow>()?
+    Caller { id: row.id.clone(), clerk_id: clerk_id.clone(), name: row.name.clone(), circles: Accounts.circles(clerk_id)?, origin: origin.clone() }
+}
+
+/// Runs one tool and gives its result as JSON.
+pub fn call_tool(origin: str, clerk_id: str, name: str, input: str) -> str
+    needs { sql.Db, Accounts, Assistant, Jobs } fails { sql.Error, AccountsUnavailable, ToolRefusal }
+{
+    if !known_tool(name) { fail no("There is no tool called ${quoted(name)}.") }
+    let who = caller(origin, clerk_id)?
+    match name {
+        "list_circles" => list_circles(who)?,
+        "start_game" => start_game(who, read<StartInput>(input)?)?,
+        "get_game" => std.json.encode(describe(who, table_game(who, read<GameInput>(input)?.game_id ?? "")?, .None)),
+        "list_games" => list_recent(who, read<ListInput>(input)?.limit ?? 5)?,
+        "record_round" => save_round(who, read<RoundInput>(input)?, false)?,
+        "correct_round" => save_round(who, read<RoundInput>(input)?, true)?,
+        "get_game_situation" => game_situation(who, read<GameInput>(input)?.game_id ?? "")?,
+        "get_my_stats" => my_stats(who)?,
+        "get_head_to_head" => against(who, read<OpponentInput>(input)?.opponent)?,
+        "get_circle_summary" => circle_summary(who, read<CircleInput>(input)?.circle_id ?? "")?,
+        "get_my_badges" => my_badges(who)?,
+        "get_game_story" => game_story(who, read<GameInput>(input)?.game_id ?? "")?,
+        _ => year_in_blitz(who, read<YearInput>(input)?)?,
+    }
+}
+
+priv fn read<T: std.Json>(input: str) -> T fails { ToolRefusal } {
+    std.json.decode<T>(input) catch { e => fail ToolRefusal { message: "Those inputs don't fit this tool: ${e.format()}" } }
+}
+
+@derive(std.Json)
+priv struct GameInput { game_id: Option<str> = .None }
+@derive(std.Json)
+priv struct CircleInput { circle_id: Option<str> = .None }
+@derive(std.Json)
+priv struct ListInput { limit: Option<i64> = .None }
+@derive(std.Json)
+priv struct OpponentInput { opponent: str }
+@derive(std.Json)
+priv struct YearInput { year: Option<i64> = .None, scope: Option<str> = .None, circle_id: Option<str> = .None }
+
+@derive(std.Json)
+priv struct StartInput {
+    circle_id: Option<str> = .None
+    players: Vec<str>
+    guests: Option<Vec<str>> = .None
+    win_threshold: Option<i64> = .None
+}
+
+@derive(std.Json)
+priv struct RoundInput {
+    game_id: str
+    round_number: i64
+    round_revision: Option<i64> = .None
+    scores: Vec<ScoreInput>
+}
+
+@derive(std.Json)
+priv struct ScoreInput {
+    player: str
+    blitz_pile_left: Option<i64> = .None
+    cards_played: Option<i64> = .None
+    round_total: Option<i64> = .None
+}
+
+/// A name with its case and spacing evened out.
+priv fn said(name: str) -> str {
+    let words: Vec<str> = [w.clone() for w in std.text.lower(name).split(" ") if w.len() > 0]
+    std.text.join(words, " ")
+}
+
+/// The one person a spoken name or an id means. `people` holds ids and names.
+priv fn match_one(people: [(str, str)], wanted: str, what: str) -> u64 fails { ToolRefusal } {
+    let found: Vec<u64> = []
+    for i in 0..people.len() {
+        if people[i].0 == wanted { return i }
+        if said(people[i].1) == said(wanted) { found.push(i) }
+    }
+    if found.len() == 1 { return found[0] }
+    if found.len() > 1 { fail no("More than one $what is called \"$wanted\". Use their id instead.") }
+    let names: Vec<str> = [p.1.clone() for p in people]
+    fail no("No $what called \"$wanted\". Choose from: ${std.text.join(names, ", ")}.")
+}
+
+priv fn pick_circle(who: Caller, id: str) -> CircleName fails { ToolRefusal } {
+    if who.circles.len() == 0 { fail no("You are not in a Circle yet. Set one up in Blitzer first (Circles > Set up a Circle).") }
+    if id.len() == 0 && who.circles.len() > 1 {
+        let names: Vec<str> = ["${c.name} (${c.id})" for c in who.circles]
+        fail no("You are in several Circles, so pass circle_id. Your Circles: ${std.text.join(names, ", ")}.")
+    }
+    for c in who.circles {
+        if id.len() == 0 || c.id == id { return CircleName { id: c.id.clone(), name: c.name.clone() } }
+    }
+    fail no("You are not a member of that Circle.")
+}
+
+@derive(std.Json)
+priv struct PersonJson { player_id: str, name: str }
+@derive(std.Json)
+priv struct CircleJson { circle_id: str, name: str, members: Vec<PersonJson> }
+@derive(std.Json)
+priv struct CirclesJson { you: PersonJson, circles: Vec<CircleJson> }
+
+priv fn list_circles(who: Caller) -> str needs { sql.Db, Accounts } fails { sql.Error, AccountsUnavailable } {
+    let circles: Vec<CircleJson> = []
+    for c in who.circles {
+        let roster = load_roster(c.id, Accounts.members(c.id)?)?
+        circles.push(CircleJson { circle_id: c.id.clone(), name: c.name.clone(), members: [PersonJson { player_id: m.id.clone(), name: m.name.clone() } for m in roster.members] })
+    }
+    std.json.encode(CirclesJson { you: PersonJson { player_id: who.id.clone(), name: who.name.clone() }, circles })
+}
+
+/// The Circle whose rights apply to this game, when the player is in it.
+priv fn circle_for(who: Caller, g: Game) -> Option<str> {
+    for c in who.circles {
+        if g.circle == .Some(c.id.clone()) { return .Some(c.id.clone()) }
+    }
+    .None
+}
+
+priv fn as_viewer(who: Caller, g: Game) -> Viewer { Viewer { clerk_id: who.clerk_id.clone(), circle: circle_for(who, g) } }
+
+/// A game the player sat in or that belongs to one of their Circles. Any other reads as missing,
+/// so ids can't be tried out.
+priv fn own_game(who: Caller, id: str) -> Game needs { sql.Db } fails { sql.Error, ToolRefusal } {
+    if load_game(id)? is .Some(g) {
+        let v = as_viewer(who, g)
+        if g.seats_player(v) || v.circle is .Some(_) { return g }
+    }
+    fail no("No game with that id.")
+}
+
+@derive(sql.Row)
+priv struct FoundGame { id: str, began: Option<str> }
+
+/// The player's latest games: `playing`, `finished` or, with neither, all of them.
+priv fn latest(who: Caller, which: str, limit: i64) -> Vec<FoundGame> needs { sql.Db } fails { sql.Error } {
+    let ids: Vec<str> = [c.id.clone() for c in who.circles]
+    let circles = std.json.encode(ids)
+    sql"""
+        SELECT g.id, to_char(g.started_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS began FROM "Game" g
+        WHERE (EXISTS (SELECT 1 FROM "GamePlayers" p WHERE p."gameId" = g.id AND p."userId" = ${who.id})
+                OR (g.kind = 'CIRCLE' AND g.organization_id IN (SELECT json_array_elements_text($circles::json))))
+            AND ($which = '' OR (g.kind <> 'LEGACY' AND g.started_at IS NOT NULL AND g.is_finished = ($which = 'finished')))
+        ORDER BY CASE WHEN $which = 'finished' THEN COALESCE(g.ended_at, g.created_at) ELSE g.created_at END DESC, g.id DESC LIMIT $limit
+        """.query_as<FoundGame>()?
+}
+
+/// The named game, or without an id the one at the table: their latest still going.
+priv fn table_game(who: Caller, id: str) -> Game needs { sql.Db } fails { sql.Error, ToolRefusal } {
+    if id.len() > 0 { return own_game(who, id)? }
+    let found = latest(who, "playing", 1)?
+    if found.len() == 0 { fail no("You have no game in progress. Start one with start_game.") }
+    own_game(who, found[0].id)?
+}
+
+@derive(std.Json)
+priv struct SeatJsonOut {
+    player_id: str
+    name: str
+    is_guest: bool
+    total: i64
+    points_to_win: i64
+    round_scores: Vec<i64>
+}
+
+@derive(std.Json)
+priv struct RoundJson { round_number: i64, revision: i64 }
+
+@derive(std.Json)
+priv struct GameJson {
+    game_id: str
+    url: str
+    kind: str
+    status: str
+    win_threshold: i64
+    rounds_played: u64
+    next_round: Option<i64>
+    winner: Option<str>
+    players: Vec<SeatJsonOut>
+    rounds: Vec<RoundJson>
+    summary: str
+    commentary: Vec<str>
+    @std.Json(omit_empty: true)
+    started_at: Option<str>
+}
+
+priv fn seat_names(g: Game) -> Vec<str> { [s.name.clone() for s in g.seats] }
+
+priv fn status_of(g: Game) -> str { if g.finished { "finished" } else { "in_progress" } }
+
+/// Standings with a sentence to read aloud.
+priv fn describe(who: Caller, g: Game, started_at: Option<str>) -> GameJson {
+    let names = seat_names(g)
+    let rounds = g.hands()
+    let n = rounds.len()
+    let s = rules.situation(names, rounds, g.target)
+    let winner: Option<str> = if g.finished && g.winner_id is .Some(id) && seat_of(g.seats, id) is .Some(seat) { .Some(names[seat].clone()) } else { .None }
+    let order: Vec<str> = ["${names[p.seat]} ${p.total}" for p in s.players]
+    let line = std.text.join(order, ", ")
+    let summary = if g.finished {
+        "${winner ?? "Nobody"} won after ${count(n, "round")}. Final scores: $line."
+    } else if n == 0 {
+        "No rounds yet. First to ${g.target} wins."
+    } else {
+        "After round $n: $line. First to ${g.target} wins."
+    }
+    let told = s.tell(names, n, g.target, g.finished)
+    GameJson {
+        game_id: g.id.clone(), url: "${who.origin}/games/${g.id}", kind: std.text.lower(g.kind), status: status_of(g),
+        win_threshold: g.target, rounds_played: n, next_round: if g.finished { .None } else { .Some(g.next_round()) }, winner,
+        players: [SeatJsonOut {
+            player_id: g.seats[p.seat].id.clone(), name: names[p.seat].clone(), is_guest: g.seats[p.seat].guest, total: p.total,
+            points_to_win: if g.finished { 0 } else { p.to_win }, round_scores: [r.points(p.seat) for r in rounds],
+        } for p in s.players],
+        rounds: [RoundJson { round_number: r.number, revision: r.revision } for r in g.rounds],
+        summary, commentary: told[std.num.min(1, told.len())..told.len()].to_vec(), started_at: started_at.clone(),
+    }
+}
+
+@derive(std.Json)
+priv struct GamesJson { games: Vec<GameJson> }
+
+priv fn list_recent(who: Caller, limit: i64) -> str needs { sql.Db } fails { sql.Error, ToolRefusal } {
+    if limit < 1 || limit > 10 { fail no("limit is from 1 to 10.") }
+    let games: Vec<GameJson> = []
+    for found in latest(who, "", limit)? {
+        if load_game(found.id)? is .Some(g) { games.push(describe(who, g, found.began)) }
+    }
+    std.json.encode(GamesJson { games })
+}
+
+priv fn start_game(who: Caller, input: StartInput) -> str
+    needs { sql.Db, Accounts } fails { sql.Error, AccountsUnavailable, ToolRefusal }
+{
+    let circle = pick_circle(who, input.circle_id ?? "")?
+    let roster = load_roster(circle.id, Accounts.members(circle.id)?)?
+    let people: Vec<(str, str)> = [(m.id.clone(), m.name.clone()) for m in roster.members]
+    let setup = Setup { players: [], new_guests: [g.trim() for g in input.guests.clone() ?? []], target: input.win_threshold ?? rules.POINTS_TO_WIN }
+    for name in setup.new_guests {
+        if name.len() == 0 { fail no("Guest names must contain 1–50 characters.") }
+    }
+    for name in input.players { setup.players.push("user:${people[match_one(people, name, "member of this Circle")?].0}") }
+    let id = try { create_game(Viewer { clerk_id: who.clerk_id.clone() }, circle.id, setup)? } catch {
+        SetupProblem { message } => fail no(message),
+        _ => ?,
+    }
+    std.json.encode(describe(who, own_game(who, id)?, .None))
+}
+
+/// One hand a seat, in roster order, from scores named the way people say them.
+priv fn read_hands(g: Game, scores: [ScoreInput]) -> Vec<rules.Hand> fails { ToolRefusal } {
+    let people: Vec<(str, str)> = [(s.id.clone(), s.name.clone()) for s in g.seats]
+    let hands: Vec<Option<rules.Hand>> = [.None for _ in 0..people.len()]
+    for s in scores {
+        let seat = match_one(people, s.player, "player in this game")?
+        let name = people[seat].1.clone()
+        if hands[seat] is .Some(_) { fail no("$name has more than one score.") }
+        hands[seat] = match (s.blitz_pile_left, s.cards_played, s.round_total) {
+            (.Some(blitz), .Some(played), .None) => .Some(.Cards { blitz, played }),
+            (.None, .None, .Some(points)) => .Some(.Total(points)),
+            _ => fail no("$name needs either blitz_pile_left and cards_played, or only a round_total."),
+        }
+    }
+    let out: Vec<rules.Hand> = []
+    let missing: Vec<str> = []
+    for i in 0..hands.len() {
+        if hands[i] is .Some(h) { out.push(h) } else { missing.push(people[i].1.clone()) }
+    }
+    if missing.len() > 0 { fail no("Every player needs a score. Missing: ${std.text.join(missing, ", ")}.") }
+    out
+}
+
+priv fn save_round(who: Caller, input: RoundInput, correcting: bool) -> str needs { sql.Db, Jobs } fails { sql.Error, ToolRefusal } {
+    let g = own_game(who, input.game_id)?
+    let viewer = as_viewer(who, g)
+    if !g.scored_by(.Some(viewer.clone())) {
+        fail no(if g.kind == "CIRCLE" {
+            "Only members of this game's Circle can score it."
+        } else if g.in_lobby() {
+            "This pickup game hasn't started yet. Start it in the app first."
+        } else {
+            "You can't score this game."
+        })
+    }
+    let target: Target = .New { number: input.round_number }
+    if correcting {
+        let .Some(revision) = input.round_revision else { fail no("Pass the round_revision from get_game.") }
+        let id = ""
+        for r in g.rounds {
+            if r.number == input.round_number { id = r.id.clone() }
+        }
+        if id.len() == 0 { fail no("Round ${input.round_number} hasn't been recorded.") }
+        target = .Edit { round_id: id, revision }
+    }
+    try { write_round(g.id, .Some(viewer), target, read_hands(g, input.scores)?)? } catch {
+        // The site's own words speak to the score pad.
+        Rejection { reason } => fail no(match reason {
+            .Taken(_) => "That round is already recorded with different scores. Read it back with get_game, or change it with correct_round.",
+            .Changed | .RoundGone => "Someone changed that round just now. Read it back with get_game and try again.",
+            .Stale(_) => "That isn't the next round. Call get_game for next_round.",
+            .Finished => "This game has finished. Use correct_round to fix a recorded round.",
+            _ => reason.message(),
+        }),
+        _ => ?,
+    }
+    std.json.encode(describe(who, own_game(who, g.id)?, .None))
+}
+
+@derive(std.Json)
+priv struct StandJson {
+    name: str
+    total: i64
+    place: u64
+    behind_leader: i64
+    points_to_win: i64
+    last_round: Option<i64>
+    pace: Option<f64>
+    rounds_to_win_at_pace: Option<i64>
+    could_finish_next_round: bool
+    blitz_run: u64
+}
+
+@derive(std.Json)
+priv struct SituationJson {
+    game_id: str
+    status: str
+    rounds_played: u64
+    win_threshold: i64
+    leader: Option<str>
+    lead_margin: i64
+    lead_changes: u64
+    players: Vec<StandJson>
+    summary: Vec<str>
+}
+
+priv fn game_situation(who: Caller, id: str) -> str needs { sql.Db } fails { sql.Error, ToolRefusal } {
+    let g = table_game(who, id)?
+    let names = seat_names(g)
+    let rounds = g.hands()
+    let s = rules.situation(names, rounds, g.target)
+    let summary = s.tell(names, rounds.len(), g.target, g.finished)
+    // The record book is the Circle's, so someone who has left it only sees their own game.
+    if !g.finished && g.kind == "CIRCLE" && circle_for(who, g) is .Some(circle) {
+        for r in circle_records(circle)? {
+            if r.kind == "Highest round" {
+                for line in rules.record_watch(names, rounds, r.value) { summary.push(line.clone()) }
+            }
+        }
+    }
+    std.json.encode(SituationJson {
+        game_id: g.id.clone(), status: status_of(g), rounds_played: rounds.len(), win_threshold: g.target,
+        leader: if s.leader is .Some(seat) { .Some(names[seat].clone()) } else { .None }, lead_margin: s.margin, lead_changes: s.lead_changes,
+        players: [StandJson {
+            name: names[p.seat].clone(), total: p.total, place: p.place, behind_leader: p.behind, points_to_win: p.to_win, last_round: p.last,
+            pace: p.pace, rounds_to_win_at_pace: p.rounds_at_pace, could_finish_next_round: p.could_finish, blitz_run: p.blitz_run,
+        } for p in s.players],
+        summary,
+    })
+}
+
+@derive(std.Json)
+priv struct WindowJson {
+    games: u64
+    wins: u64
+    win_rate: i64
+    even_share_win_rate: i64
+    wins_above_even_share: f64
+    average_place: f64
+    points_per_round: f64
+    blitz_rate: i64
+}
+
+@derive(std.Json)
+priv struct TableJson { players: u64, games: u64, wins: u64 }
+
+@derive(std.Json)
+priv struct StyleJson {
+    shape: Option<str>
+    opening_rounds_average: Option<f64>
+    later_rounds_average: Option<f64>
+    round_score_spread: f64
+    negative_round_rate: i64
+    best_round: Option<i64>
+    worst_round: Option<i64>
+    average_rounds_per_game: f64
+}
+
+@derive(std.Json)
+priv struct StreakJson { kind: str, length: u64 }
+
+@derive(std.Json)
+priv struct BestsJson {
+    highest_total: Option<i64>
+    biggest_win_margin: Option<i64>
+    biggest_comeback: Option<i64>
+    fastest_win_rounds: Option<i64>
+    longest_win_streak: u64
+    current_streak: Option<StreakJson>
+}
+
+@derive(std.Json)
+priv struct StatsJson {
+    sampled_games: u64
+    form: str
+    overall: WindowJson
+    last_10_games: WindowJson
+    last_30_days: WindowJson
+    places: Vec<u64>
+    by_table_size: Vec<TableJson>
+    style: StyleJson
+    bests: BestsJson
+    summary: Vec<str>
+}
+
+priv fn window_json(w: rules.Window) -> WindowJson {
+    WindowJson {
+        games: w.games, wins: w.wins, win_rate: rules.whole_percent(w.win_rate), even_share_win_rate: rules.whole_percent(w.even_share),
+        wins_above_even_share: w.above_even, average_place: w.place, points_per_round: w.points, blitz_rate: rules.whole_percent(w.blitz_rate),
+    }
+}
+
+priv fn my_games(who: Caller) -> Vec<rules.Finished> needs { sql.Db } fails { sql.Error } {
+    past_games(Which { player: who.clerk_id.clone(), limit: BADGE_GAMES })?
+}
+
+priv fn my_stats(who: Caller) -> str needs { sql.Db } fails { sql.Error } {
+    let month: str = sql"SELECT to_char(now() AT TIME ZONE 'utc' - interval '30 days 10 hours', 'YYYY-MM-DD')".scalar<str>()?
+    let f = rules.form(my_games(who)?, who.clerk_id, month)
+    std.json.encode(StatsJson {
+        sampled_games: f.games, form: f.verdict.clone(), overall: window_json(f.overall), last_10_games: window_json(f.recent),
+        last_30_days: window_json(f.month), places: f.places.clone(),
+        by_table_size: [TableJson { players: t.seats, games: t.games, wins: t.wins } for t in f.tables],
+        style: StyleJson {
+            shape: f.shape.clone(), opening_rounds_average: f.opening, later_rounds_average: f.later, round_score_spread: f.spread,
+            negative_round_rate: rules.whole_percent(f.negative_rate), best_round: f.best_round, worst_round: f.worst_round,
+            average_rounds_per_game: f.rounds_per_game,
+        },
+        bests: BestsJson {
+            highest_total: f.highest_total, biggest_win_margin: f.biggest_win, biggest_comeback: f.biggest_comeback,
+            fastest_win_rounds: f.fastest_win, longest_win_streak: f.best_streak,
+            current_streak: if f.streak is .Some((won, length)) { .Some(StreakJson { kind: if won { "win" } else { "loss" }, length }) } else { .None },
+        },
+        summary: f.tell(),
+    })
+}
+
+@derive(std.Json)
+priv struct RunJson { ahead: str, games: u64 }
+@derive(std.Json)
+priv struct MeetingJson { game_id: str, day: str, your_total: i64, their_total: i64 }
+
+@derive(std.Json)
+priv struct AgainstJson {
+    opponent: str
+    games_together: u64
+    you_finished_ahead: u64
+    they_finished_ahead: u64
+    tied: u64
+    your_wins: u64
+    their_wins: u64
+    average_margin: f64
+    current_run: Option<RunJson>
+    last_meeting: Option<MeetingJson>
+    your_biggest_win: Option<MeetingJson>
+    their_biggest_win: Option<MeetingJson>
+    summary: Vec<str>
+}
+
+priv fn meeting_json(m: rules.Meetings, at: Option<u64>) -> Option<MeetingJson> {
+    let g = m.games[at?]
+    .Some(MeetingJson { game_id: g.game.clone(), day: g.day.clone(), your_total: g.mine, their_total: g.theirs })
+}
+
+priv fn against(who: Caller, name: str) -> str needs { sql.Db } fails { sql.Error, ToolRefusal } {
+    let games = my_games(who)?
+    let met = rules.opponents(games, who.clerk_id)
+    let found = rules.who_is(met, name)
+    if found.len() > 1 {
+        let names: Vec<str> = [met[i].name.clone() for i in found]
+        fail no("More than one player matches \"$name\": ${std.text.join(names, ", ")}. Which one?")
+    }
+    if met.len() == 0 { fail no("You haven't finished a game with anyone yet.") }
+    if found.len() == 0 {
+        let names: Vec<str> = [met[i].name.clone() for i in 0..std.num.min(met.len(), 10)]
+        fail no("You haven't finished a game with anyone called \"$name\". You've played: ${std.text.join(names, ", ")}.")
+    }
+    let m = rules.meetings(games, who.clerk_id, met[found[0]])
+    std.json.encode(AgainstJson {
+        opponent: m.name.clone(), games_together: m.games.len(), you_finished_ahead: m.ahead, they_finished_ahead: m.behind,
+        tied: m.games.len() - m.ahead - m.behind, your_wins: m.my_wins, their_wins: m.their_wins, average_margin: m.average,
+        current_run: if m.run is .Some((mine, n)) { .Some(RunJson { ahead: if mine { "you" } else { m.name.clone() }, games: n }) } else { .None },
+        last_meeting: meeting_json(m, .Some(0)), your_biggest_win: meeting_json(m, m.my_best), their_biggest_win: meeting_json(m, m.their_best),
+        summary: m.tell(),
+    })
+}
+
+@derive(std.Json)
+priv struct StandingJson { name: str, games: i64, wins: i64, win_rate: i64 }
+@derive(std.Json)
+priv struct RecordJson { kind: str, value: i64, player: Option<str>, game_id: str, day: str }
+@derive(std.Json)
+priv struct CircleSummaryJson { circle: str, standings: Vec<StandingJson>, records: Vec<RecordJson>, recent_winners: Vec<str>, summary: Vec<str> }
+
+priv fn win_percent(s: Standing) -> i64 {
+    if s.decided == 0 { 0 } else { rules.whole_percent(s.wins.to_f64() / s.decided.to_f64()) }
+}
+
+priv fn circle_summary(who: Caller, id: str) -> str needs { sql.Db } fails { sql.Error, ToolRefusal } {
+    let circle = pick_circle(who, id)?
+    let table = circle_standings(circle.id)?
+    let (winners, form) = rules.recent_winners(past_games(Which { circle: circle.id.clone(), limit: BADGE_GAMES })?)
+    let leaders: Vec<str> = ["${s.name} ${win_percent(s)} percent" for s in table if s.decided > 0]
+    let summary: Vec<str> = []
+    if leaders.len() > 0 { summary.push("All-time win rates: ${std.text.join(leaders[0..std.num.min(3, leaders.len())].to_vec(), ", ")}.") }
+    for line in form { summary.push(line.clone()) }
+    std.json.encode(CircleSummaryJson {
+        circle: circle.name.clone(),
+        standings: [StandingJson { name: s.name.clone(), games: s.games, wins: s.wins, win_rate: win_percent(s) } for s in table],
+        records: [RecordJson { kind: r.kind.clone(), value: r.value, player: r.player.clone(), game_id: r.game.clone(), day: r.day.clone() } for r in circle_records(circle.id)?],
+        recent_winners: winners, summary,
+    })
+}
+
+@derive(std.Json)
+priv struct EarnedJson { name: str, icon: str, times: u64, first_game_id: Option<str> }
+@derive(std.Json)
+priv struct LockedJson { name: str, how_to_earn: str }
+@derive(std.Json)
+priv struct MilestoneJson { name: str, tier: Option<str>, next_tier: Option<str>, next_target: Option<i64>, remaining: Option<i64> }
+@derive(std.Json)
+priv struct BadgesJson { earned: Vec<EarnedJson>, locked: Vec<LockedJson>, milestones: Vec<MilestoneJson>, summary: Vec<str> }
+
+priv fn my_badges(who: Caller) -> str needs { sql.Db } fails { sql.Error } {
+    let mine = load_badges(who.clerk_id)?
+    let out = BadgesJson { earned: [], locked: [], milestones: [], summary: rules.badges_aloud(mine.progress) }
+    for p in mine.progress {
+        let text = p.badge.text()
+        if p.count > 0 {
+            let first: Option<str> = if p.first is .Some(at) { .Some(mine.games[at].id.clone()) } else { .None }
+            out.earned.push(EarnedJson { name: text.name.clone(), icon: text.icon.clone(), times: p.count, first_game_id: first })
+        } else {
+            out.locked.push(LockedJson { name: text.name.clone(), how_to_earn: text.rule.clone() })
+        }
+        let (levels, _) = p.badge.levels()
+        if levels.len() == 0 { continue }
+        let tier: Option<str> = if p.tiers.len() > 0 { .Some(rules.tier_name(p.tiers.len())) } else { .None }
+        out.milestones.push(if p.next_tier() is .Some((next, target)) {
+            MilestoneJson { name: text.name.clone(), tier, next_tier: .Some(next.clone()), next_target: .Some(target), remaining: .Some(target - p.total) }
+        } else {
+            MilestoneJson { name: text.name.clone(), tier, next_tier: .None, next_target: .None, remaining: .None }
+        })
+    }
+    std.json.encode(out)
+}
+
+@derive(std.Json)
+priv struct StoryJson { game_id: str, url: str, story: str }
+
+priv fn game_story(who: Caller, id: str) -> str needs { sql.Db, Assistant } fails { sql.Error, ToolRefusal } {
+    if !assisted(who.clerk_id)? { fail no("Game stories aren't turned on for your account yet.") }
+    let wanted = id.clone()
+    if wanted.len() == 0 {
+        let found = latest(who, "finished", 1)?
+        if found.len() == 0 { fail no("You haven't finished a game yet.") }
+        wanted = found[0].id.clone()
+    }
+    let g = own_game(who, wanted)?
+    if !g.finished { fail no("That game isn't finished yet, so it has no story.") }
+    let .Some(story) = tell_story(g)? else { fail no("The story couldn't be written just now. Try again in a moment.") }
+    std.json.encode(StoryJson { game_id: g.id.clone(), url: "${who.origin}/games/${g.id}", story })
+}
+
+@derive(std.Json)
+priv struct MomentJson { name: str, count: u64 }
+@derive(std.Json)
+priv struct FeatJson { value: i64, player: str, round_number: Option<u64>, game_id: str, day: str }
+@derive(std.Json)
+priv struct RivalJson { name: str, games: u64, you_finished_ahead: u64, they_finished_ahead: u64 }
+@derive(std.Json)
+priv struct YearBadgeJson { name: str, tier: Option<str>, times: u64 }
+
+@derive(std.Json)
+priv struct MyYearJson {
+    year: i64
+    url: str
+    games: u64
+    wins: u64
+    rounds: u64
+    blitzes: i64
+    points: i64
+    best_round: Option<FeatJson>
+    closest_win: Option<FeatJson>
+    longest_win_streak: u64
+    busiest_month: Option<str>
+    rival: Option<RivalJson>
+    moments: Vec<MomentJson>
+    badges: Vec<YearBadgeJson>
+    summary: Vec<str>
+}
+
+@derive(std.Json)
+priv struct YearPlayerJson { name: str, games: u64, wins: u64, blitzes: i64 }
+
+@derive(std.Json)
+priv struct CircleYearJson {
+    year: i64
+    circle: str
+    url: str
+    games: u64
+    rounds: u64
+    blitzes: i64
+    players: Vec<YearPlayerJson>
+    best_round: Option<FeatJson>
+    closest_finish: Option<FeatJson>
+    longest_game: Option<FeatJson>
+    busiest_day: Option<str>
+    moments: Vec<MomentJson>
+    summary: Vec<str>
+}
+
+priv fn feat_json(f: Option<rules.Feat>, games: [rules.Finished]) -> Option<FeatJson> {
+    let .Some(best) = f else { return .None }
+    let g = games[best.game]
+    .Some(FeatJson { value: best.value, player: best.player.clone(), round_number: if best.round > 0 { .Some(best.round) } else { .None }, game_id: g.id.clone(), day: g.day.clone() })
+}
+
+priv fn moments_json(all: [rules.YearMoment]) -> Vec<MomentJson> { [MomentJson { name: m.name.clone(), count: m.count } for m in all] }
+
+priv fn year_in_blitz(who: Caller, input: YearInput) -> str needs { sql.Db } fails { sql.Error, ToolRefusal } {
+    let now = today()?
+    let year = input.year ?? recap_year(now)
+    if year > (whole(now[0..4]) ?? 0) { fail no("$year hasn't happened yet.") }
+    if year < 2000 { fail no("There is no recap for that year.") }
+    let scope = input.scope ?? "me"
+    if scope != "me" && scope != "circle" { fail no("scope is me or circle.") }
+    let until = "${year + 1}-01-01"
+    if scope == "me" {
+        let games = past_games(Which { player: who.clerk_id.clone(), until, limit: YEAR_GAMES })?
+        let y = rules.player_year(games, who.clerk_id, year)
+        return std.json.encode(MyYearJson {
+            year, url: "${who.origin}/year/$year", games: y.games, wins: y.wins, rounds: y.rounds, blitzes: y.blitzes, points: y.points,
+            best_round: feat_json(y.best_round, games), closest_win: feat_json(y.closest_win, games), longest_win_streak: y.win_streak,
+            busiest_month: if y.busiest_month is .Some((m, _)) { .Some(month_name(m)) } else { .None },
+            rival: if y.rival is .Some(r) { .Some(RivalJson { name: r.name.clone(), games: r.games, you_finished_ahead: r.ahead, they_finished_ahead: r.behind }) } else { .None },
+            moments: moments_json(y.moments),
+            badges: [YearBadgeJson { name: b.badge.text().name.clone(), tier: if b.tier.len() > 0 { .Some(b.tier.clone()) } else { .None }, times: b.times } for b in y.badges],
+            summary: y.tell(year, month_name),
+        })
+    }
+    let circle = pick_circle(who, input.circle_id ?? "")?
+    let games = past_games(Which { circle: circle.id.clone(), from: "$year-01-01", until, limit: YEAR_GAMES })?
+    let y = rules.circle_year(games)
+    std.json.encode(CircleYearJson {
+        year, circle: circle.name.clone(), url: "${who.origin}/year/$year/circle", games: y.games, rounds: y.rounds, blitzes: y.blitzes,
+        players: [YearPlayerJson { name: p.name.clone(), games: p.games, wins: p.wins, blitzes: p.blitzes } for p in y.players],
+        best_round: feat_json(y.best_round, games), closest_finish: feat_json(y.closest, games), longest_game: feat_json(y.longest, games),
+        busiest_day: if y.busiest_day is .Some((day, _)) { .Some(day.clone()) } else { .None },
+        moments: moments_json(y.moments), summary: y.tell(year, circle.name),
+    })
+}

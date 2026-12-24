@@ -15,6 +15,8 @@ pub struct Site {
     pub webhook_secret: str
     /// Set when players sign in with Clerk, and `None` with local accounts.
     pub clerk: Option<ClerkSite> = .None
+    /// Where agents connect, when that isn't `/mcp` on `origin`.
+    pub mcp_url: str = ""
 }
 
 priv const HOME: u32 = 0
@@ -55,6 +57,10 @@ priv const RECAP: u32 = 34
 priv const INSIGHTS: u32 = 35
 priv const ASK: u32 = 36
 priv const STYLE: u32 = 37
+// Each method needs an id of its own, so these run on: MCP takes four, the others two.
+priv const MCP: u32 = 38
+priv const MCP_RESOURCE: u32 = 42
+priv const MCP_SIGN_IN: u32 = 44
 
 pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, Assistant, Jobs, std.sys.Stdio, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b, .Buffer {})? }
@@ -99,6 +105,14 @@ pub fn add_routes(mut b: http.RouterBuilder, pages: http.BodyPlan) fails { http.
     b.add_with_plan(.Get, "/account", ACCOUNT, pages)?
     b.add_with_plan(.Post, "/account", DELETE_ACCOUNT, pages)?
     b.add_with_plan(.Post, "/api/webhooks", WEBHOOK, pages)?
+    b.add_with_plan(.Post, "/mcp", MCP, pages)?
+    b.add_with_plan(.Get, "/mcp", MCP + 1, pages)?
+    b.add_with_plan(.Delete, "/mcp", MCP + 2, pages)?
+    b.add_with_plan(.Options, "/mcp", MCP + 3, pages)?
+    b.add_with_plan(.Get, "/.well-known/oauth-protected-resource/mcp", MCP_RESOURCE, pages)?
+    b.add_with_plan(.Options, "/.well-known/oauth-protected-resource/mcp", MCP_RESOURCE + 1, pages)?
+    b.add_with_plan(.Get, "/.well-known/oauth-authorization-server", MCP_SIGN_IN, pages)?
+    b.add_with_plan(.Options, "/.well-known/oauth-authorization-server", MCP_SIGN_IN + 1, pages)?
     b.add_with_plan(.Get, "/sign-in", SIGN_IN, pages)?
     b.add_with_plan(.Post, "/sign-out", SIGN_OUT, pages)?
     b.add_with_plan(.Get, "/healthz", HEALTH, pages)?
@@ -108,6 +122,9 @@ priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, 
     if http.unmatched_response(req) is .Some(answer) { return answer }
     if req.route_id == ASSET { return asset(site, req.param(0) ?? "") }
     if req.route_id == WEBHOOK { return webhook(site, req) }
+    // Agents carry a token of their own, so the cookie and same-site checks below don't apply.
+    if req.route_id >= MCP_RESOURCE { return sign_in_document(site, req, req.route_id < MCP_SIGN_IN) }
+    if req.route_id >= MCP { return mcp(site, req) }
     let viewer = session(req)
     if req.route_id != HEALTH && renewal(site, req, viewer is .Some(_)) is .Some(trip) { return trip }
     let host = if site.clerk is .Some(c) { c.host.clone() } else { "" }
@@ -148,7 +165,7 @@ priv fn webhook(site: Site, req: http.Request) -> http.Response needs { sql.Db, 
 
 /// Makes the local account of someone who has just signed up, in case they act before Clerk's
 /// webhook arrives. Gives the message to show when they have no usable account.
-priv fn settle_account(viewer: Viewer) -> str needs { sql.Db, Accounts } fails { sql.Error, AccountsUnavailable } {
+pub fn settle_account(viewer: Viewer) -> str needs { sql.Db, Accounts } fails { sql.Error, AccountsUnavailable } {
     match account_active(viewer.clerk_id)? {
         .Some(true) => "",
         .Some(false) => "This account has been deleted.",
