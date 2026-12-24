@@ -1,0 +1,178 @@
+/// The active Circle's page: standings, records and head to head. Only Circle games count.
+namespace app
+
+@derive(sql.Row)
+pub struct Standing {
+    pub id: str
+    pub name: str
+    pub color: Option<str>
+    pub guest: bool
+    pub games: i64
+    pub wins: i64
+    /// Finished games that had a winner, which is what the win rate counts.
+    pub decided: i64
+    /// Blitzes for each round entered as cards, such as `0.333`.
+    pub batting: str
+    pub points: i64
+}
+
+/// Everyone who has played in the Circle, best win rate first and undecided players last.
+pub fn circle_standings(circle: str) -> Vec<Standing> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        WITH seats AS (
+            SELECT COALESCE(p."userId", p."guestId") AS player, p."guestId" IS NOT NULL AS guest, p.accent_color, g.id AS game, g.created_at,
+                g.is_finished AND g."winnerId" IS NOT NULL AS decided, g.is_finished AND g."winnerId" = COALESCE(p."userId", p."guestId") AS won
+            FROM "Game" g JOIN "GamePlayers" p ON p."gameId" = g.id
+            WHERE g.kind = 'CIRCLE' AND g.organization_id = $circle AND g.started_at IS NOT NULL AND COALESCE(p."userId", p."guestId") IS NOT NULL
+        ),
+        played AS (
+            SELECT player, bool_or(guest) AS guest, count(*) AS games, count(*) FILTER (WHERE won) AS wins, count(*) FILTER (WHERE decided) AS decided,
+                (array_agg(accent_color ORDER BY created_at DESC) FILTER (WHERE accent_color IS NOT NULL))[1] AS color
+            FROM seats GROUP BY player
+        ),
+        hands AS (
+            SELECT COALESCE(s."userId", s."guestId") AS player, count(s."blitzPileRemaining") AS card_rounds,
+                count(*) FILTER (WHERE s."blitzPileRemaining" = 0) AS blitzes,
+                sum(COALESCE(s.typed_score, s."totalCardsPlayed" - 2 * s."blitzPileRemaining")) AS points
+            FROM "Game" g JOIN "Round" r ON r."gameId" = g.id JOIN "Score" s ON s."roundId" = r.id
+            WHERE g.kind = 'CIRCLE' AND g.organization_id = $circle GROUP BY 1
+        )
+        SELECT player AS id, COALESCE(u.username, gu.name, 'Unknown player') AS name, COALESCE(u.accent_color, played.color) AS color, guest,
+            games, wins, decided, to_char(COALESCE(blitzes::numeric / NULLIF(card_rounds, 0), 0), 'FM0.000') AS batting,
+            COALESCE(points, 0)::int8 AS points
+        FROM played LEFT JOIN hands USING (player) LEFT JOIN "User" u ON u.id = player LEFT JOIN "GuestUser" gu ON gu.id = player
+        ORDER BY wins::numeric / NULLIF(decided, 0) DESC NULLS LAST, wins DESC, games DESC, lower(COALESCE(u.username, gu.name)), player
+        """.query_as<Standing>()?
+}
+
+@derive(sql.Row)
+pub struct CircleRecord {
+    pub kind: str
+    pub value: i64
+    pub game: str
+    pub player: Option<str>
+    pub round: Option<i64>
+    pub day: str
+}
+
+/// All-time bests over finished games. The first game to set a record keeps it through later ties.
+pub fn circle_records(circle: str) -> Vec<CircleRecord> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        WITH finished AS (
+            SELECT g.id, g."winnerId" AS winner, COALESCE(g.ended_at, g.started_at) AS at, (SELECT count(*) FROM "Round" r WHERE r."gameId" = g.id) AS rounds
+            FROM "Game" g
+            WHERE g.kind = 'CIRCLE' AND g.organization_id = $circle AND g.started_at IS NOT NULL AND g.is_finished AND g."winnerId" IS NOT NULL
+        ),
+        hands AS (
+            SELECT f.id AS game, f.winner, f.rounds, f.at, r.round, r.created_at AS round_at, COALESCE(s."userId", s."guestId") AS player,
+                s."blitzPileRemaining" AS blitz, COALESCE(s.typed_score, s."totalCardsPlayed" - 2 * s."blitzPileRemaining") AS points
+            FROM finished f JOIN "Round" r ON r."gameId" = f.id JOIN "Score" s ON s."roundId" = r.id
+        ),
+        running AS (SELECT *, sum(points) OVER (PARTITION BY game, player ORDER BY round) AS total FROM hands),
+        behind AS (SELECT *, max(total) OVER (PARTITION BY game, round) - total AS deficit FROM running),
+        bests AS (
+            (SELECT 1 AS n, 'Highest round' AS kind, points::int8 AS value, game, player, round, round_at AS at FROM hands ORDER BY points DESC, round_at, player LIMIT 1)
+            UNION ALL
+            (SELECT 2, 'Lowest round', points, game, player, round, round_at FROM hands ORDER BY points, round_at, player LIMIT 1)
+            UNION ALL
+            (SELECT 3, 'Most blitzes in a game', count(*), game, player, NULL, at FROM hands WHERE blitz = 0 GROUP BY game, player, at ORDER BY count(*) DESC, at, player LIMIT 1)
+            UNION ALL
+            (SELECT 4, 'Biggest comeback', max(deficit)::int8, game, player, NULL, at FROM behind WHERE player = winner AND round < rounds
+             GROUP BY game, player, at HAVING max(deficit) > 0 ORDER BY max(deficit) DESC, at LIMIT 1)
+            UNION ALL
+            (SELECT 5, 'Longest game', rounds, id, NULL, NULL, at FROM finished WHERE rounds > 0 ORDER BY rounds DESC, at LIMIT 1)
+            UNION ALL
+            (SELECT 6, 'Fastest win', rounds, id, winner, NULL, at FROM finished WHERE rounds > 0 ORDER BY rounds, at LIMIT 1)
+        )
+        SELECT kind, value, game, COALESCE(u.username, gu.name) AS player, round::int8 AS round, to_char(at, 'FMMon FMDD, YYYY') AS day
+        FROM bests LEFT JOIN "User" u ON u.id = player LEFT JOIN "GuestUser" gu ON gu.id = player ORDER BY n
+        """.query_as<CircleRecord>()?
+}
+
+@derive(sql.Row)
+pub struct Pair { pub a: str, pub b: str, pub games: i64, pub a_wins: i64, pub b_wins: i64 }
+
+/// Every two people who have finished a game together, most games first.
+pub fn head_to_head(circle: str) -> Vec<Pair> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        WITH seats AS (
+            SELECT g.id AS game, g."winnerId" AS winner, COALESCE(p."userId", p."guestId") AS player, COALESCE(u.username, gu.name, 'Unknown player') AS name
+            FROM "Game" g JOIN "GamePlayers" p ON p."gameId" = g.id
+            LEFT JOIN "User" u ON u.id = p."userId" LEFT JOIN "GuestUser" gu ON gu.id = p."guestId"
+            WHERE g.kind = 'CIRCLE' AND g.organization_id = $circle AND g.started_at IS NOT NULL AND g.is_finished AND g."winnerId" IS NOT NULL
+        )
+        SELECT max(a.name) AS a, max(b.name) AS b, count(*) AS games,
+            count(*) FILTER (WHERE a.winner = a.player) AS a_wins, count(*) FILTER (WHERE a.winner = b.player) AS b_wins
+        FROM seats a JOIN seats b ON a.game = b.game AND a.player < b.player
+        GROUP BY a.player, b.player ORDER BY count(*) DESC, a.player, b.player
+        """.query_as<Pair>()?
+}
+
+pub fn circle_page(table: [Standing], records: [CircleRecord], pairs: [Pair], p: Page) -> http.Response {
+    page(p, 200) { b =>
+        b.raw(r#"<h1>Circle standings</h1><p class="sub">All-time results for games in your active Circle.</p>"#)
+        if table.len() == 0 {
+            b.raw(r#"<p>Finish a Circle game and the standings start here.</p><a class="btn" href="/games/new">Start a game</a>"#)
+            return
+        }
+        standings_list(mut b, table)
+        if records.len() > 0 { record_list(mut b, records) }
+        if pairs.len() > 0 { pair_list(mut b, pairs) }
+    }
+}
+
+priv fn standings_list(mut b: http.HtmlBuf, table: [Standing]) {
+    let colors = rules.assign_colors([s.color.clone() for s in table])
+    let names: Vec<str> = [s.name.clone() for s in table]
+    let marks = rules.marks(names)
+    b.raw(r#"<ol class="card">"#)
+    for i in 0..table.len() {
+        let s = table[i]
+        b.raw(r#"<li class="rival">"#)
+        mark(mut b, colors[i], marks[i])
+        b.raw(r#"<span class="who"><span class="name">"#)
+        b.text(s.name)
+        b.raw(r#"</span><span class="sub">"#)
+        b.text(if s.guest { "Guest · ${count(s.games.to_u64(), "game")}" } else { count(s.games.to_u64(), "game") })
+        b.text(" · ${plain(s.points)} points · blitz average ${s.batting}")
+        b.raw(r#"</span></span><span class="end"><span class="fig">"#)
+        b.text(if s.decided == 0 { "–" } else { percent(s.wins, s.decided) })
+        b.raw(r#"</span><span class="sub">"#)
+        b.text("${s.wins} won, ${s.decided - s.wins} lost")
+        b.raw("</span></span></li>")
+    }
+    b.raw("</ol>")
+}
+
+priv fn record_list(mut b: http.HtmlBuf, records: [CircleRecord]) {
+    b.raw(r#"<section><h2>Records</h2><div class="tiles">"#)
+    for r in records {
+        b.raw(r#"<a class="card tile""#)
+        let _ = b.attr_url("href", "/games/${r.game}")
+        b.raw(r#"><span class="eyebrow">"#)
+        b.text(r.kind)
+        b.raw(r#"</span><span class="fig">"#)
+        b.text(plain(r.value))
+        b.raw(r#"</span><span class="sub">"#)
+        if r.kind == "Longest game" || r.kind == "Fastest win" { b.text(if r.value == 1 { "round · " } else { "rounds · " }) }
+        if r.player is .Some(name) { b.text("$name · ") }
+        if r.round is .Some(n) { b.text("Round $n · ") }
+        b.text(r.day)
+        b.raw("</span></a>")
+    }
+    b.raw("</div></section>")
+}
+
+priv fn pair_list(mut b: http.HtmlBuf, pairs: [Pair]) {
+    b.raw(r#"<section><h2>Head to head</h2><ul class="card">"#)
+    for r in pairs {
+        b.raw(r#"<li class="rival"><span class="who"><span class="name">"#)
+        b.text("${r.a} and ${r.b}")
+        b.raw(r#"</span><span class="sub">"#)
+        b.text("${count(r.games.to_u64(), "game")} together")
+        b.raw(r#"</span></span><span class="fig">"#)
+        b.text("${r.a_wins}–${r.b_wins}")
+        b.raw("</span></li>")
+    }
+    b.raw("</ul></section>")
+}
