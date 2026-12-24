@@ -8,22 +8,26 @@ pub struct Page {
     pub signed_in: bool = false
     /// Hashes the assets, so browsers can keep them for good.
     pub version: str
+    /// Clerk's host, for renewing the session from the page. Empty with local accounts.
+    pub clerk: str = ""
 }
 
-priv fn head(mut b: http.HtmlBuf, title: str, version: str) {
-    b.raw(r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#fff7ea"><title>"##)
-    b.text(title)
+priv fn head(mut b: http.HtmlBuf, p: Page) {
+    b.raw(r#"<!doctype html><html lang="en""#)
+    if p.signed_in && p.clerk.len() > 0 { let _ = b.attr("data-clerk", p.clerk) }
+    b.raw(r##"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#fff7ea"><title>"##)
+    b.text(p.title)
     b.raw(r#" — Blitzer</title><link rel="preload" href="/assets/fraunces.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet""#)
-    let _ = b.attr("href", "/assets/app.css?v=$version")
+    let _ = b.attr("href", "/assets/app.css?v=${p.version}")
     b.raw(r#"><script type="module""#)
-    let _ = b.attr("src", "/assets/app.js?v=$version")
+    let _ = b.attr("src", "/assets/app.js?v=${p.version}")
     b.raw("></script></head>")
 }
 
 /// A page with the navigation bar around `body`.
 pub fn page(p: Page, status: u16, body: (mut http.HtmlBuf) -> ()) -> http.Response {
     let b = http.HtmlBuf.with_capacity(16_384)
-    head(mut b, p.title, p.version)
+    head(mut b, p)
     b.raw(r#"<body><header class="top"><nav aria-label="Main"><a class="logo" href="/">Blitzer</a>"#)
     if p.signed_in {
         nav_link(mut b, "/dashboard", "Home", p.section)
@@ -35,14 +39,16 @@ pub fn page(p: Page, status: u16, body: (mut http.HtmlBuf) -> ()) -> http.Respon
     }
     b.raw("</nav></header><main>")
     body(mut b)
-    b.raw("</main><footer>An unofficial companion, not affiliated with Dutch Blitz Games Company.</footer></body></html>")
+    b.raw("</main><footer>")
+    if p.signed_in { b.raw(r#"<p><a href="/account">Your account</a></p>"#) }
+    b.raw("An unofficial companion, not affiliated with Dutch Blitz Games Company.</footer></body></html>")
     http.Response.html(status, b.finish())
 }
 
 /// A full-screen page with no navigation, for score entry.
 pub fn bare_page(p: Page, status: u16, body: (mut http.HtmlBuf) -> ()) -> http.Response {
     let b = http.HtmlBuf.with_capacity(16_384)
-    head(mut b, p.title, p.version)
+    head(mut b, p)
     b.raw(r#"<body class="pad">"#)
     body(mut b)
     b.raw("</body></html>")

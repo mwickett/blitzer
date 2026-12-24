@@ -97,7 +97,7 @@ pub fn deactivate(clerk_id: str, anonymize: bool) needs { sql.Db } fails { sql.E
 
 pub fn account_page(problem: str, status: u16, p: Page) -> http.Response {
     page(p, status) { b =>
-        b.raw(r#"<h1>Delete your account</h1><p>Deleting removes your login. You won’t be able to sign in again, and nobody can add you to new games.</p><p>Your scores in past games stay, because the people you played with still need their games to add up. Your email is removed either way.</p>"#)
+        b.raw(r#"<h1>Your account</h1><form method="post" action="/sign-out"><button class="btn paper">Sign out</button></form><h2>Delete your account</h2><p>Deleting removes your login. You won’t be able to sign in again, and nobody can add you to new games.</p><p>Your scores in past games stay, because the people you played with still need their games to add up. Your email is removed either way.</p>"#)
         if problem.len() > 0 { b.elem("p", [("class", "notice bad"), ("role", "alert")], problem) }
         b.raw(r#"<form method="post" action="/account" style="display:contents"><div class="card"><label class="item pick"><span style="flex:1">Also remove my name and photo. Past games will show me as “Former player”.</span><input type="checkbox" name="anonymize"></label><label class="item pick"><span style="flex:1">I understand this can’t be undone.</span><input type="checkbox" name="sure" required></label></div><button class="btn">Delete my account</button></form>"#)
     }

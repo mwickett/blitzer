@@ -13,6 +13,11 @@ pub service Accounts {
     fn profile(clerk_id: str) -> Profile fails { AccountsUnavailable };
     /// Deletes the player's login. One that is already gone counts as deleted.
     fn remove(clerk_id: str) fails { AccountsUnavailable };
+    /// The cookies Clerk sent back after renewing a session, as `Set-Cookie` lines. They come
+    /// signed in `token`, or are fetched with `nonce` when that is not empty.
+    fn renewed(token: str, nonce: str) -> Vec<str> fails { AccountsUnavailable };
+    /// Ends one session everywhere it is used.
+    fn end(session: str) fails { AccountsUnavailable };
 }
 
 /// The parts of a Clerk session token the app reads. Version 2 tokens carry the active Circle in
@@ -20,6 +25,7 @@ pub service Accounts {
 @derive(std.Json)
 priv struct SessionClaims {
     sub: str
+    sid: Option<str> = .None
     azp: Option<str> = .None
     sts: Option<str> = .None
     org_id: Option<str> = .None
@@ -59,6 +65,33 @@ pub fn rsa_modulus(pem: str) -> Vec<u8> fails { std.Malformed } {
     der[MODULUS_AT..MODULUS_AT + MODULUS_LEN].to_vec()
 }
 
+/// The payload of a token Clerk signed, or `None` when it is not one or breaks `policy`.
+priv fn signed_payload(token: str, config: ClerkConfig, policy: jwt.Validation) -> Option<str> {
+    let verified = jwt.verify_with(token, ["RS256"], policy, MODULUS_LEN) { _, signed, sig =>
+        try {
+            tls.rsa_pkcs1_verify(config.modulus, EXPONENT, .Sha256, std.crypto.sha256(signed), sig)?
+            true
+        } catch { _ => false }
+    } catch { _ => return .None }
+    .Some(verified.payload_json.clone())
+}
+
+@derive(std.Json)
+priv struct Handshake { handshake: Vec<str> }
+
+/// The cookies in a token Clerk sent back after renewing a session.
+pub fn read_handshake(token: str, config: ClerkConfig, now: i64) -> Option<Vec<str>> {
+    let policy = jwt.Validation {
+        allowed_algorithms: jwt.AlgorithmSet.empty(),
+        now,
+        leeway: LEEWAY_SECONDS,
+        require_exp: false,
+    }
+    let payload = signed_payload(token, config, policy)?
+    let found = std.json.decode<Handshake>(payload) catch { _ => return .None }
+    .Some(found.handshake.clone())
+}
+
 /// Checks a session token's signature, expiry and origin.
 pub fn read_session(token: str, config: ClerkConfig, now: i64) -> Option<Viewer> {
     let policy = jwt.Validation {
@@ -68,20 +101,15 @@ pub fn read_session(token: str, config: ClerkConfig, now: i64) -> Option<Viewer>
         require_nbf: true,
         require_sub: true,
     }
-    let verified = jwt.verify_with(token, ["RS256"], policy, MODULUS_LEN) { _, signed, sig =>
-        try {
-            tls.rsa_pkcs1_verify(config.modulus, EXPONENT, .Sha256, std.crypto.sha256(signed), sig)?
-            true
-        } catch { _ => false }
-    } catch { _ => return .None }
-    let claims = std.json.decode<SessionClaims>(verified.payload_json) catch { _ => return .None }
+    let payload = signed_payload(token, config, policy)?
+    let claims = std.json.decode<SessionClaims>(payload) catch { _ => return .None }
     if claims.azp is .Some(party) && party != config.origin { return .None }
     if claims.sts is .Some(state) && state != "active" { return .None }
     let circle: Option<str> = match claims.o {
         .Some(org) => .Some(org.id.clone()),
         .None => claims.org_id.clone(),
     }
-    .Some(Viewer { clerk_id: claims.sub.clone(), circle })
+    .Some(Viewer { clerk_id: claims.sub.clone(), circle, session: claims.sid.clone() ?? "" })
 }
 
 @derive(std.Json)
@@ -132,7 +160,33 @@ pub layer Accounts.Clerk(move config: ClerkConfig): Accounts needs { http.Client
         } catch { _ => fail AccountsUnavailable {} }
         if status != 200 && status != 404 { fail AccountsUnavailable {} }
     }
+
+    fn renewed(token: str, nonce: str) -> Vec<str> fails { AccountsUnavailable } {
+        if nonce.len() == 0 {
+            return read_handshake(token, config, std.sys.Clock.wall().ns / 1_000_000_000) ?? fail AccountsUnavailable {}
+        }
+        let url = ""
+        std.url.push_with_query(mut url, "https://api.clerk.com/v1/clients/handshake_payload", "nonce", nonce)
+        let found = try {
+            let req = http.ClientRequest.get(url).with_bearer(config.secret_key)?
+            http.Client.execute(req)?.filter_status_ok()?.json<Directives>()?
+        } catch { _ => fail AccountsUnavailable {} }
+        found.directives.clone()
+    }
+
+    fn end(session: str) fails { AccountsUnavailable } {
+        let url = "https://api.clerk.com/v1/sessions/"
+        std.url.encode_component(mut url, session)
+        url.push("/revoke")
+        try {
+            let req = http.ClientRequest.new(.Post, url).with_bearer(config.secret_key)?
+            let _ = http.Client.execute(req)?.filter_status_ok()?
+        } catch { _ => fail AccountsUnavailable {} }
+    }
 }
+
+@derive(std.Json)
+priv struct Directives { directives: Vec<str> }
 
 /// A user's address in Clerk's API.
 priv fn user_url(clerk_id: str) -> str {
@@ -162,6 +216,8 @@ pub layer Accounts.Local: Accounts needs { sql.Db } {
     }
 
     fn remove(_clerk_id: str) fails { AccountsUnavailable } {}
+    fn renewed(_token: str, _nonce: str) -> Vec<str> fails { AccountsUnavailable } { fail AccountsUnavailable {} }
+    fn end(_session: str) fails { AccountsUnavailable } {}
 }
 
 @derive(sql.Row)
