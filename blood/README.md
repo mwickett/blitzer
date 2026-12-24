@@ -10,9 +10,10 @@ A rewrite of Blitzer in [Blood](https://github.com/anomalyco/blood), growing bes
 
 ## Run it
 
-Install Blood 0.0.22, then:
+Install Blood 0.0.22. Building the score pad also needs `wasm-ld`, which comes with LLVM's `lld`. Then:
 
 ```sh
+blood pkg fetch
 blood build pad --target wasm32-unknown-unknown --emit cdylib -o dist/pad.wasm
 blood build app -o dist/blitzer
 DATABASE_URL=postgres://... BLITZER_ACCOUNTS=local ./dist/blitzer
@@ -25,6 +26,6 @@ DATABASE_URL=postgres://... BLITZER_ACCOUNTS=local ./dist/blitzer
 ## Before this could replace the live app
 
 - Upstream calls Blood pre-alpha and not for production. Its TLS and cryptography are unaudited, and this server uses them to reach Clerk and to check sessions.
-- Clerk session renewal (`app/renew.blood` and `renew` in `assets/app.js`) follows Clerk's own SDK but has only been tested with made-up keys.
+- Clerk session renewal (`app/renew.blood` and `renew` in `assets/app.js`) works against a Clerk development instance in Chrome. Safari, an active Circle, webhooks and a live instance are still to be tried.
 - One thread answers every request, and a database query holds it. That is quick beside a local database and will not be beside a distant one.
 - Not ported: pictures for sharing a year, Insights and AI stories, email (including the welcome email), MCP, photos, forecasts, guides, dashboard customising, analytics and error reporting.
