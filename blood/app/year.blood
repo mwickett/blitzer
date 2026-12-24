@@ -1,0 +1,208 @@
+/// Year in Blitz pages. What a year adds up to is in `rules/year.blood`.
+namespace app
+
+/// The year worth showing: this one from December, otherwise the last.
+pub fn recap_year(today: str) -> i64 {
+    let year = whole(today[0..4]) ?? 0
+    if today[5..7] == "12" { year } else { year - 1 }
+}
+
+/// From December 20 through January the app points at the year. Gives it, and whether it is over.
+pub fn season(today: str) -> Option<(i64, bool)> {
+    let year = whole(today[0..4]) ?? 0
+    if today[5..7] == "01" { return .Some((year - 1, true)) }
+    if today[5..7] == "12" && (whole(today[8..10]) ?? 0) >= 20 { return .Some((year, false)) }
+    .None
+}
+
+pub fn recap_link(mut b: http.HtmlBuf, recap: (i64, bool), circle: bool) {
+    let (year, over) = recap
+    b.raw(r#"<a class="recap""#)
+    let _ = b.attr_url("href", if circle { "/year/$year/circle" } else { "/year/$year" })
+    b.raw(r#"><span class="eyebrow">Year in Blitz</span><span class="fig">"#)
+    b.text("${if circle { "Your Circle’s" } else { "Your" }} $year${if over { "" } else { " so far" }}")
+    b.raw("</span><span>")
+    b.text(if circle { "Standings, records and named moments." } else { "Wins, blitzes, your top rival and this year’s badges." })
+    b.raw("</span></a>")
+}
+
+priv fn year_head(mut b: http.HtmlBuf, title: str, intro: str) {
+    b.raw(r#"<div class="head"><p class="eyebrow">Year in Blitz</p>"#)
+    b.elem("h1", [], title)
+    b.elem("p", [], intro)
+    b.raw("</div>")
+}
+
+priv fn number_tiles(mut b: http.HtmlBuf, items: [(str, str, str)]) {
+    b.raw(r#"<dl class="tiles">"#)
+    for (label, value, note) in items {
+        b.raw(r#"<div class="card tile"><dt class="eyebrow">"#)
+        b.text(label)
+        b.raw(r#"</dt><dd><span class="fig">"#)
+        b.text(value)
+        b.raw("</span>")
+        if note.len() > 0 { b.elem("span", [("class", "sub")], note) }
+        b.raw("</dd></div>")
+    }
+    b.raw("</dl>")
+}
+
+/// One of the year's stories, linked to its game when there is one.
+priv fn story(mut b: http.HtmlBuf, title: str, value: str, detail: str, game: str) {
+    b.raw(r#"<li class="rival"><span class="who">"#)
+    b.elem("span", [("class", "eyebrow")], title)
+    b.elem("span", [("class", "fig")], value)
+    b.elem("span", [("class", "sub")], detail)
+    b.raw("</span>")
+    if game.len() > 0 {
+        b.raw(r#"<a class="btn paper small""#)
+        let _ = b.attr_url("href", "/games/$game")
+        b.raw(r#">See it<span class="sr"> (the "#)
+        b.text(std.text.lower(title))
+        b.raw(")</span></a>")
+    }
+    b.raw("</li>")
+}
+
+priv fn year_moments(mut b: http.HtmlBuf, found: [rules.YearMoment]) {
+    if found.len() == 0 { return }
+    b.raw(r#"<section><h2>Named moments</h2><ul class="card">"#)
+    for m in found {
+        b.raw(r#"<li class="rival">"#)
+        icon(mut b, m.icon, true)
+        b.raw(r#"<span class="who">"#)
+        b.elem("span", [("class", "name")], m.name)
+        b.elem("span", [("class", "sub")], m.meaning)
+        b.raw(r#"</span><span class="fig">"#)
+        b.text("${m.count}")
+        b.raw("</span></li>")
+    }
+    b.raw("</ul></section>")
+}
+
+priv fn times(n: u64) -> str { if n == 1 { "once" } else { "$n times" } }
+
+pub fn year_page(year: i64, over: bool, games: [rules.Finished], viewer: Viewer, p: Page) -> http.Response {
+    let y = rules.player_year(games, viewer.clerk_id, year)
+    page(p, 200) { b =>
+        year_head(mut b, if over { "Your $year" } else { "Your $year so far" }, if over {
+            "Every game you finished in $year, Circle and pickup alike."
+        } else {
+            "Every game you’ve finished this year, Circle and pickup alike. It’s final on January 1."
+        })
+        if y.games == 0 {
+            b.elem("p", [], if over { "No finished games this year." } else { "Finish a game and your year starts filling up." })
+        } else {
+            number_tiles(mut b, [
+                ("Games", "${y.games}", count(y.rounds, "round")),
+                ("Wins", "${y.wins}", "${percent(y.wins.to_i64(), y.games.to_i64())} of your games"),
+                ("Blitzes", "${y.blitzes}", "Blitz pile emptied"),
+                ("Points", plain(y.points), "Final scores added up"),
+            ])
+            year_stories(mut b, y, games)
+            year_moments(mut b, y.moments)
+            if y.badges.len() > 0 { year_badges(mut b, y.badges) }
+        }
+        b.raw(r#"<p class="row">"#)
+        if viewer.circle is .Some(_) {
+            b.raw(r#"<a class="btn paper small""#)
+            let _ = b.attr_url("href", "/year/$year/circle")
+            b.raw(">Your Circle’s year</a>")
+        }
+        b.raw(r#"<a class="btn paper small" href="/dashboard">Back to your stats</a></p>"#)
+    }
+}
+
+priv fn year_stories(mut b: http.HtmlBuf, y: rules.PlayerYear, games: [rules.Finished]) {
+    b.raw(r#"<ul class="card">"#)
+    if y.best_round is .Some(f) {
+        story(mut b, "Best round", signed(f.value), "Round ${f.round}, ${short_day(games[f.game].day)}", games[f.game].id)
+    }
+    if y.closest_win is .Some(f) {
+        let day = short_day(games[f.game].day)
+        if f.value == 0 {
+            story(mut b, "Closest win", "On the tiebreak", "Level on points, $day", games[f.game].id)
+        } else {
+            story(mut b, "Closest win", "By ${count(f.value.to_u64(), "point")}", day, games[f.game].id)
+        }
+    }
+    if y.rival is .Some(r) {
+        story(mut b, "Top rival", r.name, "${count(r.games, "game")} together. You finished ahead ${times(r.ahead)}, ${r.name} ${times(r.behind)}.", "")
+    }
+    if y.win_streak >= 2 { story(mut b, "Longest win streak", "${y.win_streak} in a row", "Wins with no loss between them", "") }
+    if y.busiest_month is .Some(m) && m.1 >= 2 { story(mut b, "Busiest month", month_name(m.0), "${count(m.1, "game")} finished", "") }
+    b.raw("</ul>")
+}
+
+priv fn year_badges(mut b: http.HtmlBuf, won: [rules.YearBadge]) {
+    b.raw(r#"<section><h2>Badges this year</h2><ul class="card">"#)
+    for w in won {
+        let text = w.badge.text()
+        b.raw(r#"<li class="rival">"#)
+        icon(mut b, text.icon, true)
+        b.raw(r#"<span class="who">"#)
+        b.elem("span", [("class", "name")], text.name)
+        let note = if w.tier.len() > 0 { "Reached ${std.text.lower(w.tier)}" } else { "Earned ${times(w.times)}" }
+        b.elem("span", [("class", "sub")], if w.fresh { "$note, for the first time" } else { note })
+        b.raw("</span></li>")
+    }
+    b.raw("</ul></section>")
+}
+
+pub fn circle_year_page(year: i64, over: bool, games: [rules.Finished], p: Page) -> http.Response {
+    let y = rules.circle_year(games)
+    page(p, 200) { b =>
+        year_head(mut b, "Your Circle’s $year${if over { "" } else { " so far" }}", if over {
+            "Every Circle game finished in $year. Pickup games count toward each player’s own year."
+        } else {
+            "Every Circle game finished this year. Pickup games count toward each player’s own year. It’s final on January 1."
+        })
+        if y.games == 0 {
+            b.elem("p", [], if over { "No finished Circle games this year." } else { "Finish a Circle game and the year starts filling up." })
+        } else {
+            number_tiles(mut b, [
+                ("Games", "${y.games}", ""), ("Rounds", "${y.rounds}", ""),
+                ("Blitzes", "${y.blitzes}", ""), ("Players", "${y.players.len()}", ""),
+            ])
+            year_table(mut b, y.players)
+            b.raw(r#"<section><h2>The year’s records</h2><ul class="card">"#)
+            if y.best_round is .Some(f) {
+                story(mut b, "Best round", signed(f.value), "${f.player}, round ${f.round}, ${short_day(games[f.game].day)}", games[f.game].id)
+            }
+            if y.closest is .Some(f) {
+                let value = if f.value == 0 { "Tiebreak" } else { count(f.value.to_u64(), "point") }
+                story(mut b, "Closest finish", value, "${f.player} won, ${short_day(games[f.game].day)}", games[f.game].id)
+            }
+            if y.longest is .Some(f) {
+                story(mut b, "Longest game", count(f.value.to_u64(), "round"), short_day(games[f.game].day), games[f.game].id)
+            }
+            if y.busiest_day is .Some(d) { story(mut b, "Busiest day", short_day(d.0), "${count(d.1, "game")} finished", "") }
+            b.raw("</ul></section>")
+            year_moments(mut b, y.moments)
+        }
+        b.raw(r#"<p class="row"><a class="btn paper small""#)
+        let _ = b.attr_url("href", "/year/$year")
+        b.raw(r#">Your own year</a><a class="btn paper small" href="/circles">Circle standings</a></p>"#)
+    }
+}
+
+priv fn year_table(mut b: http.HtmlBuf, players: [rules.CirclePlayer]) {
+    b.raw(r#"<section><h2>Standings</h2><p class="sub">Most wins first, then most games.</p><ol class="card">"#)
+    let place: u64 = 0
+    for i in 0..players.len() {
+        let one = players[i]
+        // Players level on wins and games share a place.
+        if i == 0 || one.wins != players[i - 1].wins || one.games != players[i - 1].games { place = i + 1 }
+        b.raw(r#"<li class="rival"><span class="fig">"#)
+        b.text("$place")
+        b.raw(r#"</span><span class="who">"#)
+        b.elem("span", [("class", "name")], one.name)
+        b.elem("span", [("class", "sub")], "${count(one.games, "game")} · ${one.blitzes} ${if one.blitzes == 1 { "blitz" } else { "blitzes" }}")
+        b.raw(r#"</span><span class="end"><span class="fig">"#)
+        b.text("${one.wins}")
+        b.raw(r#"</span><span class="sub">"#)
+        b.text(if one.wins == 1 { "win" } else { "wins" })
+        b.raw("</span></span></li>")
+    }
+    b.raw("</ol></section>")
+}

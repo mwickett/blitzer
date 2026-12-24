@@ -112,3 +112,8 @@ section > h2 + .card { margin-top: 10px; }
 .who { flex: 1; min-width: 0; display: grid; gap: 2px; } .end { display: grid; justify-items: end; text-align: right; white-space: nowrap; }
 a.tile { display: grid; align-content: start; gap: 4px; text-decoration: none; color: inherit; }
 .qr { width: min(240px, 70vw); height: auto; } .code { font-size: 32px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; } .link { overflow-wrap: anywhere; }
+.icon { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 99px; background: #fdf0c8; font-size: 20px; } .icon.off { background: var(--well); filter: grayscale(1); opacity: .6; }
+.shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin: 12px 0; } .shelf a { text-decoration: none; }
+.badge { align-items: flex-start; scroll-margin-top: 72px; } .badge:target { background: #fdf3df; } .badge p { font-size: 14px; } .badge .sub { font-size: 12px; } h3 { font-size: 15px; color: var(--ink); }
+.recap { display: grid; gap: 4px; padding: 16px; border-radius: 16px; background: var(--ink); color: var(--cream); font-size: 14px; text-decoration: none; } .recap .fig { font-size: 22px; color: inherit; } .recap .eyebrow { color: inherit; opacity: .75; }
+section > .sub + .card { margin-top: 10px; }

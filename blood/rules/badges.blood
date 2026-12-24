@@ -1,0 +1,195 @@
+/// Badges a player collects across finished games. Nothing is stored: they are worked out from the
+/// games every time, and "earned" means the first game that met them.
+namespace rules
+
+pub struct Player { pub id: str, pub name: str }
+
+/// One finished game. Lists of them run from the oldest to the newest.
+pub struct Finished {
+    pub id: str
+    /// `YYYY-MM-DD`.
+    pub day: str
+    pub players: Vec<Player>
+    /// The winning seat.
+    pub winner: Option<u64>
+    pub target: i64
+    pub rounds: Vec<Round>
+}
+
+pub fn Finished.seat(g: Finished, player: str) -> Option<u64> {
+    for i in 0..g.players.len() {
+        if g.players[i].id == player { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Finished.blitzes(g: Finished, seat: u64) -> i64 {
+    let n: i64 = 0
+    for round in g.rounds {
+        if round.hands[seat] is .Some(hand) && hand.blitzed() { n += 1 }
+    }
+    n
+}
+
+@derive(Eq, Show)
+pub enum Badge {
+    Winner, Regular, Blitzer,
+    Comeback, WireToWire, PhotoFinish, ShortFuse,
+    UTurn, Snipe, TripleBlitz,
+    Heartbreaker, Shortcoming,
+}
+
+/// Every badge, in catalogue order.
+pub fn all_badges() -> Vec<Badge> {
+    [.Winner, .Regular, .Blitzer, .Comeback, .WireToWire, .PhotoFinish, .ShortFuse, .UTurn, .Snipe, .TripleBlitz, .Heartbreaker, .Shortcoming]
+}
+
+pub struct BadgeText { pub id: str, pub icon: str, pub name: str, pub family: str, pub hint: str, pub rule: str }
+
+/// The badge groups and what ties each together, in catalogue order.
+pub fn families() -> Vec<(str, str)> {
+    [
+        ("Milestones", "Bronze, silver and gold, as your wins, games and blitzes add up."),
+        ("Ways to win", "Earned each time you win a game in a particular way."),
+        ("Big rounds", "Earned each game with a standout round or run of rounds."),
+        ("Tough luck", "Earned the hard way. Wear them with pride."),
+    ]
+}
+
+pub fn Badge.text(b: Badge) -> BadgeText {
+    let (id, icon, name, family, hint, rule) = match b {
+        .Winner => ("winner", "🏆", "Winner", "Milestones", "Win 1, 10 and 50 games", "Win 1 game for bronze, 10 for silver and 50 for gold."),
+        .Regular => ("regular", "🃏", "Regular", "Milestones", "Finish 10, 50 and 100 games", "Play 10 games to the finish for bronze, 50 for silver and 100 for gold, win or lose."),
+        .Blitzer => ("blitzer", "✨", "Blitzer", "Milestones", "Blitz 1, 25 and 100 times", "Empty your Blitz pile in 1 round for bronze, 25 for silver and 100 for gold."),
+        .Comeback => ("comeback", "🔄", "Comeback kid", "Ways to win", "Win from way behind", "Win a game after being 15 or more points behind the leader at the end of a round. A Tornado counts too: win after being alone in last, while the player leading alone at that moment finishes alone in last (three or more players)."),
+        .WireToWire => ("wire_to_wire", "🚂", "Wire to wire", "Ways to win", "Lead after every round and win", "Win a game of three or more rounds while leading on your own after every round."),
+        .PhotoFinish => ("photo_finish", "📸", "Photo finish", "Ways to win", "Win by 5 points or fewer", "Win a game by 5 points or fewer over the runner-up."),
+        .ShortFuse => ("short_fuse", "🧨", "Short fuse", "Ways to win", "Win a full game in four rounds or fewer", "Win a game to 75 points or more in four rounds or fewer."),
+        .UTurn => ("u_turn", "↩️", "U-turn", "Big rounds", "Go from last to first in one round", "Go from alone in last place to alone in first place in a single round. Needs three or more players."),
+        .Snipe => ("snipe", "🎯", "Snipe", "Big rounds", "Be the only one to score in a round", "Score in a round where every other player goes negative. Needs three or more players."),
+        .TripleBlitz => ("triple_blitz", "⚡", "Triple blitz", "Big rounds", "Blitz three rounds in a row", "Empty your Blitz pile in three rounds in a row in one game."),
+        .Heartbreaker => ("heartbreaker", "💔", "Heartbreaker", "Tough luck", "Lose by 5 points or fewer", "Finish as runner-up, 5 points or fewer behind the winner."),
+        .Shortcoming => ("shortcoming", "🕳️", "Shortcoming", "Tough luck", "Finish a game below zero", "End a game with a total score below zero."),
+    }
+    BadgeText { id, icon, name, family, hint, rule }
+}
+
+/// What bronze, silver and gold need, and the word for what is counted. Empty for other badges.
+pub fn Badge.levels(b: Badge) -> (Vec<i64>, str) {
+    match b {
+        .Winner => ([1, 10, 50], "wins"),
+        .Regular => ([10, 50, 100], "games"),
+        .Blitzer => ([1, 25, 100], "blitzes"),
+        _ => ([], ""),
+    }
+}
+
+pub fn tier_name(tiers: u64) -> str {
+    match tiers { 0 => "", 1 => "Bronze", 2 => "Silver", _ => "Gold" }
+}
+
+/// The badges one game earned one player, milestones aside. A game's own list of moments names one
+/// player for each, so those that several can share are checked for this player here.
+pub fn game_badges(g: Finished, seat: u64) -> Vec<Badge> {
+    let out: Vec<Badge> = []
+    let seats = g.players.len()
+    let .Some(winner) = g.winner else { return out }
+    if g.rounds.len() == 0 { return out }
+    if seat == winner {
+        for m in moments(seats, g.rounds, winner, g.target) {
+            let badge: Badge = match m {
+                // A Tornado is the wildest comeback.
+                .Comeback { .. } | .Tornado { .. } => .Comeback,
+                .WireToWire { .. } => .WireToWire,
+                .PhotoFinish { .. } => .PhotoFinish,
+                .ShortFuse { .. } => .ShortFuse,
+                _ => continue,
+            }
+            if !out.contains(badge) { out.push(badge) }
+        }
+    }
+    let after: Vec<Vec<i64>> = [totals(seats, g.rounds[0..r + 1]) for r in 0..g.rounds.len()]
+    let streak: u64 = 0
+    let turned = false
+    let sniped = false
+    let blitzed = false
+    for r in 0..g.rounds.len() {
+        streak = if g.rounds[r].hands[seat] is .Some(hand) && hand.blitzed() { streak + 1 } else { 0 }
+        if streak >= STREAK_ROUNDS { blitzed = true }
+        if seats < 3 { continue }
+        if r > 0 && alone(after[r - 1], true) == .Some(seat) && alone(after[r], false) == .Some(seat) { turned = true }
+        let only = g.rounds[r].points(seat) > 0
+        for other in 0..seats {
+            if other != seat && g.rounds[r].points(other) >= 0 { only = false }
+        }
+        if only { sniped = true }
+    }
+    if turned { out.push(.UTurn) }
+    if sniped { out.push(.Snipe) }
+    if blitzed { out.push(.TripleBlitz) }
+    let finals = after[after.len() - 1].clone()
+    if seat != winner && finals[winner] - finals[seat] <= PHOTO_FINISH_POINTS {
+        let second = true
+        for other in 0..seats {
+            if other != winner && finals[other] > finals[seat] { second = false }
+        }
+        if second { out.push(.Heartbreaker) }
+    }
+    if finals[seat] < 0 { out.push(.Shortcoming) }
+    out
+}
+
+/// How far a player has got with one badge. Games are positions in the list it was worked out from.
+pub struct Progress {
+    pub badge: Badge
+    /// Times earned, or tiers reached for a milestone. Zero means not yet.
+    pub count: u64
+    pub first: Option<u64>
+    /// The game that reached each tier, bronze first. Milestones only.
+    pub tiers: Vec<u64>
+    /// The running total. Milestones only.
+    pub total: i64
+}
+
+/// Every badge with the player's progress, in catalogue order.
+pub fn badge_progress(games: [Finished], player: str) -> Vec<Progress> {
+    let all = all_badges()
+    let out: Vec<Progress> = [Progress { badge: b.clone(), count: 0, first: .None, tiers: [], total: 0 } for b in all]
+    for at in 0..games.len() {
+        let g = games[at]
+        let .Some(seat) = g.seat(player) else { continue }
+        let earned = game_badges(g, seat)
+        let gains: [i64; 3] = [if g.winner == .Some(seat) { 1 } else { 0 }, 1, g.blitzes(seat)]
+        for i in 0..all.len() {
+            let (levels, _) = all[i].levels()
+            if levels.len() == 0 {
+                if earned.contains(all[i]) {
+                    out[i].count += 1
+                    if out[i].first is .None { out[i].first = .Some(at) }
+                }
+                continue
+            }
+            // The milestones come first in the catalogue, in the order of `gains`.
+            out[i].total += gains[i]
+            while out[i].tiers.len() < levels.len() && out[i].total >= levels[out[i].tiers.len()] {
+                out[i].tiers.push(at)
+                out[i].count += 1
+                if out[i].first is .None { out[i].first = .Some(at) }
+            }
+        }
+    }
+    out
+}
+
+/// What the game at `at` earned for the first time, with the tier it reached for milestones.
+pub fn new_badges(progress: [Progress], at: u64) -> Vec<(Badge, str)> {
+    let out: Vec<(Badge, str)> = []
+    for p in progress {
+        let tier: u64 = 0
+        for i in 0..p.tiers.len() {
+            if p.tiers[i] == at { tier = i + 1 }
+        }
+        if tier > 0 || (p.tiers.len() == 0 && p.first == .Some(at)) { out.push((p.badge.clone(), tier_name(tier))) }
+    }
+    out
+}
