@@ -176,7 +176,7 @@ pub fn lobby_page(lobby: Lobby, game: Game, hosting: bool, origin: str, problem:
         b.raw("<h1>Scan to sit down</h1>")
         if problem.len() > 0 { b.elem("p", [("class", "notice bad"), ("role", "alert")], problem) }
         b.raw(r#"<section class="card big" style="justify-items:center;text-align:center">"#)
-        if rules.qr(url) is .Some(code) { qr_picture(mut b, code) }
+        if rules.qr(url) is .Some(code) { qr_picture(mut b, code, "QR code with the join link") }
         b.raw(r#"<p class="sub">Or enter this code at "#)
         let site = origin.split_once("://") catch { std.NotFound {} => std.text.Pair { before: "", after: origin.clone() } }
         b.text("${site.after}/join")
@@ -215,8 +215,10 @@ pub fn lobby_page(lobby: Lobby, game: Game, hosting: bool, origin: str, problem:
     }
 }
 
-priv fn qr_picture(mut b: http.HtmlBuf, code: [bool]) {
-    b.raw(r##"<svg class="qr" viewBox="-4 -4 45 45" role="img" aria-label="QR code with the join link" shape-rendering="crispEdges"><path fill="#fff" d="M-4-4h45v45h-45z"/><path fill="#290806" d=""##)
+pub fn qr_picture(mut b: http.HtmlBuf, code: [bool], label: str) {
+    b.raw(r#"<svg class="qr" viewBox="-4 -4 45 45" role="img" shape-rendering="crispEdges""#)
+    let _ = b.attr("aria-label", label)
+    b.raw(r##"><path fill="#fff" d="M-4-4h45v45h-45z"/><path fill="#290806" d=""##)
     for i in 0..code.len() {
         if code[i] { b.text("M${i % rules.QR_SIZE} ${i / rules.QR_SIZE}h1v1h-1z") }
     }

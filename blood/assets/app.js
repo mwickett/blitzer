@@ -224,3 +224,70 @@ if (chat) {
   ask.addEventListener("submit", (event) => { event.preventDefault(); send(box.value); });
   log.addEventListener("click", (event) => { if (event.target.matches(".chip")) send(event.target.textContent); });
 }
+
+const odds = document.querySelector("[data-odds]");
+if (odds) {
+  written(odds.dataset.odds).then(([ok, html]) => { if (ok) { odds.innerHTML = html; odds.hidden = false; } });
+}
+
+for (const button of document.querySelectorAll("[data-copy]")) {
+  button.addEventListener("click", async () => {
+    const text = button.previousElementSibling;
+    try {
+      await navigator.clipboard.writeText(text.textContent);
+      button.textContent = "Copied";
+    } catch {
+      getSelection().selectAllChildren(text);
+    }
+  });
+}
+
+for (const button of document.querySelectorAll("[data-prints]")) {
+  button.addEventListener("click", () => {
+    document.body.dataset.printing = button.dataset.prints;
+    addEventListener("afterprint", () => delete document.body.dataset.printing, { once: true });
+    print();
+  });
+}
+
+// The calculator adds up with the score pad's rules, over the same buffer.
+async function calculator(calc) {
+  const { instance } = await WebAssembly.instantiateStreaming(fetch(calc.dataset.calc));
+  const wasm = instance.exports, rows = [...calc.querySelectorAll("li")], shown = calc.querySelector(".row output");
+  const [fewer, more] = [calc.querySelector("[data-fewer]"), calc.querySelector("[data-more]")];
+  let players = 4;
+  function draw() {
+    const boxes = rows.slice(0, players).flatMap((row) => [...row.querySelectorAll(".box")]);
+    const size = HEAD + boxes.length, ptr = wasm.blood_alloc(size * 4, 16) >>> 0;
+    new Int32Array(wasm.memory.buffer, ptr, size).set([0, EMPTY, 0, 0, ...boxes.map((box) => (box.value ? Number(box.value) : EMPTY))]);
+    rows.forEach((row, seat) => {
+      row.hidden = seat >= players;
+      if (row.hidden) return;
+      const points = wasm.pad_points(ptr, size, seat), gets = row.querySelector(".gets");
+      gets.textContent = points === EMPTY ? "" : (points > 0 ? "+" : "") + String(points).replace("-", "−");
+      gets.classList.toggle("neg", points !== EMPTY && points < 0);
+    });
+    calc.querySelector("[role=status]").textContent =
+      wasm.pad_issue(ptr, size) === 2 ? "Nobody has 0 left yet. A round ends when someone empties their Blitz pile." : "";
+    wasm.blood_free(ptr, size * 4);
+    shown.textContent = players;
+    fewer.disabled = players === 2;
+    more.disabled = players === rows.length;
+  }
+  calc.addEventListener("input", ({ target }) => {
+    if (target.matches(".box")) {
+      const digits = target.value.replace(/\D/g, "");
+      target.value = digits && Math.min(target.dataset.most, digits);
+    }
+    draw();
+  });
+  fewer.addEventListener("click", () => { players--; draw(); });
+  more.addEventListener("click", () => { players++; draw(); });
+  calc.querySelector("[data-clear]").addEventListener("click", () => {
+    for (const box of calc.querySelectorAll(".box")) box.value = "";
+    draw();
+  });
+  draw();
+}
+const calc = document.querySelector("[data-calc]");
+if (calc) calculator(calc);

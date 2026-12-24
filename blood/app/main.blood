@@ -13,7 +13,7 @@ priv fn load_site(dir: str, wasm: str, sign_in_url: str, origin: str, webhook_se
     let all = ""
     for (name, kind) in [
         ("app.css", "text/css; charset=utf-8"), ("app.js", "text/javascript; charset=utf-8"),
-        ("inter.woff2", "font/woff2"), ("fraunces.woff2", "font/woff2"), ("icon.png", "image/png"), ("logo.png", "image/png"),
+        ("inter.woff2", "font/woff2"), ("fraunces.woff2", "font/woff2"), ("icon.png", "image/png"), ("icon-192.png", "image/png"), ("icon-256.png", "image/png"), ("share.png", "image/png"), ("logo.png", "image/png"),
     ] {
         assets.push(Asset { name: name.clone(), kind: kind.clone(), bytes: std.sys.Fs.read("$dir/$name")? })
     }
@@ -21,7 +21,8 @@ priv fn load_site(dir: str, wasm: str, sign_in_url: str, origin: str, webhook_se
     for a in assets { std.enc.push_hex(mut all, std.crypto.sha256(a.bytes), 32) }
     let version = ""
     std.enc.push_hex(mut version, std.crypto.sha256(std.bytes.of_str(all)), 6)
-    Site { assets, version, sign_in_url: sign_in_url.clone(), origin: origin.clone(), webhook_secret: webhook_secret.clone(), clerk: clerk.clone(), mcp_url: mcp_url.clone() }
+    let texts = load_texts(dir, version, origin, mcp_url)?
+    Site { assets, texts, version, sign_in_url: sign_in_url.clone(), origin: origin.clone(), webhook_secret: webhook_secret.clone(), clerk: clerk.clone(), mcp_url: mcp_url.clone() }
 }
 
 priv fn clerk_config() -> ClerkConfig needs { std.sys.Env } fails { BadSetting } {

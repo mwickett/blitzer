@@ -1,0 +1,109 @@
+/// The win odds shown during a game.
+namespace app
+
+/// How many of a player's past rounds the odds look at.
+priv const PAST_ROUNDS: i64 = 120
+
+@derive(sql.Row)
+priv struct PastHand { player: str, blitz: Option<i64>, played: Option<i64>, typed: Option<i64> }
+
+/// Everyone's place in the race. Rounds from the Circle's finished games count for a viewer who is
+/// playing in that Circle. Anyone else sees odds from tonight alone.
+pub fn racers(g: Game, viewer: Option<Viewer>) -> Vec<rules.Racer> needs { sql.Db } fails { sql.Error } {
+    let sums = rules.totals(g.seats.len(), g.hands())
+    let out: Vec<rules.Racer> = []
+    for seat in 0..g.seats.len() {
+        let tonight: Vec<rules.Hand> = []
+        for r in g.rounds {
+            if r.hands.hands[seat] is .Some(h) { tonight.push(h.clone()) }
+        }
+        out.push(rules.Racer { total: sums[seat], tonight })
+    }
+    let .Some(circle) = g.circle.clone() else { return out }
+    if !(viewer is .Some(v) && v.circle == .Some(circle.clone())) { return out }
+    let past = sql"""
+        SELECT COALESCE(p."userId", p."guestId") AS player, h.blitz, h.played, h.typed
+        FROM "GamePlayers" p CROSS JOIN LATERAL (
+            SELECT s."blitzPileRemaining" AS blitz, s."totalCardsPlayed" AS played, s.typed_score AS typed
+            FROM "Score" s JOIN "Round" r ON r.id = s."roundId" JOIN "Game" o ON o.id = r."gameId"
+            WHERE (s."userId" = p."userId" OR s."guestId" = p."guestId") AND o.organization_id = $circle AND o.is_finished AND o.id <> p."gameId"
+            ORDER BY s.created_at DESC, s.id DESC LIMIT $PAST_ROUNDS
+        ) h
+        WHERE p."gameId" = ${g.id}
+        """.query_as<PastHand>()?
+    for h in past {
+        if seat_of(g.seats, h.player) is .Some(seat) && hand(h.typed, h.blitz, h.played) is .Some(one) { out[seat].past.push(one) }
+    }
+    out
+}
+
+/// The odds as a card, or a line that says when they start.
+pub fn odds_card(mut b: http.HtmlBuf, names: [str], colors: [str], rounds: u64, found: Option<rules.Forecast>) {
+    b.raw(r#"<h2>Who’s likely to win</h2>"#)
+    let .Some(f) = found else {
+        b.raw(r#"<p class="sub">The odds start after 3 rounds.</p>"#)
+        return
+    }
+    let tonight = if rounds == 0 { "earlier games" } else if f.past > 0 { "${count(rounds, "round")} tonight and earlier games" } else { "${count(rounds, "round")} tonight" }
+    b.elem("p", [("class", "sub")], "10,000 finishes played out from $tonight. ${match f.confidence { .Low => "Low", .Medium => "Medium", .High => "High" }} confidence.")
+    b.raw(r#"<div class="card"><ol class="odds">"#)
+    let left: Vec<u64> = [i for i in 0..names.len()]
+    left.sort_by { x, y => if f.players[x].wins == f.players[y].wins { x.cmp(y) } else { f.players[y].wins.cmp(f.players[x].wins) } }
+    for i in left {
+        let o = f.players[i]
+        b.raw(r#"<li><div class="row"><span class="name grow">"#)
+        b.text(names[i])
+        b.raw(r#"</span><span class="sub">"#)
+        b.text("${chance(o, i == left[0])}${if o.around is .Some(s) && o.wins > 0 { " · wins around ${in_rounds(s)}" } else { "" }}")
+        b.raw(r#"</span></div><div class="lane"><i"#)
+        let _ = b.attr("style", "width:${std.num.max(o.wins, 12)}%;background:${colors[i]}")
+        b.raw(">")
+        b.text("${o.wins}%")
+        b.raw("</i></div></li>")
+    }
+    b.raw(r#"</ol><dl class="outlook">"#)
+    outlook(mut b, "Likely to end", if f.ends is .Some(s) { in_rounds(s) } else { "Wide open" }, "")
+    let (who, n) = top([o.wins_next for o in f.players])
+    outlook(mut b, "Wins next round", if n > 0 { "$n%" } else { "Nobody" }, if n > 0 { names[who].clone() } else { "" })
+    let (who, n) = top([o.blitzes_out for o in f.players])
+    outlook(mut b, "Wins it with a Blitz", if n > 0 { "$n%" } else { "Nobody" }, if n > 0 { names[who].clone() } else { "" })
+    let (who, n) = top([o.swings for o in f.players])
+    outlook(mut b, "20 or more next round", if n > 0 { "$n%" } else { "Nobody" }, if n > 0 { names[who].clone() } else { "" })
+    b.raw("</dl></div>")
+    if f.open > 0 { b.elem("p", [("class", "sub")], "${f.open}% of finishes were still open after 50 more rounds.") }
+}
+
+priv fn outlook(mut b: http.HtmlBuf, label: str, value: str, who: str) {
+    b.raw(r#"<div><dt class="sub">"#)
+    b.text(label)
+    b.raw(r#"</dt><dd><span class="fig">"#)
+    b.text(value)
+    b.raw("</span> ")
+    b.text(who)
+    b.raw("</dd></div>")
+}
+
+/// The seat with the best chance, and that chance.
+priv fn top(chances: [i64]) -> (u64, i64) {
+    let best: u64 = 0
+    for i in 0..chances.len() {
+        if chances[i] > chances[best] { best = i }
+    }
+    (best, if chances.len() > 0 { chances[best] } else { 0 })
+}
+
+priv fn in_rounds(s: rules.Span) -> str {
+    if s.from == s.to { "round ${s.from}" } else { "rounds ${s.from}–${s.to}" }
+}
+
+priv fn chance(o: rules.Odds, leads: bool) -> str {
+    if o.wins == 0 { return "Long shot" }
+    if o.blitzes_out >= 10 { return "Could Blitz out" }
+    if o.wins_next >= 25 { return "Can close now" }
+    if o.wins_next >= 10 { return "Could win next round" }
+    if o.swings >= 35 { return "Big rounds likely" }
+    if leads && o.wins >= 45 { return "Steady favorite" }
+    if o.wins >= 25 { return "In the mix" }
+    if o.wins >= 10 { return "Needs a big round" }
+    "Outside chance"
+}

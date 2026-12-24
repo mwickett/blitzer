@@ -1,0 +1,65 @@
+/// The public pages, made from the real files, and the win odds.
+namespace app
+
+test "every public page is filled in, titled and listed" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        let texts = load_texts(std.sys.Env.var("BLITZER_ASSETS") ?? "assets", "test", "https://blitzer.example.test", "")?
+        for t in texts {
+            assert t.html.len() > 0 && !t.html.contains("<!-- ")
+        }
+        let own = Site { texts, ..site() }
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(own) } {
+            let map = shown(send(.Get, "/sitemap.xml", "", "none", ""))?
+            let pages: u64 = 0
+            for part in map.split("<loc>https://blitzer.example.test") {
+                if !part.starts_with("/") { continue }
+                let path = part[0..part.find("<") ?? 0]
+                let found = send(.Get, path, "", "none", "")
+                assert found.status == 200
+                let html = shown(found)?
+                assert html.contains("canonical\" href=\"https://blitzer.example.test$path\"")
+                pages += 1
+            }
+            assert pages == 12
+            assert shown(send(.Get, "/guide/score-calculator", "", "none", ""))?.contains("<title>Dutch Blitz score calculator — Blitzer</title>")
+            assert send(.Get, "/guide/nonsense", "", "none", "").status == 404
+            // A printed code takes a player straight to a new game.
+            assert shown(send(.Get, "/start", "", "none", ""))?.contains("noindex")
+            assert send(.Get, "/start", "ana:org_1", "none", "").header("location") == .Some("/games/new")
+        }
+    }
+}
+
+test "odds use the Circle's past games only for someone playing in it" {
+    provide { std.sys.Host } {
+        let pool = connect()?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Accounts.Local, Assistant.Off, Jobs.Off, Blitzer(site()) } {
+            let game = seed_game("CIRCLE", 75)?
+            let ana = "ana-$game:org_1"
+            assert shown(send(.Get, "/games/$game/odds", ana, "none", ""))?.contains("start after 3 rounds")
+            for n in 1..4 {
+                assert send(.Post, "/games/$game/rounds/new", ana, "same-origin", "number=$n&mode=cards&b0=0&c0=15&b1=3&c1=14").status == 303
+            }
+            let odds = shown(send(.Get, "/games/$game/odds", "", "none", ""))?
+            assert odds.contains("3 rounds tonight.") && odds.contains("ana-$game")
+            // The next game knows Ana, and only Ana's Circle sees what it knows.
+            let next = "next-$game"
+            let _ = sql"""
+                UPDATE "Game" SET is_finished = true WHERE id = $game
+                """.exec()?
+            let _ = sql"""
+                WITH g AS (INSERT INTO "Game" (id, kind, organization_id, started_at, win_threshold) VALUES ($next, 'CIRCLE', 'org_1', now(), 75) RETURNING id),
+                u AS (INSERT INTO "Round" (id, "gameId", round) SELECT 'r' || n || $game, $game, n FROM generate_series(4, 6) n RETURNING id, "gameId"),
+                s AS (INSERT INTO "Score" (id, "roundId", "userId", "blitzPileRemaining", "totalCardsPlayed", updated_at)
+                    SELECT 's' || u.id, u.id, p."userId", 1, 12, now() FROM u JOIN "GamePlayers" p ON p."gameId" = $game AND p."userId" IS NOT NULL)
+                INSERT INTO "GamePlayers" (id, "gameId", "userId", "guestId") SELECT 'n' || p.id, g.id, p."userId", p."guestId" FROM g, "GamePlayers" p WHERE p."gameId" = $game
+                """.exec()?
+            assert shown(send(.Get, "/games/$next/odds", ana, "none", ""))?.contains("from earlier games")
+            assert shown(send(.Get, "/games/$next/odds", "", "none", ""))?.contains("start after 3 rounds")
+            assert send(.Get, "/games/$game/odds", ana, "none", "").status == 404
+        }
+    }
+}
