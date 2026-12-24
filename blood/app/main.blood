@@ -60,7 +60,10 @@ priv fn run()
     // Unsigned local accounts never leave this machine.
     let everywhere = !local && (std.sys.Env.var("BLITZER_LISTEN") ?? "") == "all"
     let sign: Sign = if local { .Local } else { .Clerk(clerk_config()?) }
-    let pool = sql.pg.Pool.open_url(setting("DATABASE_URL")?)?
+    let database = setting("DATABASE_URL")?
+    let link = try { pg.Config.from_url(database)? } catch { _ => fail BadSetting { message: "DATABASE_URL must be a postgres:// address" } }
+    // Neon's pooler hands each transaction to any connection, so statements prepared on one are lost.
+    let pool = sql.pg.Pool.open(if database.contains("-pooler.") { sql.pg.PoolConfig { stmt_cache: .Off, ..sql.pg.PoolConfig.from_pg(link) } } else { sql.pg.PoolConfig.from_pg(link) })?
     defer pool.close()
     std.sys.Stdio.eprintln("Blitzer is on port $port${if local { " with local accounts, for development only" } else { "" }}")
     let config = AssistantConfig {
