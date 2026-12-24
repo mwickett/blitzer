@@ -1,0 +1,27 @@
+namespace rules
+
+/// The whole code as hexadecimal, four modules a digit, for comparing with a known good one.
+priv fn hex(code: [bool]) -> str {
+    let out = ""
+    let digit: u64 = 0
+    for i in 0..code.len() {
+        digit = digit * 2 + if code[i] { 1 } else { 0 }
+        if i % 4 == 3 {
+            out.push("0123456789abcdef"[digit..digit + 1])
+            digit = 0
+        }
+    }
+    out
+}
+
+test "text that does not fit has no code" {
+    let long = ""
+    for _ in 0..QR_MAX + 1 { long.push("a") }
+    assert qr(long) is .None
+    assert qr("https://blitzer.example.test/join/abc") is .Some(_)
+}
+
+test "a join link matches the code another encoder makes" {
+    let .Some(code) = qr("https://blitzer.example.test/join/0123456789abcdef0123456789abcdef") else { fail std.NotFound {} }
+    assert hex(code) == "fe4cc9f3fc11dde9d06ebbbacabb74eee205dba222172ec12222dd07faaaaaafe01dddfd00efb33efe27ab99b773659913aaa282a21b83923a88eff0f67ee777177fee98976b89dfcd0a9b532efe0ca79977116cb1123a96032238b921ee88ee61de5ee777a5f86e819070a5dceca2f2b32ee71a2499777162d11301eeb3620ab0286a88f6f8004ee73c7ffb6e926bf05ddeed13baf32f6fcdd29953acaeb110966f052229972fee896785"
+}

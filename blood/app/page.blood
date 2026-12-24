@@ -29,7 +29,7 @@ pub fn page(p: Page, status: u16, body: (mut http.HtmlBuf) -> ()) -> http.Respon
         nav_link(mut b, "/dashboard", "Home", p.section)
         nav_link(mut b, "/games", "Games", p.section)
         nav_link(mut b, "/circles", "Circle", p.section)
-        nav_link(mut b, "/games/new", "New game", p.section)
+        nav_link(mut b, "/games/new", "New", p.section)
     } else {
         b.raw(r#"<a href="/sign-in">Sign in</a>"#)
     }

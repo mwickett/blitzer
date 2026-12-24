@@ -110,4 +110,5 @@ form:has([value=cards]:checked) .t, form:has([value=total]:checked) .c { display
 .rival { display: flex; align-items: center; gap: 12px; padding: 10px 14px; } .rival .fig { font-size: 20px; font-weight: 700; } .rival + .rival { border-top: 1px solid var(--edge); }
 section > h2 + .card { margin-top: 10px; }
 .who { flex: 1; min-width: 0; display: grid; gap: 2px; } .end { display: grid; justify-items: end; text-align: right; white-space: nowrap; }
-a.tile { display: grid; gap: 4px; text-decoration: none; color: inherit; }
+a.tile { display: grid; align-content: start; gap: 4px; text-decoration: none; color: inherit; }
+.qr { width: min(240px, 70vw); height: auto; } .code { font-size: 32px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; } .link { overflow-wrap: anywhere; }

@@ -32,7 +32,7 @@ pub fn game_page(g: Game, may_score: bool, p: Page) -> http.Response {
 pub fn game_version(g: Game) -> str {
     let revisions: i64 = 0
     for r in g.rounds { revisions += r.revision }
-    "${g.rounds.len()}.$revisions.${g.finished}"
+    "${g.rounds.len()}.$revisions.${g.finished}.${g.started}.${g.seats.len()}"
 }
 
 priv fn kicker(g: Game) -> str {

@@ -168,9 +168,16 @@ pub fn Game.next_round(g: Game) -> i64 {
 pub fn Game.scored_by(g: Game, viewer: Option<Viewer>) -> bool {
     let .Some(v) = viewer.clone() else { return false }
     if g.kind == "CIRCLE" { return v.circle is .Some(_) && v.circle == g.circle }
-    if g.kind != "PICKUP" || !g.started { return false }
+    g.kind == "PICKUP" && g.started && g.seats_player(v)
+}
+
+/// Whether the player sits at this table.
+pub fn Game.seats_player(g: Game, v: Viewer) -> bool {
     for s in g.seats {
         if s.clerk_id is .Some(c) && c == v.clerk_id { return true }
     }
     false
 }
+
+/// A pickup game nobody has started: only the people in its lobby may know about it.
+pub fn Game.in_lobby(g: Game) -> bool { g.kind == "PICKUP" && !g.started }
