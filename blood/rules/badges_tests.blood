@@ -1,0 +1,61 @@
+namespace rules
+
+/// Ana, Ben and Cy's finished game, rounds typed as totals.
+priv fn finished(day: str, winner: u64, rounds: [Vec<i64>]) -> Finished {
+    Finished {
+        id: "g-$day",
+        day: day.clone(),
+        players: [Player { id: name.clone(), name: name.clone() } for name in ["Ana", "Ben", "Cy"]],
+        winner: .Some(winner),
+        target: 75,
+        rounds: [Round { hands: [.Some(.Total(points)) for points in row] } for row in rounds],
+    }
+}
+
+priv fn ana_leads() -> Vec<Vec<i64>> { [[30, 5, 6], [30, 5, 6], [30, 5, 6]] }
+
+test "each player earns their own badges from one game" {
+    let g = finished("2026-03-01", 0, [[0, 20, 10], [10, -5, 5], [30, -12, 4], [40, 0, 5], [5, -9, -5]])
+    assert game_badges(g, 0) == [.Comeback, .UTurn, .Snipe]
+    assert game_badges(g, 1) == [.Shortcoming]
+    assert game_badges(g, 2) == []
+    let tight = finished("2026-03-02", 0, [[40, 38, 30], [40, 38, 46]])
+    assert game_badges(tight, 0).contains(.PhotoFinish)
+    assert game_badges(tight, 1) == [.Heartbreaker] && game_badges(tight, 2) == [.Heartbreaker]
+}
+
+test "milestones climb through their tiers and other badges count" {
+    let games: Vec<Finished> = [finished("2026-01-${10 + i}", 0, ana_leads()) for i in 0..10]
+    let all = badge_progress(games, "Ana")
+    assert all[0].total == 10 && all[0].tiers == [0, 9]
+    assert all[1].tiers == [9] && all[2].tiers == [] && all[2].total == 0
+    assert all[4].badge == .WireToWire && all[4].count == 10 && all[4].first == .Some(0)
+    assert new_badges(all, 0) == [(.Winner, "Bronze"), (.WireToWire, ""), (.ShortFuse, "")]
+    assert new_badges(all, 9) == [(.Winner, "Silver"), (.Regular, "Bronze")]
+    assert new_badges(all, 5) == []
+}
+
+test "a year counts its own games and remembers what came before" {
+    let games: Vec<Finished> = [
+        finished("2025-12-30", 1, [[5, 40, 6], [5, 40, 6], [5, 40, 6]]),
+        finished("2026-01-02", 0, ana_leads()),
+        finished("2026-12-24", 0, ana_leads()),
+        finished("2026-12-24", 2, [[30, 5, 40], [40, 5, 35]]),
+    ]
+    let y = player_year(games, "Ana", 2026)
+    assert [y.games, y.wins, y.rounds, y.win_streak] == [3, 2, 8, 2] && y.points == 250
+    assert y.busiest_month == .Some(("2026-12", 2))
+    let .Some(best) = y.best_round else { fail std.NotFound {} }
+    assert best.value == 40 && best.game == 3 && best.round == 2
+    let .Some(rival) = y.rival else { fail std.NotFound {} }
+    assert rival.name == "Ben" || rival.name == "Cy"
+    let bounce: Vec<str> = [m.name.clone() for m in y.moments]
+    assert bounce == ["Short fuses", "Bounce back"]
+    assert y.badges[0].badge == .Winner && y.badges[0].fresh && y.badges[0].tier == "Bronze"
+
+    let circle = circle_year(games[1..4])
+    assert [p.name.clone() for p in circle.players] == ["Ana", "Cy", "Ben"]
+    assert circle.busiest_day == .Some(("2026-12-24", 2))
+    let .Some(closest) = circle.closest else { fail std.NotFound {} }
+    assert closest.value == 5 && closest.player == "Cy"
+}

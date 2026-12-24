@@ -1,0 +1,137 @@
+/// The badge pages. Which badges exist and how they are earned is in `rules/badges.blood`.
+namespace app
+
+/// A player's badges and the games they came from.
+pub struct BadgeCase { pub games: Vec<rules.Finished>, pub progress: Vec<rules.Progress> }
+
+pub fn load_badges(clerk_id: str) -> BadgeCase needs { sql.Db } fails { sql.Error } {
+    let games = past_games(Which { player: clerk_id.clone(), limit: BADGE_GAMES })?
+    let progress = rules.badge_progress(games, clerk_id)
+    BadgeCase { games, progress }
+}
+
+/// What a finished game earned the player for the first time.
+pub fn badges_from(clerk_id: str, game: str) -> Vec<(rules.Badge, str)> needs { sql.Db } fails { sql.Error } {
+    let mine = load_badges(clerk_id)?
+    for at in 0..mine.games.len() {
+        if mine.games[at].id == game { return rules.new_badges(mine.progress, at) }
+    }
+    []
+}
+
+priv fn icon(mut b: http.HtmlBuf, picture: str, held: bool) {
+    b.elem("span", [("class", if held { "icon" } else { "icon off" }), ("aria-hidden", "true")], picture)
+}
+
+priv fn earned(c: BadgeCase) -> u64 {
+    let n: u64 = 0
+    for p in c.progress {
+        if p.count > 0 { n += 1 }
+    }
+    n
+}
+
+/// Badges on Home: the ones earned, and the next few to go for.
+pub fn badge_shelf(mut b: http.HtmlBuf, c: BadgeCase) {
+    b.raw(r#"<section><h2>Badges</h2><p class="sub">"#)
+    let held = earned(c)
+    b.text(if held == 0 { "Finish a game to earn your first." } else { "$held of ${c.progress.len()} earned" })
+    b.raw(r#"</p><ul class="shelf">"#)
+    for p in c.progress {
+        if p.count == 0 { continue }
+        let text = p.badge.text()
+        let note = if p.tiers.len() > 0 { rules.tier_name(p.count) } else if p.count > 1 { "× ${p.count}" } else { text.hint.clone() }
+        shelf_item(mut b, text, note, true)
+    }
+    let goals: u64 = 0
+    for p in c.progress {
+        if p.count > 0 || goals == 3 { continue }
+        goals += 1
+        let text = p.badge.text()
+        shelf_item(mut b, text, "Next: ${text.hint}", false)
+    }
+    b.raw(r#"</ul><p><a class="sub" href="/badges">How to earn every badge</a></p></section>"#)
+}
+
+priv fn shelf_item(mut b: http.HtmlBuf, text: rules.BadgeText, note: str, held: bool) {
+    b.raw(r#"<li><a class="row""#)
+    let _ = b.attr_url("href", "/badges#${text.id}")
+    b.raw(">")
+    icon(mut b, text.icon, held)
+    b.raw(r#"<span class="who">"#)
+    b.elem("span", [("class", "name")], text.name)
+    b.elem("span", [("class", "sub")], note)
+    b.raw("</span></a></li>")
+}
+
+/// On a finished game, for the player who earned them there.
+pub fn new_badge_list(mut b: http.HtmlBuf, won: [(rules.Badge, str)]) {
+    b.elem("h2", [], if won.len() == 1 { "New badge" } else { "New badges" })
+    b.raw(r#"<ul class="card">"#)
+    for (badge, tier) in won {
+        let text = badge.text()
+        b.raw(r#"<li class="rival">"#)
+        icon(mut b, text.icon, true)
+        b.raw(r#"<span class="who">"#)
+        b.elem("span", [("class", "name")], if tier.len() > 0 { "${text.name} · $tier" } else { text.name.clone() })
+        b.elem("span", [("class", "sub")], text.rule)
+        b.raw("</span></li>")
+    }
+    b.raw("</ul>")
+}
+
+pub fn badges_page(c: BadgeCase, p: Page) -> http.Response {
+    page(p, 200) { b =>
+        b.raw(r#"<div class="head"><h1>Badges</h1>"#)
+        b.elem("p", [("class", "sub")], "${earned(c)} of ${c.progress.len()} earned. Badges come from your finished games, Circle and pickup alike, counting your latest $BADGE_GAMES.")
+        b.raw("</div>")
+        for (family, blurb) in rules.families() {
+            b.raw("<section>")
+            b.elem("h2", [], family)
+            b.elem("p", [("class", "sub")], blurb)
+            b.raw(r#"<ul class="card">"#)
+            for one in c.progress {
+                let text = one.badge.text()
+                if text.family != family { continue }
+                b.raw(r#"<li class="rival badge""#)
+                let _ = b.attr("id", text.id)
+                b.raw(">")
+                icon(mut b, text.icon, one.count > 0)
+                b.raw(r#"<div class="who">"#)
+                b.elem("h3", [("class", "name")], text.name)
+                b.elem("p", [], text.rule)
+                b.raw(r#"<p class="sub">"#)
+                badge_status(mut b, c, one)
+                b.raw("</p></div></li>")
+            }
+            b.raw("</ul></section>")
+        }
+    }
+}
+
+/// When it was earned, and for milestones how far to the next tier.
+priv fn badge_status(mut b: http.HtmlBuf, c: BadgeCase, one: rules.Progress) {
+    let (levels, noun) = one.badge.levels()
+    let reached = one.tiers.len()
+    if one.count == 0 && levels.len() == 0 {
+        b.text("Not earned yet")
+        return
+    }
+    if levels.len() > 0 {
+        if reached > 0 { earned_in(mut b, c, "${rules.tier_name(reached)} reached", one.tiers[reached - 1]) }
+        if reached < levels.len() {
+            if reached > 0 { b.text(" · ") }
+            b.text("${one.total} of ${levels[reached]} $noun for ${std.text.lower(rules.tier_name(reached + 1))}")
+        }
+        return
+    }
+    if one.count > 1 { b.text("Earned ${one.count} times · ") }
+    earned_in(mut b, c, "First earned", one.first ?? 0)
+}
+
+priv fn earned_in(mut b: http.HtmlBuf, c: BadgeCase, label: str, at: u64) {
+    b.text("$label on ${full_day(c.games[at].day)} · ")
+    b.raw("<a")
+    let _ = b.attr_url("href", "/games/${c.games[at].id}")
+    b.raw(">See the game</a>")
+}

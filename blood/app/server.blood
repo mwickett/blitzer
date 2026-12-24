@@ -45,6 +45,10 @@ priv const ACCOUNT: u32 = 24
 priv const DELETE_ACCOUNT: u32 = 25
 priv const WEBHOOK: u32 = 26
 priv const SIGN_OUT: u32 = 27
+priv const BADGES: u32 = 28
+priv const YEAR_INDEX: u32 = 29
+priv const YEAR: u32 = 30
+priv const CIRCLE_YEAR: u32 = 31
 
 pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.Stdio, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -62,6 +66,10 @@ pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.S
         b.add(.Post, "/games/{id}/rounds/{number}", SAVE_FIXED_ROUND)?
         b.add(.Post, "/games/{id}/rematch", REMATCH)?
         b.add(.Get, "/circles", CIRCLE)?
+        b.add(.Get, "/badges", BADGES)?
+        b.add(.Get, "/year", YEAR_INDEX)?
+        b.add(.Get, "/year/{year}", YEAR)?
+        b.add(.Get, "/year/{year}/circle", CIRCLE_YEAR)?
         b.add(.Get, "/pickup/new", PICKUP_FORM)?
         b.add(.Post, "/pickup", OPEN_PICKUP)?
         b.add(.Get, "/games/{id}/lobby", LOBBY)?
@@ -165,7 +173,8 @@ priv fn route(site: Site, req: http.Request, viewer: Option<Viewer>, p: Page) ->
                 if req.route_id == GAME { return redirect("/games/$id/lobby") }
             }
             if req.route_id == GAME_VERSION { return http.Response.text(200, game_version(g)) }
-            game_page(g, g.scored_by(viewer), Page { title: "Game", section: "/games", ..p.clone() })
+            let won: Vec<(rules.Badge, str)> = if viewer is .Some(v) && g.finished && g.seats_player(v) { badges_from(v.clerk_id, id)? } else { [] }
+            game_page(g, g.scored_by(viewer), won, Page { title: "Game", section: "/games", ..p.clone() })
         }
         CODE_FORM => code_page("", 200, Page { title: "Join a pickup game", ..p.clone() }),
         JOIN_FORM => {
@@ -200,7 +209,7 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
             let active: Option<Game> = if playing.len() > 0 { load_game(playing[0].id)? } else { .None }
             let done = if active is .None { list_games(viewer, "completed", "", 1)? } else { [] }
             let me = viewer.clerk_id
-            home_page(active, (try done.pop()).ok(), load_stats(me)?, recent_games(me)?, rivals(me)?, Page { title: "Home", section: "/dashboard", ..p.clone() })
+            home_page(active, (try done.pop()).ok(), load_stats(me)?, recent_games(me)?, rivals(me)?, load_badges(me)?, season(today()?), Page { title: "Home", section: "/dashboard", ..p.clone() })
         }
         GAMES => {
             let status = known_status(query(req, "status"))
@@ -210,7 +219,23 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
         CIRCLE => {
             let own = Page { title: "Circle standings", section: "/circles", ..p.clone() }
             let .Some(circle) = viewer.circle.clone() else { return message_page(own, 200, "Choose an active Circle to see its standings.") }
-            circle_page(circle_standings(circle)?, circle_records(circle)?, head_to_head(circle)?, own)
+            circle_page(circle_standings(circle)?, circle_records(circle)?, head_to_head(circle)?, season(today()?), own)
+        }
+        BADGES => badges_page(load_badges(viewer.clerk_id)?, Page { title: "Badges", section: "/dashboard", ..p.clone() }),
+        YEAR_INDEX => redirect("/year/${recap_year(today()?)}"),
+        YEAR | CIRCLE_YEAR => {
+            let now = today()?
+            let year = whole(id) ?? 0
+            let latest = whole(now[0..4]) ?? 0
+            if id.len() != 4 || year < 2000 || year > latest { return message_page(p, 404, "There is no recap for that year.") }
+            let own = Page { title: "$year in Blitz", section: if req.route_id == YEAR { "/dashboard" } else { "/circles" }, ..p.clone() }
+            let until = "${year + 1}-01-01"
+            if req.route_id == YEAR {
+                let games = past_games(Which { player: viewer.clerk_id.clone(), until, limit: YEAR_GAMES })?
+                return year_page(year, year < latest, games, viewer, own)
+            }
+            let .Some(circle) = viewer.circle.clone() else { return message_page(own, 200, "Choose an active Circle to see its year.") }
+            circle_year_page(year, year < latest, past_games(Which { circle, from: "$year-01-01", until, limit: YEAR_GAMES })?, own)
         }
         ACCOUNT => account_page("", 200, Page { title: "Your account", ..p.clone() }),
         SIGN_OUT => {

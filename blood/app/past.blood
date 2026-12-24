@@ -1,0 +1,103 @@
+/// Finished games with every round, for whatever is worked out from history.
+namespace app
+
+/// Badges count this many of a player's latest games.
+pub const BADGE_GAMES: i64 = 300
+/// Enough for a year of game nights several times over.
+pub const YEAR_GAMES: i64 = 1000
+
+@derive(sql.Row)
+priv struct PastRow {
+    id: str
+    day: str
+    target: i64
+    won: bool
+    player: str
+    name: str
+    round: Option<i64>
+    typed: Option<i64>
+    blitz: Option<i64>
+    played: Option<i64>
+}
+
+/// Which finished games to load. An empty field asks for nothing in particular.
+pub struct Which {
+    /// Games this Clerk user played in.
+    pub player: str = ""
+    /// Games that belong to this Circle.
+    pub circle: str = ""
+    /// Days, `YYYY-MM-DD`: on or after `from`, and before `until`.
+    pub from: str = "0001-01-01"
+    pub until: str = "9999-01-01"
+    pub limit: i64
+}
+
+/// The latest games asked for, oldest first. Days turn at 10:00 UTC, the small hours across North
+/// America, so a game that runs past midnight counts on the evening it was played.
+pub fn past_games(w: Which) -> Vec<rules.Finished> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"""
+        WITH recent AS (
+            SELECT g.id, g."winnerId", g.win_threshold, COALESCE(g.ended_at, g.created_at) AS over_at
+            FROM "Game" g
+            WHERE g.started_at IS NOT NULL AND g.is_finished
+                AND (${w.player} = '' OR EXISTS (SELECT 1 FROM "GamePlayers" p JOIN "User" u ON u.id = p."userId"
+                    WHERE p."gameId" = g.id AND u.clerk_user_id = ${w.player}))
+                AND (${w.circle} = '' OR (g.kind = 'CIRCLE' AND g.organization_id = ${w.circle}))
+                AND COALESCE(g.ended_at, g.created_at) >= ${w.from}::text::timestamp + interval '10 hours'
+                AND COALESCE(g.ended_at, g.created_at) < ${w.until}::text::timestamp + interval '10 hours'
+            ORDER BY over_at DESC, g.id DESC LIMIT ${w.limit}
+        )
+        SELECT g.id, to_char(g.over_at - interval '10 hours', 'YYYY-MM-DD') AS day, g.win_threshold::int8 AS target,
+            COALESCE(g."winnerId" = COALESCE(p."userId", p."guestId"), false) AS won,
+            COALESCE(u.clerk_user_id, p."userId", p."guestId") AS player, COALESCE(u.username, gu.name, 'Unknown player') AS name,
+            r.round::int8 AS round, s.typed_score::int8 AS typed, s."blitzPileRemaining"::int8 AS blitz, s."totalCardsPlayed"::int8 AS played
+        FROM recent g JOIN "GamePlayers" p ON p."gameId" = g.id
+        LEFT JOIN "User" u ON u.id = p."userId" LEFT JOIN "GuestUser" gu ON gu.id = p."guestId"
+        LEFT JOIN "Round" r ON r."gameId" = g.id
+        LEFT JOIN "Score" s ON s."roundId" = r.id AND (s."userId" = p."userId" OR s."guestId" = p."guestId")
+        WHERE COALESCE(p."userId", p."guestId") IS NOT NULL
+        ORDER BY g.over_at, g.id, p.id, r.round
+        """.query_as<PastRow>()?
+    let out: Vec<rules.Finished> = []
+    for row in rows {
+        let at = out.len()
+        if at == 0 || out[at - 1].id != row.id {
+            out.push(rules.Finished { id: row.id.clone(), day: row.day.clone(), players: [], winner: .None, target: row.target, rounds: [] })
+            at += 1
+        }
+        let seat = out[at - 1].players.len()
+        let round: u64 = 0
+        if seat == 0 || out[at - 1].players[seat - 1].id != row.player {
+            if row.won { out[at - 1].winner = .Some(seat) }
+            out[at - 1].players.push(rules.Player { id: row.player.clone(), name: row.name.clone() })
+        } else {
+            seat -= 1
+            // Rows run seat by seat, so this seat's rounds so far say which one this is.
+            for r in out[at - 1].rounds {
+                if r.hands.len() > seat { round += 1 }
+            }
+        }
+        if row.round is .None { continue }
+        if round == out[at - 1].rounds.len() { out[at - 1].rounds.push(rules.Round { hands: [] }) }
+        out[at - 1].rounds[round].hands.push(hand(row.typed, row.blitz, row.played))
+    }
+    out
+}
+
+/// Today, `YYYY-MM-DD`, on the same clock.
+pub fn today() -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT to_char(now() AT TIME ZONE 'utc' - interval '10 hours', 'YYYY-MM-DD')".scalar<str>()?
+}
+
+priv const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+/// `December` for `2026-12` or any day in it.
+pub fn month_name(day: str) -> str {
+    let n = whole(day[5..7]) ?? 1
+    MONTHS[(n - 1).to_u64()].clone()
+}
+
+/// `Dec 24` for `2026-12-24`.
+pub fn short_day(day: str) -> str { "${month_name(day)[0..3]} ${whole(day[8..10]) ?? 1}" }
+
+pub fn full_day(day: str) -> str { "${short_day(day)}, ${day[0..4]}" }

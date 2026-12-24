@@ -134,13 +134,14 @@ priv fn collect_rounds(seats: [Seat], rows: [ScoreRow]) -> Vec<SavedRound> {
         let .Some(player) = row.player.clone() else { continue }
         let .Some(seat) = seat_of(seats, player) else { continue }
         let last = out.len() - 1
-        out[last].hands.hands[seat] = hand_of(row)
+        out[last].hands.hands[seat] = hand(row.typed, row.blitz, row.played)
     }
     out
 }
 
-priv fn hand_of(row: ScoreRow) -> Option<rules.Hand> {
-    match (row.typed, row.blitz, row.played) {
+/// A stored score as a hand, or `None` for a seat that has none in that round.
+pub fn hand(typed: Option<i64>, blitz: Option<i64>, played: Option<i64>) -> Option<rules.Hand> {
+    match (typed, blitz, played) {
         (.Some(points), _, _) => .Some(.Total(points)),
         (_, .Some(blitz), .Some(played)) => .Some(.Cards { blitz, played }),
         _ => .None,
