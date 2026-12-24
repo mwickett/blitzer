@@ -27,7 +27,7 @@ priv const REMATCH: u32 = 12
 priv const SIGN_IN: u32 = 13
 priv const HEALTH: u32 = 14
 
-pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts } {
+pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts, std.sys.Stdio } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", HOME)?
         b.add(.Get, "/assets/{name}", ASSET)?
@@ -49,7 +49,7 @@ pub layer Blitzer(move site: Site): http.App needs { sql.Db, Accounts } {
     fn handle(mut req: http.Request) -> http.Response { secured(respond(site, req)) }
 }
 
-priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts } {
+priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, Accounts, std.sys.Stdio } {
     if http.unmatched_response(req) is .Some(answer) { return answer }
     if req.route_id == ASSET { return asset(site, req.param(0) ?? "") }
     let viewer = session(req)
@@ -62,7 +62,7 @@ priv fn respond(site: Site, req: http.Request) -> http.Response needs { sql.Db, 
     } catch {
         AccountsUnavailable {} => message_page(p, 503, "Your Circle can't be reached right now. Please try again in a moment."),
         e => {
-            dbg("$e")
+            std.sys.Stdio.eprintln("${req.route_pattern() ?? "?"} failed: $e")
             message_page(p, 503, "Something went wrong. Please try again.")
         }
     }
@@ -99,7 +99,8 @@ priv fn signed_in(req: http.Request, viewer: Viewer, id: str, p: Page) -> http.R
             let playing = list_games(viewer, "active", "", 1)?
             let active: Option<Game> = if playing.len() > 0 { load_game(playing[0].id)? } else { .None }
             let done = if active is .None { list_games(viewer, "completed", "", 1)? } else { [] }
-            home_page(active, (try done.pop()).ok(), Page { title: "Home", section: "/dashboard", ..p.clone() })
+            let me = viewer.clerk_id
+            home_page(active, (try done.pop()).ok(), load_stats(me)?, recent_games(me)?, rivals(me)?, Page { title: "Home", section: "/dashboard", ..p.clone() })
         }
         GAMES => {
             let status = known_status(query(req, "status"))
