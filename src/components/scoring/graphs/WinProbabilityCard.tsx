@@ -120,7 +120,14 @@ export function WinProbabilityCard({
           />
           <OutlookStat
             label="Blitz-out path"
-            value={topBlitzThreat ? `${topBlitzThreat.pct}%` : "None"}
+            // Without everyone's cards the forecast can't tell who blitzes.
+            value={
+              !forecast.usesMechanicsModel
+                ? "—"
+                : topBlitzThreat
+                  ? `${topBlitzThreat.pct}%`
+                  : "None"
+            }
             detail={topBlitzThreat?.player.name}
           />
           <OutlookStat
