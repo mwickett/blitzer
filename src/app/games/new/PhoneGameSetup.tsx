@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import Link from "next/link";
 import { SignInButton } from "@clerk/nextjs";
 import { Plus, X } from "lucide-react";
@@ -54,8 +55,21 @@ export function PhoneGameSetup({
   const everyoneNamed = seats.every((seat) => seat.name.trim());
   const isFull = seats.length >= GAME_RULES.MAX_PLAYERS;
 
-  const remove = (id: number) =>
-    setSeats((current) => current.filter((seat) => seat.id !== id));
+  const addButton = useRef<HTMLButtonElement>(null);
+  // The button tapped goes with its row, so focus moves to one that stays.
+  const remove = (id: number) => {
+    flushSync(() =>
+      setSeats((current) => current.filter((seat) => seat.id !== id)),
+    );
+    addButton.current?.focus();
+  };
+  const inputs = useRef(new Map<number, HTMLInputElement>());
+  const clearName = (id: number) => {
+    setSeats((current) =>
+      current.map((seat) => (seat.id === id ? { ...seat, name: "" } : seat)),
+    );
+    inputs.current.get(id)?.focus();
+  };
 
   const addSeat = () => {
     setSeats((current) => [...current, { id: nextId, name: "" }]);
@@ -103,7 +117,8 @@ export function PhoneGameSetup({
             {seats.length} of {GAME_RULES.MAX_PLAYERS} seats
           </span>
         </legend>
-        <ul className="mt-2.5 overflow-hidden rounded-2xl border-[1.5px] border-borderWarm bg-white">
+        {/* Names stay out of session replays until the game is saved. */}
+        <ul className="ph-mask mt-2.5 overflow-hidden rounded-2xl border-[1.5px] border-borderWarm bg-white">
           {seats.map((seat, index) => {
             const isHost = index === 0;
             return (
@@ -118,6 +133,10 @@ export function PhoneGameSetup({
                     color={ACCENT_COLORS[index % ACCENT_COLORS.length].value}
                   />
                   <input
+                    ref={(input) => {
+                      if (input) inputs.current.set(seat.id, input);
+                      else inputs.current.delete(seat.id);
+                    }}
                     aria-label={
                       isHost ? "Your name" : `Player ${index + 1} name`
                     }
@@ -145,7 +164,7 @@ export function PhoneGameSetup({
                     seats.length > 2 && (
                       <button
                         type="button"
-                        aria-label={`Remove ${seat.name.trim() || `player ${index + 1}`}`}
+                        aria-label={`Remove player ${index + 1}`}
                         onClick={() => remove(seat.id)}
                         className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-textMuted active:bg-well"
                       >
@@ -156,12 +175,15 @@ export function PhoneGameSetup({
                 </div>
                 {!isHost && looksLikeHost(seat.name, [hostName]) && (
                   <HostHint
-                    onRemove={() =>
-                      // The table keeps two seats, so the last guest is
-                      // cleared for another name instead of removed.
+                    // The table keeps two seats, so the last guest is
+                    // cleared for another name instead of removed.
+                    action={
                       seats.length > 2
-                        ? remove(seat.id)
-                        : setSeats([seats[0], { ...seat, name: "" }])
+                        ? "Remove this player"
+                        : "Enter someone else"
+                    }
+                    onRemove={() =>
+                      seats.length > 2 ? remove(seat.id) : clearName(seat.id)
                     }
                   />
                 )}
@@ -170,6 +192,7 @@ export function PhoneGameSetup({
           })}
           <li className="border-t border-borderSoft">
             <button
+              ref={addButton}
               type="button"
               disabled={isFull}
               onClick={addSeat}

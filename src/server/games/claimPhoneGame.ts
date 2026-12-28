@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { PostHog } from "posthog-node";
 import type { PrismaClient, User } from "@/generated/prisma/client";
 import { getGameCompletion } from "@/lib/gameLogic";
@@ -7,7 +8,7 @@ import { phoneGameSchema } from "@/lib/validation/submissions";
 import { captureServerEvent } from "@/server/telemetry";
 import { isUniqueConstraintError } from "@/server/users/provision";
 
-type Reason = "invalid_input" | "claimed_by_another";
+type Reason = "invalid_input" | "claimed_by_another" | "saved_differently";
 export type ClaimResult = Result<{ gameId: string }, Reason>;
 
 /** Who is claiming, already authenticated. */
@@ -23,11 +24,45 @@ const takenByAnother: Rejected<Reason> = {
   message: "This game is already saved to another account.",
 };
 
+const savedDifferently: Rejected<Reason> = {
+  ok: false,
+  reason: "saved_differently",
+  message:
+    "This game is already in your account, but the scores on this phone are different. Nothing was changed.",
+};
+
+/** No phone kept a game before this; an older time is a clock that was wrong. */
+const EARLIEST = Date.UTC(2020, 0, 1);
+
+/** A round's scores as text. Guests have other ids once they are saved. */
+function describeRound(
+  scores: {
+    isHost: boolean;
+    blitzPileRemaining?: number | null;
+    totalCardsPlayed?: number | null;
+    typedScore?: number | null;
+  }[],
+) {
+  return scores
+    .map((score) =>
+      [
+        score.isHost ? "host" : "guest",
+        score.blitzPileRemaining ?? "",
+        score.totalCardsPlayed ?? "",
+        score.typedScore ?? "",
+      ].join(":"),
+    )
+    .sort()
+    .join("|");
+}
+
 /**
  * Copies a game scored without an account into the host's history, as the
  * started pickup game it would have been. The browser picks the game's id, so
  * a retry after a lost response finds the first copy instead of making a
- * second. The winner is worked out here, never taken from the browser.
+ * second. It counts as that copy only if it holds every round sent; the phone
+ * deletes its own on success. The winner is worked out here, never taken from
+ * the browser.
  *
  * Nothing is emailed: the only player with an address is looking at the game.
  */
@@ -45,30 +80,75 @@ export async function claimPhoneGame(
     };
   }
   const game = parsed.data;
+  const phoneHost = game.players.find((player) => player.isHost)!;
 
   const existingClaim = async (): Promise<ClaimResult | null> => {
     const existing = await db.game.findUnique({
       where: { id: game.id },
-      select: { hostUserId: true },
+      select: {
+        hostUserId: true,
+        rounds: {
+          orderBy: { round: "asc" },
+          select: {
+            scores: {
+              select: {
+                userId: true,
+                blitzPileRemaining: true,
+                totalCardsPlayed: true,
+                typedScore: true,
+              },
+            },
+          },
+        },
+      },
     });
     if (!existing) return null;
-    return existing.hostUserId === host.id
-      ? { ok: true, gameId: game.id }
-      : takenByAnother;
+    if (existing.hostUserId !== host.id) return takenByAnother;
+    const saved = existing.rounds.map(({ scores }) =>
+      describeRound(
+        scores.map((score) => ({ ...score, isHost: score.userId === host.id })),
+      ),
+    );
+    const hasEveryRound = game.rounds.every(
+      ({ scores }, index) =>
+        saved[index] ===
+        describeRound(
+          scores.map((score) => ({
+            ...score,
+            isHost: score.guestId === phoneHost.id,
+          })),
+        ),
+    );
+    return hasEveryRound ? { ok: true, gameId: game.id } : savedDifferently;
   };
   const claimed = await existingClaim();
   if (claimed) return claimed;
 
-  const now = new Date();
-  const past = (date: Date) => (date > now ? now : date);
+  // Called in the order things happened, so no time comes before the last one.
+  const now = Date.now();
+  let latest = EARLIEST;
+  const inOrder = (date: Date) => {
+    latest = Math.min(now, Math.max(latest, date.getTime()));
+    return new Date(latest);
+  };
+  const startedAt = inOrder(game.startedAt);
 
-  // The host's seat becomes their account; everyone else stays a guest under
-  // the id the phone gave them, so exact ties between guests keep their order.
+  // The host's seat becomes their account; everyone else becomes a new guest.
+  // Ids are made here, since one from the browser could be another player's.
+  // Handing them out in the phone's id order keeps exact ties between guests.
+  const newIds = game.players.slice(1).map(() => randomUUID()).sort();
+  const guestIds = new Map(
+    game.players
+      .filter((player) => !player.isHost)
+      .map(({ id }) => id)
+      .sort((a, b) => a.localeCompare(b))
+      .map((id, index) => [id, newIds[index]]),
+  );
   const seatOf = (playerId: string | undefined) => {
     const player = game.players.find(({ id }) => id === playerId)!;
     return player.isHost
       ? { userId: host.id, guestId: null }
-      : { userId: null, guestId: player.id };
+      : { userId: null, guestId: guestIds.get(player.id)! };
   };
   const colors = assignColorsToPlayers(
     game.players.map((player) => ({
@@ -83,7 +163,7 @@ export async function claimPhoneGame(
   }));
   const rounds = game.rounds.map((round, index) => ({
     round: index + 1,
-    createdAt: past(round.savedAt),
+    createdAt: inOrder(round.savedAt),
     scores: round.scores.map((score) => ({
       ...seatOf(score.guestId),
       blitzPileRemaining: score.blitzPileRemaining ?? null,
@@ -91,6 +171,7 @@ export async function claimPhoneGame(
       typedScore: score.typedScore ?? null,
     })),
   }));
+  const lastRoundAt = new Date(latest);
   const { winnerId } = getGameCompletion({
     isFinished: false,
     winThreshold: game.winThreshold,
@@ -108,21 +189,23 @@ export async function claimPhoneGame(
       await tx.guestUser.createMany({
         data: game.players
           .filter((player) => !player.isHost)
-          .map(({ id, name }) => ({ id, name, createdById: host.id })),
+          .map(({ id, name }) => ({
+            id: guestIds.get(id)!,
+            name,
+            createdById: host.id,
+          })),
       });
       await tx.game.create({
         data: {
           id: game.id,
           kind: "PICKUP",
           hostUserId: host.id,
-          createdAt: past(game.startedAt),
-          startedAt: past(game.startedAt),
+          createdAt: startedAt,
+          startedAt,
           winThreshold: game.winThreshold,
           isFinished: winnerId !== null,
           winnerId,
-          endedAt: winnerId
-            ? past(game.endedAt ?? game.rounds.at(-1)?.savedAt ?? now)
-            : null,
+          endedAt: winnerId ? inOrder(game.endedAt ?? lastRoundAt) : null,
           players: { create: players },
           rounds: {
             create: rounds.map(({ scores, ...round }) => ({

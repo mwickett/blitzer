@@ -52,6 +52,8 @@ export interface PhoneGame {
   saveOffer: ReactNode;
   /** The finished game's pinned buttons, in place of rematch and share. */
   gameOverActions: ReactNode;
+  /** Why "Change players" didn't work; that button is on the entry screen. */
+  error?: string;
 }
 
 interface ScoringShellProps {
@@ -283,22 +285,35 @@ function ScoringSession({
         </p>
       )}
 
+      {draft && phoneGame?.error && (
+        <p
+          role="alert"
+          className="my-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800"
+        >
+          {phoneGame.error}
+        </p>
+      )}
+
       {hasConflict && draft && (
         <section
           className="my-3 space-y-3 rounded-lg border bg-white p-3"
           aria-label="Review score conflict"
         >
           <p className="text-sm">
-            Your draft is still here. Refresh to compare it with the saved
-            round.
+            {phoneGame
+              ? "Your draft is still here."
+              : "Your draft is still here. Refresh to compare it with the saved round."}
           </p>
-          <button
-            type="button"
-            onClick={() => router.refresh()}
-            className="underline"
-          >
-            Refresh current scores
-          </button>
+          {/* A phone game follows its storage; the server has nothing newer. */}
+          {!phoneGame && (
+            <button
+              type="button"
+              onClick={() => router.refresh()}
+              className="underline"
+            >
+              Refresh current scores
+            </button>
+          )}
           {canReconcile && (
             <>
               <div className="overflow-x-auto">

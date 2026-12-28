@@ -25,7 +25,7 @@ Every PostHog product event Blitzer sends, where it fires, and what it carries. 
 | `game_over_rematch` | "Play again" is tapped on the finished screen | `player_count` |
 | `game_over_back_to_games` | "Back to games" is tapped on the finished screen | none |
 | `home_same_table_again` | "Same table again" is tapped on Home, which seats the last finished game's players in a new game | `player_count` |
-| `similar_guest_name_warned` | On the pickup setup screen, signed in or out, a guest's name looks like the host's own, so the "Is this you?" hint shows (once per guest row) | none |
+| `similar_guest_name_warned` | On the pickup setup screen, signed in or out, a guest's name looks like the host's own, so the "Is this you?" hint shows. Counted once per guest row, when the host leaves the name field; a name corrected before that is not counted | none |
 | `game_result_shared` | "Share result" on a finished game shares or copies it (closing the share sheet is not counted) | `game_id`, `method` (`image` for the recap picture, `link`, `copy`) |
 | `game_over_guest_invite` | A guest invite is shared or copied from the finished screen (closing the share sheet is not counted) | `method` (`share`, `copy`), `guest_count` |
 | `year_in_blitz_shared` | "Share your year" or "Share the Circle's year" shares or saves the year's picture (closing the share sheet is not counted) | `scope` (`player`, `circle`), `year`, `method` (`image` through the share sheet, `download` where the device can't share files) |
@@ -34,7 +34,7 @@ Every PostHog product event Blitzer sends, where it fires, and what it carries. 
 
 ## Signed-out games (client)
 
-A visitor can score a whole game on `/games/new` without an account. It stays in the browser, so these are the only record of it until `signed_out_game_claimed`. The `scoring_*` events above fire too, with the id the game keeps once it is saved.
+A visitor can score a whole game on `/games/new` without an account. It stays in the browser, so these are the only record of it until `signed_out_game_claimed`. The `scoring_*` events above fire too, with the id the game keeps once it is saved. Session replays and autocapture skip the scoring screens of these games (`ph-no-capture`), because the names and scores are only on the phone; use the events below instead.
 
 | Event | Fires when | Properties |
 | --- | --- | --- |

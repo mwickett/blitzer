@@ -26,7 +26,7 @@ export async function getPickupHost(
   clerkUserId: string,
 ): Promise<PickupHost | null> {
   return prisma.user.findUnique({
-    where: { clerk_user_id: clerkUserId },
+    where: { clerk_user_id: clerkUserId, deactivatedAt: null },
     select: { username: true, accentColor: true },
   });
 }

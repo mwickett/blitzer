@@ -18,7 +18,8 @@ export function playerMarkLabels(names: readonly string[]): string[] {
   });
 
   for (const [initial, indexes] of groups) {
-    if (indexes.length < 2) continue;
+    // A blank name has no letter to tell apart; the caller picks its mark.
+    if (!initial || indexes.length < 2) continue;
     const taken = new Set<string>();
     let n = 1;
     for (const index of indexes) {

@@ -8,6 +8,10 @@ describe("looksLikeHost", () => {
     ["Zoé", ["zoe.r"]],
     ["Robin", ["blitzfan", "Robin"]],
     ["Robin Hale", ["blitzfan", null, "Robin Hale"]],
+    ["Bo", ["bo"]],
+    ["ดี", ["ดี"]],
+    ["明", ["明"]],
+    ["げんじ", ["げんじ".normalize("NFD")]],
   ])("matches %p against %p", (guest, host) => {
     expect(looksLikeHost(guest, host)).toBe(true);
   });
@@ -18,6 +22,11 @@ describe("looksLikeHost", () => {
     ["Samantha", ["sam"]],
     ["Ana", ["samk88"]],
     ["Sam", [null, undefined, ""]],
+    ["Ma", ["Mark"]],
+    ["Bo", ["Bob"]],
+    ["수지", ["수진"]],
+    ["रीमा", ["राम"]],
+    ["げんじ", ["けんじ"]],
   ])("leaves %p alone against %p", (guest, host) => {
     expect(looksLikeHost(guest, host)).toBe(false);
   });

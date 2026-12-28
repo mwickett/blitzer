@@ -34,12 +34,16 @@ export function MarketingCta({
     <Link
       href={href}
       className={cn(BASE, VARIANTS[variant])}
-      onClick={() =>
-        posthog?.capture("marketing_cta_clicked", {
-          section,
-          destination: href,
-        })
-      }
+      onClick={() => {
+        try {
+          posthog?.capture("marketing_cta_clicked", {
+            section,
+            destination: href,
+          });
+        } catch {
+          // Analytics must not stand between a visitor and the page.
+        }
+      }}
     >
       {children}
     </Link>

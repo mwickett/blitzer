@@ -1,6 +1,7 @@
 import transformGameData, { type ScoredGame } from "@/lib/gameLogic";
 import { ACCENT_COLORS, assignColorsToPlayers } from "@/lib/scoring/colors";
 import { playerMarkLabels } from "@/lib/scoring/playerMarks";
+import { MAX_PHONE_ROUNDS } from "@/lib/validation/limits";
 import type { PlayerWithScore, RoundData } from "@/components/scoring/types";
 import type { SaveRound } from "@/components/scoring/useScoringDraft";
 
@@ -47,20 +48,46 @@ let cachedText: string | null = null;
 let cached: PhoneGames = NONE;
 const listeners = new Set<() => void>();
 
-function isPhoneGames(value: unknown): value is PhoneGames {
-  const data = value as PhoneGames | null;
+const isPoints = (value: unknown) => value == null || typeof value === "number";
+
+/** Enough that the screens can draw it; the account save checks the rest. */
+function isPhoneGame(value: unknown): value is PhoneGame {
+  const game = value as PhoneGame | null;
   return (
-    data?.version === 1 &&
-    Array.isArray(data.games) &&
-    data.games.every(
-      (game) =>
-        typeof game?.id === "string" &&
-        typeof game.winThreshold === "number" &&
-        Array.isArray(game.players) &&
-        Array.isArray(game.rounds) &&
-        game.rounds.every((round) => Array.isArray(round?.scores)),
+    typeof game?.id === "string" &&
+    typeof game.winThreshold === "number" &&
+    Array.isArray(game.players) &&
+    game.players.length >= 2 &&
+    game.players.every(
+      (player) =>
+        typeof player?.id === "string" && typeof player.name === "string",
+    ) &&
+    Array.isArray(game.rounds) &&
+    game.rounds.every(
+      (round) =>
+        typeof round?.id === "string" &&
+        typeof round.revision === "number" &&
+        Array.isArray(round.scores) &&
+        round.scores.every(
+          (score) =>
+            typeof score?.guestId === "string" &&
+            isPoints(score.blitzPileRemaining) &&
+            isPoints(score.totalCardsPlayed) &&
+            isPoints(score.typedScore),
+        ),
     )
   );
+}
+
+/** Drops a game that can't be drawn, so it can't take the others with it. */
+function parsePhoneGames(text: string): PhoneGames {
+  const data = JSON.parse(text) as PhoneGames | null;
+  if (data?.version !== 1 || !Array.isArray(data.games)) return NONE;
+  return {
+    version: 1,
+    activeId: typeof data.activeId === "string" ? data.activeId : null,
+    games: data.games.filter(isPhoneGame),
+  };
 }
 
 /** The stored games. The same object until storage changes. */
@@ -75,8 +102,7 @@ export function readPhoneGames(): PhoneGames {
   cachedText = text;
   cached = NONE;
   try {
-    const parsed: unknown = text ? JSON.parse(text) : null;
-    if (isPhoneGames(parsed)) cached = parsed;
+    if (text) cached = parsePhoneGames(text);
   } catch {
     // Unreadable text is the same as no games.
   }
@@ -132,8 +158,16 @@ export function startPhoneGame(input: {
   return game;
 }
 
-export function removePhoneGame(id: string) {
+/**
+ * With `saved`, the copy that reached the account, the game goes only if it
+ * is still that copy: another tab may have added a round while it was sent.
+ *
+ * @throws {Error} with a message for the player, when storage refuses.
+ */
+export function removePhoneGame(id: string, saved?: PhoneGame) {
   const { games, activeId } = readPhoneGames();
+  const current = games.find((game) => game.id === id);
+  if (saved && JSON.stringify(current) !== JSON.stringify(saved)) return;
   write({
     version: 1,
     activeId: activeId === id ? null : activeId,
@@ -144,6 +178,41 @@ export function removePhoneGame(id: string) {
 /** Clears the table for another game; this one stays to be saved. */
 export function setAsidePhoneGame() {
   write({ ...readPhoneGames(), activeId: null });
+}
+
+const SAVE_REQUEST_KEY = "blitzer:save-phone-game";
+/** Long enough to sign up, short enough not to act for whoever is next. */
+const SAVE_REQUEST_MS = 30 * 60_000;
+
+/**
+ * Remembers, in this tab, which game "Save this game" was tapped on, so only
+ * that one is saved without asking after sign-up.
+ */
+export function requestPhoneGameSave(id: string) {
+  try {
+    window.sessionStorage.setItem(
+      SAVE_REQUEST_KEY,
+      JSON.stringify({ id, at: Date.now() }),
+    );
+  } catch {
+    // Without it, the player is asked about the game instead.
+  }
+}
+
+/** The game to save now, if one was asked for. It answers only once. */
+export function takePhoneGameSave(): PhoneGame | undefined {
+  try {
+    const text = window.sessionStorage.getItem(SAVE_REQUEST_KEY);
+    window.sessionStorage.removeItem(SAVE_REQUEST_KEY);
+    const request = JSON.parse(text ?? "null") as {
+      id: string;
+      at: number;
+    } | null;
+    if (!request || !(Date.now() - request.at < SAVE_REQUEST_MS)) return;
+    return readPhoneGames().games.find((game) => game.id === request.id);
+  } catch {
+    return undefined;
+  }
 }
 
 function scoredGame(game: PhoneGame): ScoredGame {
@@ -234,7 +303,14 @@ export const savePhoneRound: SaveRound = async (
       candidate.id === saved.id ? saved : candidate,
     );
   } else {
-    if (game.endedAt || roundNumber !== game.rounds.length + 1)
+    if (game.endedAt)
+      return refused("game_finished", "This game finished in another tab.");
+    if (game.rounds.length >= MAX_PHONE_ROUNDS)
+      return refused(
+        "too_many_rounds",
+        `A game on this phone holds ${MAX_PHONE_ROUNDS} rounds. Save it to an account to keep going.`,
+      );
+    if (roundNumber !== game.rounds.length + 1)
       return refused(
         "round_conflict",
         `Round ${roundNumber} was already recorded in another tab.`,

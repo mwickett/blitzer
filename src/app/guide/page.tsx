@@ -75,7 +75,7 @@ const FAQ = [
   },
   {
     q: "Can I share the result with people who do not use Blitzer?",
-    a: "Yes. Every finished game has a page anyone can open with the link. No account needed.",
+    a: "Yes. Every finished game saved to an account has a page anyone can open with the link. They do not need an account to see it.",
   },
   {
     q: "Is this made by Dutch Blitz?",

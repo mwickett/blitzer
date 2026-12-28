@@ -114,7 +114,10 @@ test("a finished phone game keeps its winner, worked out on the server", async (
   assert.equal((await claimPhoneGame(db, caller, input)).ok, true);
   const game = await load(input.id);
   assert.equal(game.isFinished, true);
-  assert.equal(game.winnerId, input.players[1].id);
+  assert.equal(
+    game.winnerId,
+    game.players.find((player) => player.guestId)!.guestId,
+  );
   assert.equal(game.endedAt?.toISOString(), input.endedAt);
 });
 
@@ -170,4 +173,87 @@ test("times in the future are held to now", async () => {
   const input = { ...phoneGame([[20, 15]]), startedAt: "2099-01-01T00:00:00.000Z" };
   assert.equal((await claimPhoneGame(db, caller, input)).ok, true);
   assert.ok((await load(input.id)).createdAt <= new Date());
+});
+
+test("a retry that carries other scores is refused, and an older copy is not", async () => {
+  const caller = await claimant();
+  const input = phoneGame([[20, 15]]);
+  await claimPhoneGame(db, caller, input);
+
+  const longer = { ...input, rounds: [...input.rounds, ...input.rounds] };
+  const corrected = structuredClone(input);
+  corrected.rounds[0].scores[0].totalCardsPlayed = 21;
+  for (const changed of [longer, corrected]) {
+    const result = await claimPhoneGame(db, caller, changed);
+    assert.equal(!result.ok && result.reason, "saved_differently");
+  }
+  assert.equal((await load(input.id)).rounds.length, 1);
+
+  // The account's copy has moved on; everything on the phone is in it.
+  const later = phoneGame([[20, 15], [10, 12]]);
+  await claimPhoneGame(db, caller, later);
+  const older = { ...later, rounds: later.rounds.slice(0, 1) };
+  assert.equal((await claimPhoneGame(db, caller, older)).ok, true);
+});
+
+test("player ids from the browser never reach the database", async () => {
+  const caller = await claimant();
+  const other = await claimant();
+  const taken = await db.guestUser.create({
+    data: { name: "Someone", createdById: other.host.id },
+  });
+  for (const id of [randomUUID(), taken.id]) {
+    // A guest carrying an id that is already a user's, then a guest's.
+    if (id !== taken.id)
+      await db.user.create({
+        data: { id, email: `${id}@example.test`, clerk_user_id: id, username: id },
+      });
+    const input = phoneGame([[20, 15]]);
+    const guestId = input.players[1].id;
+    const colliding = JSON.parse(JSON.stringify(input).replaceAll(guestId, id));
+    assert.equal((await claimPhoneGame(db, caller, colliding)).ok, true);
+    const seats = (await load(input.id)).players.map((player) => player.guestId);
+    assert.ok(!seats.includes(id));
+  }
+});
+
+test("guests tied on everything keep the phone's winner", async () => {
+  const caller = await claimant();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const input = phoneGame([[4, 0]], 25);
+    const guests = ["Bo", "Cy", "Di"].map((name) => ({
+      id: randomUUID(),
+      name,
+      isHost: false,
+    }));
+    const host = input.players[0];
+    input.players = [host, ...guests];
+    input.rounds[0].scores = [
+      { guestId: host.id, totalCardsPlayed: 4, blitzPileRemaining: 0, typedScore: null },
+      ...guests.map(({ id }) => ({ guestId: id, totalCardsPlayed: 32, blitzPileRemaining: 1, typedScore: null })),
+    ];
+    await claimPhoneGame(db, caller, input);
+    const game = await load(input.id);
+    const winner = game.players.find((player) => player.guestId === game.winnerId);
+    const first = [...guests].sort((a, b) => a.id.localeCompare(b.id))[0];
+    assert.equal(winner?.guestUser?.name, first.name);
+  }
+});
+
+test("times from a wrong clock are put in order, not refused", async () => {
+  const caller = await claimant();
+  const input = phoneGame([[10, 40], [10, 40]]);
+  input.startedAt = "0000-01-01T00:00:00.000Z";
+  input.rounds[1].savedAt = "2026-12-27T18:00:00.000Z";
+  input.endedAt = "2026-12-27T17:00:00.000Z";
+  assert.equal((await claimPhoneGame(db, caller, input)).ok, true);
+  const game = await load(input.id);
+  assert.equal(game.startedAt?.getUTCFullYear(), 2020);
+  const [first, second] = game.rounds.map((round) => round.createdAt.getTime());
+  assert.ok(first <= second && second <= game.endedAt!.getTime());
+
+  const named = phoneGame([[20, 15]]);
+  named.players[1].name = "B\0o";
+  const result = await claimPhoneGame(db, caller, named);
+  assert.equal(!result.ok && result.reason, "invalid_input");
 });

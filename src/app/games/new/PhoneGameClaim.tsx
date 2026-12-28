@@ -5,94 +5,124 @@ import {
   useEffect,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactNode,
 } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { savePhoneGameToAccount } from "@/server/mutations/phoneGames";
-import { removePhoneGame, type PhoneGame } from "@/lib/phoneGames";
+import {
+  readPhoneGames,
+  removePhoneGame,
+  takePhoneGameSave,
+  type PhoneGame,
+} from "@/lib/phoneGames";
 import { usePhoneGames } from "./usePhoneGames";
 
-const noSubscription = () => () => {};
-
-function describe(games: PhoneGame[]) {
-  if (games.length > 1) return `${games.length} games`;
-  const names = games[0].players
+/** Names the host too: on a shared phone, that says whose game it is. */
+function describe(game: PhoneGame) {
+  const host = game.players.find((player) => player.isHost)?.name;
+  const guests = game.players
     .filter((player) => !player.isHost)
     .map((player) => player.name);
   const others =
-    names.length > 2
-      ? `${names[0]} and ${names.length - 1} others`
-      : names.join(" and ");
-  return `your game with ${others}`;
+    guests.length > 2
+      ? `${guests[0]} and ${guests.length - 1} others`
+      : guests.join(" and ");
+  return `${host}’s game with ${others}`;
+}
+
+function countRounds({ rounds }: PhoneGame) {
+  if (rounds.length === 0) return "No rounds yet";
+  return rounds.length === 1 ? "1 round" : `${rounds.length} rounds`;
+}
+
+interface Problem {
+  message: string;
+  /** The account's answer won't change, so there is no point trying again. */
+  final: boolean;
+  /** The account already holds another version of this game. */
+  hasSavedVersion?: boolean;
 }
 
 /**
  * For a signed-in player whose phone still holds games scored signed out.
- * Coming back from "Save this game" they are saved without another question.
- * Otherwise it asks first, since someone else may have signed in here.
+ * The one "Save this game" was tapped on is saved without another question.
+ * Any other is asked about, since someone else may have scored it here.
  */
-export function PhoneGameClaim({
-  saveNow,
-  children,
-}: {
-  saveNow: boolean;
-  children: ReactNode;
-}) {
+export function PhoneGameClaim({ children }: { children: ReactNode }) {
   const router = useRouter();
   const { games } = usePhoneGames();
-  const hydrated = useSyncExternalStore(
-    noSubscription,
-    () => true,
-    () => false,
-  );
-  const [status, setStatus] = useState<"idle" | "saving" | "saved">("idle");
-  const [error, setError] = useState("");
+  const [savingId, setSavingId] = useState<string | null>(null);
+  /** Shows only "Saving your game…", through to the game's own page. */
+  const [leaving, setLeaving] = useState(false);
+  const [saved, setSaved] = useState<{ id: string; title: string }[]>([]);
+  const [problems, setProblems] = useState<Record<string, Problem>>({});
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [later, setLater] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const running = useRef(false);
+  const mounted = useRef(false);
 
-  const save = useCallback(async () => {
-    if (running.current || games.length === 0) return;
-    running.current = true;
-    setStatus("saving");
-    setError("");
-    const savedIds: string[] = [];
-    try {
-      let refusal = "";
-      let opened = "";
-      // Oldest first, so the one just played is the page that opens.
-      for (const game of games) {
+  const report = (id: string, problem: Problem) =>
+    setProblems((current) => ({ ...current, [id]: problem }));
+
+  const save = useCallback(
+    async (game: PhoneGame, wasAskedFor = false) => {
+      if (running.current) return;
+      running.current = true;
+      setSavingId(game.id);
+      setLeaving(wasAskedFor);
+      setConfirmingId(null);
+      try {
         const result = await savePhoneGameToAccount(game);
-        if (result.ok) {
-          opened = result.gameId;
-          savedIds.push(game.id);
-        } else refusal = result.message;
+        if (!result.ok) {
+          report(game.id, {
+            message: result.message,
+            final: true,
+            hasSavedVersion: result.reason === "saved_differently",
+          });
+          setLeaving(false);
+          return;
+        }
+        const isLast = readPhoneGames().games.every(({ id }) => id === game.id);
+        // Someone who has gone to another page meanwhile stays there.
+        if ((wasAskedFor || isLast) && mounted.current) {
+          setLeaving(true);
+          router.replace(`/games/${result.gameId}`);
+        } else {
+          setSaved((current) => [
+            ...current,
+            { id: result.gameId, title: describe(game) },
+          ]);
+        }
+        try {
+          removePhoneGame(game.id, game);
+        } catch {
+          // It is in the account; saving the leftover again finds that copy.
+        }
+      } catch {
+        report(game.id, {
+          message: "Couldn’t save just now. This game is still on this phone.",
+          final: false,
+        });
+        setLeaving(false);
+      } finally {
+        running.current = false;
+        setSavingId(null);
       }
-      setError(refusal);
-      setStatus(refusal ? "idle" : "saved");
-      if (!refusal) router.replace(`/games/${opened}`);
-    } catch {
-      setError("Couldn't save just now. Your game is still on this phone.");
-      setStatus("idle");
-    } finally {
-      // Last, so this screen doesn't lose its games while it is saving them.
-      for (const id of savedIds) removePhoneGame(id);
-      running.current = false;
-    }
-  }, [games, router]);
+    },
+    [router],
+  );
 
-  const started = useRef(false);
   useEffect(() => {
-    if (!saveNow || !hydrated || started.current || games.length === 0) return;
-    started.current = true;
-    void save();
-  }, [saveNow, hydrated, games.length, save]);
+    mounted.current = true;
+    const askedFor = takePhoneGameSave();
+    if (askedFor) queueMicrotask(() => void save(askedFor, true));
+    return () => {
+      mounted.current = false;
+    };
+  }, [save]);
 
-  const waiting =
-    status !== "idle" ||
-    (saveNow && (!hydrated || (games.length > 0 && !error)));
-  if (waiting) {
+  if (leaving) {
     return (
       <p
         role="status"
@@ -108,48 +138,107 @@ export function PhoneGameClaim({
     <div className="view-enter mx-auto w-full max-w-md px-4 py-10">
       <h1 className="font-display text-[28px] font-bold leading-[1.1] tracking-[-0.02em] text-brandAccent">
         {games.length === 1
-          ? "There's a game on this phone"
+          ? "There’s a game on this phone"
           : "There are games on this phone"}
       </h1>
       <p className="mt-3 text-base leading-snug text-textBody">
-        Save {describe(games)} to your account? The host&rsquo;s scores become
-        yours.
+        Save {games.length === 1 ? "it" : "the ones you hosted"} to your
+        account? The host&rsquo;s scores become yours.
       </p>
-      {error && (
-        <p role="alert" className="mt-3 text-sm text-loss">
-          {error}
+      {saved.map((game) => (
+        <p key={game.id} role="status" className="ph-mask mt-3 text-sm text-textBody">
+          Saved {game.title}.{" "}
+          <Link
+            href={`/games/${game.id}`}
+            className="font-semibold text-brandAccent underline underline-offset-4"
+          >
+            Open it
+          </Link>
         </p>
-      )}
-      <div className="mt-6 grid gap-2">
-        <button
-          type="button"
-          onClick={save}
-          className="ink-key flex min-h-14 items-center justify-center rounded-[14px] px-4 text-[17px] font-bold"
-        >
-          {error ? "Try again" : "Save to my account"}
-        </button>
-        <button
-          type="button"
-          onClick={() => setLater(true)}
-          className="paper-key flex min-h-14 items-center justify-center rounded-[14px] px-4 text-[17px] font-bold"
-        >
-          Not now
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (!confirmDelete) return setConfirmDelete(true);
-            for (const game of games) removePhoneGame(game.id);
-          }}
-          className="min-h-11 text-sm font-semibold text-textMuted underline underline-offset-4"
-        >
-          {confirmDelete
-            ? "Tap again to delete for good"
-            : games.length === 1
-              ? "Delete it from this phone"
-              : "Delete them from this phone"}
-        </button>
-      </div>
+      ))}
+      {/* Newest first: the one just played is the likeliest to be wanted. */}
+      <ul className="mt-6 overflow-hidden rounded-2xl border-[1.5px] border-borderWarm bg-white">
+        {[...games].reverse().map((game) => {
+          const problem = problems[game.id];
+          return (
+            <li
+              key={game.id}
+              className="border-t border-borderSoft p-4 first:border-t-0"
+            >
+              <p
+                id={`phone-game-${game.id}`}
+                className="ph-mask text-base font-bold leading-tight text-brandAccent [overflow-wrap:anywhere]"
+              >
+                {describe(game)}
+              </p>
+              <p className="mt-0.5 text-sm text-textMuted">
+                {countRounds(game)}
+              </p>
+              {problem && (
+                <p role="alert" className="mt-2 text-sm text-loss">
+                  {problem.message}
+                </p>
+              )}
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
+                {!problem?.final && (
+                  <button
+                    type="button"
+                    disabled={savingId !== null}
+                    aria-describedby={`phone-game-${game.id}`}
+                    onClick={() => save(game)}
+                    className="ink-key flex min-h-11 flex-1 items-center justify-center rounded-xl px-4 text-[15px] font-bold"
+                  >
+                    {savingId === game.id
+                      ? "Saving…"
+                      : problem
+                        ? "Try again"
+                        : "Save to my account"}
+                  </button>
+                )}
+                {problem?.hasSavedVersion && (
+                  <Link
+                    href={`/games/${game.id}`}
+                    className="flex min-h-11 items-center text-sm font-semibold text-brandAccent underline underline-offset-4"
+                  >
+                    Open the saved one
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  disabled={savingId !== null}
+                  aria-describedby={`phone-game-${game.id}`}
+                  onClick={() => {
+                    if (confirmingId !== game.id)
+                      return setConfirmingId(game.id);
+                    try {
+                      removePhoneGame(game.id);
+                    } catch {
+                      report(game.id, {
+                        message: "This browser wouldn’t delete the game.",
+                        final: !!problem?.final,
+                      });
+                    }
+                    setConfirmingId(null);
+                  }}
+                  className="min-h-11 text-sm font-semibold text-textMuted underline underline-offset-4"
+                >
+                  {confirmingId === game.id
+                    ? "Tap again to delete for good"
+                    : "Delete"}
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <button
+        type="button"
+        disabled={savingId !== null}
+        onClick={() => setLater(true)}
+        className="paper-key mt-4 flex min-h-14 w-full items-center justify-center rounded-[14px] px-4 text-[17px] font-bold"
+      >
+        Not now
+      </button>
     </div>
   );
 }

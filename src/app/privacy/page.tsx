@@ -8,7 +8,7 @@ export const metadata = pageMetadata({
 });
 
 // Hard-coded on purpose: bump it whenever the policy text changes.
-const EFFECTIVE_DATE = "October 30, 2026";
+const EFFECTIVE_DATE = "December 28, 2026";
 
 export default function PrivacyPage() {
   return (

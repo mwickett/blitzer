@@ -7,13 +7,23 @@ import {
 } from "./gameRules";
 import { scoreValidationSchema } from "./schema";
 import { DECK_IDS } from "@/lib/scoring/decks";
-import { GAME_NOTE_MAX_LENGTH, GAME_TAG_MAX_LENGTH } from "./limits";
+import {
+  GAME_NOTE_MAX_LENGTH,
+  GAME_TAG_MAX_LENGTH,
+  MAX_PHONE_ROUNDS,
+} from "./limits";
 
 export { GAME_NOTE_MAX_LENGTH, GAME_TAG_MAX_LENGTH };
 
 export const winThresholdSchema = z.number().int().min(25).max(200).default(75);
 export const deckSchema = z.enum(DECK_IDS);
-export const guestNameSchema = z.string().trim().min(1).max(50);
+export const guestNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(50)
+  // PostgreSQL can't store a NUL character.
+  .refine((name) => !name.includes("\0"));
 export const pickupGameSchema = z.object({
   winThreshold: winThresholdSchema,
   guestNames: z
@@ -151,12 +161,10 @@ export const scoreWriteSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-// A few seconds of clock drift is normal; a phone set to next year is not, so
-// times are read here and held to the present where they are stored.
+// A phone's clock can be wrong or move back mid-game. That is no reason to
+// refuse a real game, so times are only read here; `claimPhoneGame` puts them
+// in order and holds them to the present.
 const phoneTimeSchema = z.iso.datetime().transform((value) => new Date(value));
-
-/** Far beyond a real game (a round is worth points to someone), but bounded. */
-export const MAX_PHONE_ROUNDS = 100;
 
 /**
  * A game scored in the browser before its host had an account. Every player,

@@ -51,19 +51,25 @@ export function GameKindToggle({
 }
 
 /** Under a guest whose name looks like the host's own. Never blocks. */
-export function HostHint({ onRemove }: { onRemove: () => void }) {
+export function HostHint({
+  action = "Remove this guest",
+  onRemove,
+}: {
+  action?: string;
+  onRemove: () => void;
+}) {
   return (
     <p
       role="status"
-      className="px-1 pb-1.5 text-[13px] leading-snug text-textBody"
+      className="px-1 text-[13px] leading-snug text-textBody"
     >
       Is this you? You&rsquo;re already in the game.{" "}
       <button
         type="button"
         onClick={onRemove}
-        className="font-semibold text-brandAccent underline underline-offset-4"
+        className="min-h-11 font-semibold text-brandAccent underline underline-offset-4"
       >
-        Remove this guest
+        {action}
       </button>
     </p>
   );

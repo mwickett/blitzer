@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
+import { flushSync } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useUser } from "@clerk/nextjs";
@@ -61,10 +62,16 @@ export function PickupGameSetup({
   // The host takes one of the seats.
   const seatsLeft = MAX_PICKUP_PLAYERS - 1 - guests.length;
 
-  const removeGuest = (id: string) =>
-    setGuests((currentGuests) =>
-      currentGuests.filter((item) => item.id !== id),
+  const addButton = useRef<HTMLButtonElement>(null);
+  // The button tapped goes with its row, so focus moves to one that stays.
+  const removeGuest = (id: string) => {
+    flushSync(() =>
+      setGuests((currentGuests) =>
+        currentGuests.filter((item) => item.id !== id),
+      ),
     );
+    addButton.current?.focus();
+  };
 
   // Counted once per row, when the host has finished typing the name.
   const countWarning = (guest: GuestDraft) => {
@@ -188,6 +195,7 @@ export function PickupGameSetup({
           ))}
           <li className="border-t border-borderSoft">
             <button
+              ref={addButton}
               type="button"
               disabled={seatsLeft <= 0}
               onClick={() =>

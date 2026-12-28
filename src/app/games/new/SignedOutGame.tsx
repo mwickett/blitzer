@@ -1,23 +1,26 @@
 "use client";
 
-import { useState } from "react";
-import { SignUpButton } from "@clerk/nextjs";
+import { useEffect, useState } from "react";
+import { SignUpButton, useAuth } from "@clerk/nextjs";
 import { usePostHog } from "posthog-js/react";
 import { ScoringShell } from "@/components/scoring/ScoringShell";
+import type { EntryMode } from "@/components/scoring/types";
 import type { SaveRound } from "@/components/scoring/useScoringDraft";
 import {
   phoneGameView,
   removePhoneGame,
+  requestPhoneGameSave,
   savePhoneRound,
   setAsidePhoneGame,
   startPhoneGame,
+  takePhoneGameSave,
   type PhoneGame,
 } from "@/lib/phoneGames";
 import { PhoneGameSetup, type PhoneTable } from "./PhoneGameSetup";
 import { usePhoneGames } from "./usePhoneGames";
 
-/** Where signing up from a phone game comes back to; the page saves it. */
-const SAVE_URL = "/games/new?save=1";
+/** Where signing up from a phone game comes back to; PhoneGameClaim saves it. */
+const SAVE_URL = "/games/new";
 
 function useTrack() {
   const posthog = usePostHog();
@@ -37,6 +40,25 @@ export function SignedOutGame() {
   const [table, setTable] = useState<PhoneTable | undefined>();
   const active = games.find((game) => game.id === activeId);
 
+  // Back here still signed out means the sign-up was left. Forget the save it
+  // was for, or it would go to whoever signs in next.
+  const { isLoaded, isSignedIn } = useAuth();
+  useEffect(() => {
+    if (!isLoaded || isSignedIn) return;
+    takePhoneGameSave();
+    const forget = () => takePhoneGameSave();
+    window.addEventListener("pageshow", forget);
+    return () => window.removeEventListener("pageshow", forget);
+  }, [isLoaded, isSignedIn]);
+
+  // A table keeps entering rounds the way it entered the last one.
+  const lastRound = (active?.rounds.length ? [active] : games)
+    .flatMap((game) => game.rounds)
+    .at(-1);
+  const entryMode = lastRound?.scores.some((score) => score.typedScore != null)
+    ? "total"
+    : "cards";
+
   const start = (next: PhoneTable) => {
     startPhoneGame(next);
     track("signed_out_game_started", {
@@ -48,7 +70,9 @@ export function SignedOutGame() {
   if (active) {
     return (
       <PhoneGamePlay
+        key={active.id}
         game={active}
+        entryMode={entryMode}
         onLeave={(leave) => {
           setTable(tableOf(active));
           leave();
@@ -66,7 +90,7 @@ export function SignedOutGame() {
             : `Your last ${games.length} games are still on this phone. `}
           <SaveButton
             placement="setup"
-            game={games[games.length - 1]}
+            games={games}
             className="font-semibold text-brandAccent underline underline-offset-4"
           >
             {games.length === 1 ? "Save it" : "Save them"}
@@ -86,12 +110,13 @@ function tableOf(game: PhoneGame): PhoneTable {
 
 function SaveButton({
   placement,
-  game,
+  games,
   className,
   children,
 }: {
   placement: "between_rounds" | "game_over" | "setup";
-  game: PhoneGame;
+  /** One game is saved on return; with several, the player picks there. */
+  games: PhoneGame[];
   className: string;
   children: React.ReactNode;
 }) {
@@ -101,12 +126,13 @@ function SaveButton({
       <button
         type="button"
         className={className}
-        onClick={() =>
+        onClick={() => {
+          if (games.length === 1) requestPhoneGameSave(games[0].id);
           track("signed_out_save_tapped", {
             placement,
-            round_count: game.rounds.length,
-          })
-        }
+            round_count: games[games.length - 1].rounds.length,
+          });
+        }}
       >
         {children}
       </button>
@@ -116,16 +142,27 @@ function SaveButton({
 
 function PhoneGamePlay({
   game,
+  entryMode,
   onLeave,
   onPlayAgain,
 }: {
   game: PhoneGame;
+  entryMode: EntryMode;
   /** Back to the setup with this table filled in, once `leave` has run. */
   onLeave: (leave: () => void) => void;
   onPlayAgain: () => void;
 }) {
   const track = useTrack();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [error, setError] = useState("");
+  const attempt = (action: () => void) => {
+    setError("");
+    try {
+      action();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "That didn't work.");
+    }
+  };
   const { players, winnerId } = phoneGameView(game);
 
   const saveRound: SaveRound = async (gameId, submission) => {
@@ -164,12 +201,19 @@ function PhoneGamePlay({
 
   const extras = (
     <div className="px-4 pt-6 text-center text-sm text-textMuted">
+      {error && (
+        <p role="alert" className="mb-2 text-loss">
+          {error}
+        </p>
+      )}
       {confirmDelete ? (
         <p>
           Delete this game for good?{" "}
           <button
             type="button"
-            onClick={() => onLeave(() => removePhoneGame(game.id))}
+            onClick={() =>
+              attempt(() => onLeave(() => removePhoneGame(game.id)))
+            }
             className="min-h-11 px-2 font-semibold text-loss underline underline-offset-4"
           >
             Delete
@@ -187,7 +231,7 @@ function PhoneGamePlay({
           {winnerId && (
             <button
               type="button"
-              onClick={() => onLeave(setAsidePhoneGame)}
+              onClick={() => attempt(() => onLeave(setAsidePhoneGame))}
               className="min-h-11 px-3 font-semibold underline underline-offset-4"
             >
               New game, different players
@@ -206,7 +250,9 @@ function PhoneGamePlay({
   );
 
   return (
-    <section className="mx-auto w-full max-w-3xl pt-4 pb-6">
+    // Names and scores are on every part of this, labels included, so analytics
+    // records none of it: the game is only on the phone until it is saved.
+    <section className="ph-no-capture mx-auto w-full max-w-3xl pt-4 pb-6">
       <ScoringShell
         gameId={game.id}
         currentRoundNumber={game.rounds.length + 1}
@@ -216,6 +262,7 @@ function PhoneGamePlay({
         winnerId={winnerId}
         endedAt={game.endedAt}
         rounds={game.rounds}
+        entryMode={entryMode}
         extras={extras}
         spotlight={
           <SaveCard title="Keep this one">
@@ -224,14 +271,16 @@ function PhoneGamePlay({
         }
         phoneGame={{
           saveRound,
-          onChangePlayers: () => onLeave(() => removePhoneGame(game.id)),
+          error,
+          onChangePlayers: () =>
+            attempt(() => onLeave(() => removePhoneGame(game.id))),
           saveOffer: (
             <SaveCard title="This game is only on this phone">
               Make a free account to keep it. You&rsquo;ll carry on from round{" "}
               {game.rounds.length + 1}.
               <SaveButton
                 placement="between_rounds"
-                game={game}
+                games={[game]}
                 className="paper-key mt-3 flex min-h-11 w-full items-center justify-center rounded-xl px-4 text-[15px] font-bold"
               >
                 Save this game
@@ -242,14 +291,14 @@ function PhoneGamePlay({
             <>
               <SaveButton
                 placement="game_over"
-                game={game}
+                games={[game]}
                 className="ink-key flex min-h-14 min-w-0 flex-1 items-center justify-center rounded-[14px] px-4 text-[17px] font-bold"
               >
                 Save this game
               </SaveButton>
               <button
                 type="button"
-                onClick={onPlayAgain}
+                onClick={() => attempt(onPlayAgain)}
                 className="paper-key flex min-h-14 shrink-0 items-center justify-center rounded-[14px] px-4 text-[15px] font-bold"
               >
                 Play again

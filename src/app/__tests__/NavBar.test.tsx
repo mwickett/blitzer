@@ -6,6 +6,9 @@ declare global {
   function __setClerkAuthState(state: "signed-in" | "signed-out"): void;
 }
 
+let mockPath = "/";
+jest.mock("next/navigation", () => ({ usePathname: () => mockPath }));
+
 // NavBar reads the llm-features flag; posthog is not wired up in jsdom.
 jest.mock("@/hooks/useFeatureFlag", () => ({
   useLlmFeaturesFlag: () => false,
@@ -43,5 +46,16 @@ describe("NavBar", () => {
     const hrefs = renderedHrefs();
     expect(hrefs).toContain("/dashboard");
     expect(hrefs).toContain("/games");
+  });
+
+  it("leaves the public footer off the new game screen, which pins its own action", () => {
+    global.__setClerkAuthState("signed-out");
+    mockPath = "/games/new";
+    const { rerender } = render(<NavBar footer={<p>Footer</p>}>x</NavBar>);
+    expect(screen.queryByText("Footer")).toBeNull();
+    mockPath = "/games/abc";
+    rerender(<NavBar footer={<p>Footer</p>}>x</NavBar>);
+    expect(screen.getByText("Footer")).toBeInTheDocument();
+    mockPath = "/";
   });
 });

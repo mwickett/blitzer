@@ -1,6 +1,12 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { readPhoneGames, startPhoneGame } from "@/lib/phoneGames";
+import {
+  readPhoneGames,
+  requestPhoneGameSave,
+  savePhoneRound,
+  setAsidePhoneGame,
+  startPhoneGame,
+} from "@/lib/phoneGames";
 import { PhoneGameClaim } from "../new/PhoneGameClaim";
 import { SignedOutGame } from "../new/SignedOutGame";
 
@@ -14,6 +20,7 @@ jest.mock("posthog-js/react", () => ({
   usePostHog: () => ({ capture: mockCapture }),
 }));
 jest.mock("@clerk/nextjs", () => ({
+  useAuth: () => ({ isLoaded: true, isSignedIn: false }),
   SignInButton: ({ children }: { children: React.ReactNode }) => children,
   SignUpButton: ({
     children,
@@ -41,6 +48,7 @@ jest.mock("@/components/scoring/GraphCarousel", () => ({
 beforeEach(() => {
   jest.clearAllMocks();
   window.localStorage.clear();
+  window.sessionStorage.clear();
   window.scrollTo = jest.fn();
 });
 
@@ -74,7 +82,7 @@ describe("SignedOutGame", () => {
 
     await enterRound(user, { Ana: ["0", "30"], Bo: ["5", "20"] });
     expect(await screen.findByText(/only on this phone/)).toBeInTheDocument();
-    expect(screen.getByTestId("sign-up:/games/new?save=1")).toBeInTheDocument();
+    expect(screen.getByTestId("sign-up:/games/new")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Enter round 2" }));
     await enterRound(user, { Ana: ["0", "30"], Bo: ["5", "20"] });
@@ -126,63 +134,188 @@ describe("SignedOutGame", () => {
       screen.getByRole("button", { name: "Start game · 2 players" }),
     ).toBeEnabled();
   });
+
+  const finishedGame = async () => {
+    const game = startPhoneGame({ winThreshold: 25, names: ["Ana", "Bo"] });
+    await savePhoneRound(game.id, {
+      roundNumber: 1,
+      scores: game.players.map((player, index) => ({
+        guestId: player.id,
+        typedScore: index ? 5 : 30,
+      })),
+    });
+    return game;
+  };
+
+  it("starts the next game clean, entering rounds the way the last one did", async () => {
+    await finishedGame();
+    const user = userEvent.setup();
+    render(<SignedOutGame />);
+    await user.click(screen.getByRole("button", { name: "Delete this game" }));
+    await user.click(screen.getByRole("button", { name: "Play again" }));
+    await user.click(screen.getByLabelText("Ana Round score"));
+    await user.keyboard("10");
+    await user.click(screen.getByLabelText("Bo Round score"));
+    await user.keyboard("5");
+    await user.click(screen.getByRole("button", { name: /Save round/ }));
+    expect(
+      await screen.findByRole("button", { name: "Delete this game" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Delete this game for good/)).toBeNull();
+  });
+
+  it("says so when the browser refuses a change", async () => {
+    await finishedGame();
+    const user = userEvent.setup();
+    render(<SignedOutGame />);
+    const setItem = jest
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
+    await user.click(screen.getByRole("button", { name: "Play again" }));
+    setItem.mockRestore();
+    expect(screen.getByRole("alert")).toHaveTextContent("won't let Blitzer");
+  });
+
+  it("asks for the tapped game to be saved, and forgets if the visitor comes back", async () => {
+    const game = await finishedGame();
+    const user = userEvent.setup();
+    const view = render(<SignedOutGame />);
+    await user.click(screen.getByRole("button", { name: "Save this game" }));
+    const request = () =>
+      window.sessionStorage.getItem("blitzer:save-phone-game");
+    expect(request()).toContain(game.id);
+    view.unmount();
+    render(<SignedOutGame />);
+    expect(request()).toBeNull();
+  });
+
+  it("moves focus on when a lookalike is removed or cleared", async () => {
+    const user = userEvent.setup();
+    render(<SignedOutGame />);
+    await user.type(screen.getByLabelText("Your name"), "Ana");
+    await user.click(screen.getByRole("button", { name: "Add player" }));
+    await user.type(screen.getByLabelText("Player 2 name"), "Ana");
+    await user.click(screen.getByRole("button", { name: "Remove this player" }));
+    expect(screen.getByRole("button", { name: "Add player" })).toHaveFocus();
+    await user.type(screen.getByLabelText("Player 2 name"), "Ana");
+    await user.click(screen.getByRole("button", { name: "Enter someone else" }));
+    expect(screen.getByLabelText("Player 2 name")).toHaveFocus();
+    expect(screen.getByLabelText("Player 2 name")).toHaveValue("");
+  });
 });
 
 describe("PhoneGameClaim", () => {
-  const claim = (saveNow: boolean) =>
+  const claim = () =>
     render(
-      <PhoneGameClaim saveNow={saveNow}>
+      <PhoneGameClaim>
         <p>Setup</p>
       </PhoneGameClaim>,
     );
+  const start = (host: string, guest = "Bo") => {
+    const game = startPhoneGame({ winThreshold: 75, names: [host, guest] });
+    setAsidePhoneGame();
+    return game;
+  };
+  const rowOf = (text: RegExp) =>
+    within(screen.getByText(text).closest("li")!);
+  const saves = () =>
+    mockSave.mockImplementation(async (game) => ({ ok: true, gameId: game.id }));
 
   it("stays out of the way when the phone holds no games", async () => {
-    claim(true);
+    claim();
     expect(await screen.findByText("Setup")).toBeInTheDocument();
     expect(mockSave).not.toHaveBeenCalled();
   });
 
-  it("saves every game on return from sign-up, then opens the last", async () => {
-    const first = startPhoneGame({ winThreshold: 75, names: ["Ana", "Bo"] });
-    const last = startPhoneGame({ winThreshold: 75, names: ["Ana", "Bo"] });
-    mockSave.mockImplementation(async (game) => ({ ok: true, gameId: game.id }));
-    claim(true);
-
+  it("saves only the game that was asked for, and keeps someone else's", async () => {
+    const ana = start("Ana");
+    const cy = start("Cy");
+    requestPhoneGameSave(cy.id);
+    saves();
+    claim();
     await waitFor(() =>
-      expect(mockRouter.replace).toHaveBeenCalledWith(`/games/${last.id}`),
+      expect(mockRouter.replace).toHaveBeenCalledWith(`/games/${cy.id}`),
     );
-    expect(mockSave.mock.calls.map(([game]) => game.id)).toEqual([
-      first.id,
-      last.id,
-    ]);
-    expect(readPhoneGames().games).toEqual([]);
+    expect(mockSave.mock.calls.map(([game]) => game.id)).toEqual([cy.id]);
+    expect(readPhoneGames().games.map(({ id }) => id)).toEqual([ana.id]);
     expect(screen.queryByText("Setup")).toBeNull();
   });
 
-  it("asks before saving for someone who just signed in", async () => {
+  it("asks before saving for someone who just signed in, naming the host", async () => {
     const user = userEvent.setup();
-    startPhoneGame({ winThreshold: 75, names: ["Ana", "Bo"] });
-    claim(false);
-    expect(await screen.findByText(/your game with Bo/)).toBeInTheDocument();
+    start("Ana");
+    claim();
+    expect(await screen.findByText("Ana’s game with Bo")).toBeInTheDocument();
     expect(mockSave).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Not now" }));
     expect(screen.getByText("Setup")).toBeInTheDocument();
     expect(readPhoneGames().games).toHaveLength(1);
   });
 
+  it("reports a saved game and a refused one apart", async () => {
+    const user = userEvent.setup();
+    const ana = start("Ana");
+    const cy = start("Cy");
+    mockSave.mockImplementation(async (game) =>
+      game.id === cy.id
+        ? { ok: true, gameId: cy.id }
+        : { ok: false, reason: "claimed_by_another", message: "Saved elsewhere." },
+    );
+    claim();
+    await screen.findByText(/Ana’s game/);
+    await user.click(
+      rowOf(/Ana’s game/).getByRole("button", { name: "Save to my account" }),
+    );
+    expect(await rowOf(/Ana’s game/).findByRole("alert")).toHaveTextContent(
+      "Saved elsewhere.",
+    );
+    // The answer won't change, so there is nothing to try again.
+    expect(rowOf(/Ana’s game/).getAllByRole("button")).toHaveLength(1);
+    await user.click(
+      rowOf(/Cy’s game/).getByRole("button", { name: "Save to my account" }),
+    );
+    expect(await screen.findByRole("link", { name: "Open it" })).toHaveAttribute(
+      "href",
+      `/games/${cy.id}`,
+    );
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(readPhoneGames().games.map(({ id }) => id)).toEqual([ana.id]);
+
+    const row = rowOf(/Ana’s game/);
+    await user.click(row.getByRole("button", { name: "Delete" }));
+    await user.click(row.getByRole("button", { name: /Tap again/ }));
+    expect(screen.getByText("Setup")).toBeInTheDocument();
+  });
+
   it("keeps the game and offers another try when saving fails", async () => {
     const user = userEvent.setup();
-    const game = startPhoneGame({ winThreshold: 75, names: ["Ana", "Bo"] });
+    const game = start("Ana");
+    requestPhoneGameSave(game.id);
     mockSave.mockRejectedValueOnce(new Error("offline"));
-    claim(true);
+    claim();
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "still on this phone",
     );
     expect(readPhoneGames().games).toHaveLength(1);
 
-    mockSave.mockResolvedValueOnce({ ok: true, gameId: game.id });
+    saves();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalled());
     expect(readPhoneGames().games).toHaveLength(0);
+  });
+
+  it("doesn't pull back a player who has gone to another page", async () => {
+    const game = start("Ana");
+    requestPhoneGameSave(game.id);
+    let answer = (_: unknown) => {};
+    mockSave.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const view = claim();
+    await waitFor(() => expect(mockSave).toHaveBeenCalled());
+    view.unmount();
+    answer({ ok: true, gameId: game.id });
+    await waitFor(() => expect(readPhoneGames().games).toEqual([]));
+    expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 });

@@ -64,6 +64,13 @@ export function newRoundDraft(
   };
 }
 
+/** Refusals with no newer round to compare the draft against. */
+const PLAIN_REFUSALS = new Set([
+  "invalid_input",
+  "game_missing",
+  "too_many_rounds",
+]);
+
 // The submission schema (and zod) loads after the page is usable; it is
 // fetched as soon as a scoring screen mounts, well before the first save.
 const loadSubmissionSchema = () =>
@@ -216,8 +223,9 @@ export function useScoringDraft(
       });
       if (!result.ok) {
         setError(result.message);
-        setHasConflict(result.reason !== "invalid_input");
-        if (result.reason !== "invalid_input") {
+        const isConflict = !PLAIN_REFUSALS.has(result.reason);
+        setHasConflict(isConflict);
+        if (isConflict) {
           track("scoring_round_conflict", {
             game_id: gameId,
             round_number: draft.roundNumber,
