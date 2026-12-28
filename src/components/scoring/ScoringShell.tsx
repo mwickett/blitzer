@@ -10,6 +10,7 @@ import { RoundEditor } from "./RoundEditor";
 import { roundEditButtonId } from "./RoundHistoryTable";
 import { findPlayerScore } from "./utils";
 import {
+  isBlankDraft,
   newRoundDraft,
   useScoringDraft,
   type SaveRound,
@@ -120,7 +121,15 @@ function ScoringSession({
     setSavedRound,
     phoneGame?.saveRound,
   );
-  const { draft, isSaving, hasConflict } = session;
+  const { isSaving, hasConflict } = session;
+  // An untouched score pad gives way once its round is saved elsewhere. One
+  // with scores typed in stays open, so nothing entered here is lost.
+  const untouched =
+    !!session.draft && !session.draft.round && isBlankDraft(session.draft);
+  const draft =
+    session.draft && untouched && rounds.length >= session.draft.roundNumber
+      ? null
+      : session.draft;
   const returnFocusTo = useRef<string | null>(null);
 
   // The action returns real persisted scores. Wait for the page snapshot too,
@@ -163,7 +172,7 @@ function ScoringSession({
     sharedScoring &&
     canEdit &&
     !isFinished &&
-    !draft &&
+    (!draft || untouched) &&
     !isSaving &&
     !awaitingRefresh;
   useEffect(() => {

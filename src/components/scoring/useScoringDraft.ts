@@ -64,6 +64,16 @@ export function newRoundDraft(
   };
 }
 
+/** Whether nobody has typed anything into the draft yet. */
+export function isBlankDraft(draft: ScoringDraft) {
+  return Object.values(draft.entries).every(
+    (entry) =>
+      entry.blitzRemaining === null &&
+      entry.cardsPlayed === null &&
+      (entry.total ?? null) === null,
+  );
+}
+
 /** Refusals with no newer round to compare the draft against. */
 const PLAIN_REFUSALS = new Set([
   "invalid_input",
