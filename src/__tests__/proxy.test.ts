@@ -20,7 +20,7 @@ describe("proxy", () => {
     "shows the not-found page for %s",
     (path) => {
       const rewrite = run(path)?.headers.get("x-middleware-rewrite");
-      expect(new URL(rewrite!).pathname).toBe("/_not-found");
+      expect(new URL(rewrite!).pathname).toBe("/no-such-page");
     },
   );
 

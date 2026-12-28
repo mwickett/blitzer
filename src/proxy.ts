@@ -6,9 +6,10 @@ import { NextResponse } from "next/server";
 // stay public spectator views.
 export default clerkMiddleware((_auth, request) => {
   // Crawlers request paths such as "/guide\". On Vercel those reach a page
-  // module that doesn't exist and answer 500, so show the not-found page.
+  // module that doesn't exist and answer 500, so show the not-found page. The
+  // target must match no page: Vercel serves "/_not-found" itself as a 200.
   if (/(?:%5C|\\)$/i.test(request.nextUrl.pathname))
-    return NextResponse.rewrite(new URL("/_not-found", request.url));
+    return NextResponse.rewrite(new URL("/no-such-page", request.url));
 });
 
 export const config = {
