@@ -1,0 +1,38 @@
+name: Proofs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lemmascript:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Use .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Install Dafny and Z3
+        run: |
+          dotnet tool install --global dafny --version 4.11.0
+          python3 -m venv "$RUNNER_TEMP/z3"
+          "$RUNNER_TEMP/z3/bin/pip" install z3-solver==4.12.1.0
+          echo "$RUNNER_TEMP/z3/bin" >> "$GITHUB_PATH"
+
+      # LemmaScript only reads the annotated files, so the app's dependencies
+      # aren't installed. The version is pinned in package.json's verify script.
+      - name: Verify annotated TypeScript
+        run: npm run verify
+
+      - name: Generated Dafny is up to date
+        run: git diff --exit-code -- '*.dfy.gen'
