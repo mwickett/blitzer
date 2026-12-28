@@ -69,14 +69,10 @@ export function followUpRoundWrite(
     });
   }
   if (transition?.kind === "finished") {
-    const winner = transition.players.find(
-      (player) => (player.userId ?? player.guestId) === transition.winnerId,
-    );
-    const winnerName =
-      winner?.user?.username ?? winner?.guestUser?.name ?? "Winner";
-    // Corrections to a finished game never reschedule. Recompletion can retry
-    // delivery; the provider's game+recipient key deduplicates within its
-    // retention window. This does not promise permanent once-only delivery.
+    // Corrections to a finished game never reschedule. The result is re-read
+    // just before sending, so a typo fixed by then is never announced. Each
+    // finish has its own provider key, so a corrected result still goes out
+    // when the game finishes again. This does not promise once-only delivery.
     after(async () => {
       const recipients = transition.players.flatMap((player) =>
         player.user && !player.user.deactivatedAt ? [player.user] : [],
@@ -99,9 +95,8 @@ export function followUpRoundWrite(
       let game: Awaited<ReturnType<typeof getGameById>> = null;
       if (wantsStory.some(Boolean)) {
         const loaded = await getGameById(transition.gameId).catch(() => null);
-        // A correction may land before this runs; skip the story unless the
-        // game still has the winner this email announces.
-        if (loaded?.isFinished && loaded.winnerId === transition.winnerId) {
+        // A correction may land before this runs; a reopened game has no story.
+        if (loaded?.isFinished) {
           game = loaded;
           story = (await tellGameStory(game, userId, "game_email"))?.story;
         }
@@ -124,7 +119,20 @@ export function followUpRoundWrite(
         ),
       );
       // Re-read just before sending: a player who deleted their account since
-      // the score was saved (flag checks and the story take a while) gets no mail.
+      // the score was saved (flag checks and the story take a while) gets no mail,
+      // and a game reopened by a correction has no result to announce.
+      const result = await prisma.game.findUnique({
+        where: { id: transition.gameId },
+        select: { isFinished: true, winnerId: true, endedAt: true },
+      });
+      if (!result?.isFinished || !result.winnerId || !result.endedAt) return;
+      const { winnerId, endedAt } = result;
+      const winner = transition.players.find(
+        (player) => (player.userId ?? player.guestId) === winnerId,
+      );
+      const winnerName =
+        winner?.user?.username ?? winner?.guestUser?.name ?? "Winner";
+      const storyFits = storyGame?.winnerId === winnerId;
       const stillActive = new Set(
         (
           await prisma.user.findMany({
@@ -145,10 +153,13 @@ export function followUpRoundWrite(
             email: recipient.email,
             username: recipient.username,
             winnerUsername: winnerName,
-            isWinner: recipient.id === transition.winnerId,
+            isWinner: recipient.id === winnerId,
             gameId: transition.gameId,
+            winnerId,
+            endedAt,
             userId: recipient.clerk_user_id,
-            story: wantsStory[index] ? (personal ?? story) : undefined,
+            story:
+              storyFits && wantsStory[index] ? (personal ?? story) : undefined,
             guestNames,
           });
           if (!sent.success) failed++;
