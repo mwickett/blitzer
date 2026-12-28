@@ -159,8 +159,8 @@ function PhoneGamePlay({
   const { players, winnerId } = phoneGameView(game);
 
   const saveRound: SaveRound = async (gameId, submission) => {
+    setError("");
     const result = await savePhoneRound(gameId, submission);
-    if (result.ok) setError("");
     if (result.ok && !submission.round) {
       track("signed_out_round_recorded", {
         round_number: submission.roundNumber,
@@ -218,7 +218,10 @@ function PhoneGamePlay({
           </button>
           <button
             type="button"
-            onClick={() => setConfirmDelete(false)}
+            onClick={() => {
+              setConfirmDelete(false);
+              setError("");
+            }}
             className="min-h-11 px-2 font-semibold text-brandAccent underline underline-offset-4"
           >
             Keep it

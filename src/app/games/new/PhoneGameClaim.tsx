@@ -81,6 +81,7 @@ export function PhoneGameClaim({
       setSavingId(game.id);
       setLeaving(wasAskedFor);
       setConfirmingId(null);
+      setUndeletedId(null);
       try {
         const result = await savePhoneGameToAccount(game);
         if (!result.ok) {
@@ -112,7 +113,11 @@ export function PhoneGameClaim({
           });
           setLeaving(false);
         } else if (opens) router.replace(`/games/${saved.id}`);
-        else setSaved((current) => [...current, saved]);
+        else
+          setSaved((current) => [
+            ...current.filter(({ id }) => id !== saved.id),
+            saved,
+          ]);
       } catch {
         report(game.id, {
           message: "Couldn’t save just now. This game is still on this phone.",

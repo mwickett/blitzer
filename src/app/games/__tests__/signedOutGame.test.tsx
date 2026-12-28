@@ -69,6 +69,18 @@ async function enterRound(
   await user.click(screen.getByRole("button", { name: /Save round/ }));
 }
 
+/** A browser that keeps what it has and takes no changes. */
+const refuseWrites = () => {
+  const refuse = () => {
+    throw new DOMException("full", "QuotaExceededError");
+  };
+  const spies = [
+    jest.spyOn(Storage.prototype, "setItem").mockImplementation(refuse),
+    jest.spyOn(Storage.prototype, "removeItem").mockImplementation(refuse),
+  ];
+  return () => spies.forEach((spy) => spy.mockRestore());
+};
+
 describe("SignedOutGame", () => {
   it("goes from names to a finished game without the server", async () => {
     const user = userEvent.setup();
@@ -172,14 +184,15 @@ describe("SignedOutGame", () => {
     await finishedGame();
     const user = userEvent.setup();
     render(<SignedOutGame />);
-    const setItem = jest
-      .spyOn(Storage.prototype, "setItem")
-      .mockImplementation(() => {
-        throw new DOMException("full", "QuotaExceededError");
-      });
+    const allow = refuseWrites();
     await user.click(screen.getByRole("button", { name: "Play again" }));
-    setItem.mockRestore();
     expect(screen.getByRole("alert")).toHaveTextContent("won't let Blitzer");
+    await user.click(screen.getByRole("button", { name: "Delete this game" }));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("wouldn't delete");
+    allow();
+    await user.click(screen.getByRole("button", { name: "Keep it" }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("sends the tapped game's token through sign-up", async () => {
@@ -226,16 +239,6 @@ describe("PhoneGameClaim", () => {
 
   /** Lets answered saves land when nothing on screen shows it. */
   const settle = () => act(async () => {});
-  const refuseWrites = () => {
-    const refuse = () => {
-      throw new DOMException("full", "QuotaExceededError");
-    };
-    const spies = [
-      jest.spyOn(Storage.prototype, "setItem").mockImplementation(refuse),
-      jest.spyOn(Storage.prototype, "removeItem").mockImplementation(refuse),
-    ];
-    return () => spies.forEach((spy) => spy.mockRestore());
-  };
 
   it("stays out of the way when the phone holds no games", async () => {
     claim("left over");
@@ -361,6 +364,21 @@ describe("PhoneGameClaim", () => {
     expect(
       screen.getByRole("link", { name: "Open the saved one" }),
     ).toBeInTheDocument();
+  });
+
+  it("lists a game saved twice only once, when the phone can't let go of it", async () => {
+    const user = userEvent.setup();
+    start("Ana");
+    start("Cy");
+    saves();
+    claim();
+    const allow = refuseWrites();
+    for (let tap = 0; tap < 2; tap++)
+      await user.click(
+        rowOf(/^Ana’s game/).getByRole("button", { name: "Save to my account" }),
+      );
+    allow();
+    expect(screen.getAllByRole("link", { name: "Open it" })).toHaveLength(1);
   });
 
   it("stays and says so when the game changed while it was being saved", async () => {

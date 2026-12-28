@@ -285,7 +285,8 @@ function ScoringSession({
         </p>
       )}
 
-      {draft && phoneGame?.error && (
+      {/* From "Change players", which only the first round offers. */}
+      {draft && rounds.length === 0 && phoneGame?.error && (
         <p
           role="alert"
           className="my-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800"

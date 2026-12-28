@@ -107,7 +107,7 @@ test("an unfinished phone game carries on in the account", async () => {
 test("a finished phone game keeps its winner, worked out on the server", async () => {
   const caller = await claimant();
   const input = {
-    ...phoneGame([[10, 40], [10, 40]]),
+    ...phoneGame([[10, 35], [10, 35]]),
     endedAt: "2026-12-27T19:12:00.000Z",
     winnerId: "ignored",
   };
@@ -242,7 +242,7 @@ test("guests tied on everything keep the phone's winner", async () => {
 
 test("times from a wrong clock are put in order, not refused", async () => {
   const caller = await claimant();
-  const input = phoneGame([[10, 40], [10, 40]]);
+  const input = phoneGame([[10, 35], [10, 35]]);
   input.startedAt = "0000-01-01T00:00:00.000Z";
   input.rounds[1].savedAt = "2026-12-27T18:00:00.000Z";
   input.endedAt = "2026-12-27T17:00:00.000Z";
