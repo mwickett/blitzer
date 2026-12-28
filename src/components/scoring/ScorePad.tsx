@@ -58,6 +58,8 @@ interface ScorePadProps {
     field: keyof PlayerEntry,
     value: number | null,
   ) => void;
+  /** A key was pressed, whether or not it changed a box. */
+  onTouch?: () => void;
   onModeChange: (mode: EntryMode) => void;
   onSubmit: () => void;
   /** Closes the pad and drops the draft. Without it the pad links away. */
@@ -115,6 +117,7 @@ export function ScorePad({
   blocked,
   unchanged = false,
   onUpdate,
+  onTouch,
   onModeChange,
   onSubmit,
   onCancel,
@@ -180,13 +183,14 @@ export function ScorePad({
   const press = useCallback(
     (key: PadKey) => {
       if (isSaving) return;
+      onTouch?.();
       const result = pressPadKey(fields, entries, cursor, key);
       for (const change of result.changes) {
         onUpdate(change.playerId, change.field, change.value);
       }
       setCursor(result.cursor);
     },
-    [cursor, entries, fields, isSaving, onUpdate],
+    [cursor, entries, fields, isSaving, onTouch, onUpdate],
   );
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {

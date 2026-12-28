@@ -44,6 +44,28 @@ function savedEntry(score: RoundScoreData | undefined) {
   };
 }
 
+interface ClosedPad {
+  roundNumber: number;
+  roundsPlayed: number;
+  isFinished: boolean;
+}
+
+function savedElsewhere(
+  pad: { roundNumber: number; isFinished?: boolean },
+  where: string,
+) {
+  return pad.isFinished
+    ? `The game was finished ${where}.`
+    : `Round ${pad.roundNumber} was saved ${where}.`;
+}
+
+function totalScore(player: PlayerWithScore, rounds: RoundData[]) {
+  return rounds.reduce((total, round) => {
+    const score = findPlayerScore(player, round.scores);
+    return total + (score ? calculateRoundScore(score) : 0);
+  }, 0);
+}
+
 /** A game kept on this phone, with nothing of it on the server. */
 export interface PhoneGame {
   saveRound: SaveRound;
@@ -122,14 +144,51 @@ function ScoringSession({
     phoneGame?.saveRound,
   );
   const { isSaving, hasConflict } = session;
-  // An untouched score pad gives way once its round is saved elsewhere. One
-  // with scores typed in stays open, so nothing entered here is lost.
-  const untouched =
-    !!session.draft && !session.draft.round && isBlankDraft(session.draft);
-  const draft =
-    session.draft && untouched && rounds.length >= session.draft.roundNumber
-      ? null
-      : session.draft;
+  // A new round's pad is out of date once its round is saved elsewhere, or a
+  // correction ends the game. An untouched pad closes by itself; one that
+  // somebody has started typing on stays, so nothing entered here is lost.
+  const newRound =
+    session.draft && !session.draft.round ? session.draft : null;
+  const outdated =
+    !!newRound &&
+    !isSaving &&
+    (isFinished || rounds.length >= newRound.roundNumber);
+  const [closedPad, setClosedPad] = useState<ClosedPad | null>(null);
+  if (newRound && outdated && !newRound.touched) {
+    session.dismiss();
+    setClosedPad({
+      roundNumber: newRound.roundNumber,
+      roundsPlayed: rounds.length,
+      isFinished,
+    });
+  }
+  const draft = useMemo(() => {
+    if (!newRound) return session.draft;
+    if (outdated && !newRound.touched) return null;
+    // An earlier round can be corrected while this pad is open, so its totals
+    // come from the rounds before it, not from when it was opened.
+    const before = rounds.slice(0, newRound.roundNumber - 1);
+    return {
+      ...newRound,
+      players: newRound.players.map((player) => ({
+        ...player,
+        score: totalScore(player, before),
+      })),
+    };
+  }, [session.draft, newRound, outdated, rounds]);
+  // Shown until the game moves on from what closed the pad.
+  const closedNotice =
+    closedPad &&
+    !draft &&
+    closedPad.roundsPlayed === rounds.length &&
+    closedPad.isFinished === isFinished
+      ? closedPad
+      : null;
+  const closedNoticeRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    // The focus was in the pad; without this it drops to the page body.
+    if (closedPad) closedNoticeRef.current?.focus();
+  }, [closedPad]);
   const returnFocusTo = useRef<string | null>(null);
 
   // The action returns real persisted scores. Wait for the page snapshot too,
@@ -152,10 +211,7 @@ function ScoringSession({
         ? players
         : players.map((player) => ({
             ...player,
-            score: effectiveRounds.reduce((total, round) => {
-              const score = findPlayerScore(player, round.scores);
-              return total + (score ? calculateRoundScore(score) : 0);
-            }, 0),
+            score: totalScore(player, effectiveRounds),
           })),
     [players, effectiveRounds, awaitingRefresh],
   );
@@ -172,7 +228,7 @@ function ScoringSession({
     sharedScoring &&
     canEdit &&
     !isFinished &&
-    (!draft || untouched) &&
+    (!draft || (!draft.round && !hasConflict && isBlankDraft(draft))) &&
     !isSaving &&
     !awaitingRefresh;
   useEffect(() => {
@@ -266,6 +322,7 @@ function ScoringSession({
     );
   }
 
+  const elsewhere = phoneGame ? "in another tab" : "on another phone";
   const notice = (
     <>
       {awaitingRefresh && (
@@ -280,9 +337,31 @@ function ScoringSession({
           </button>
         </div>
       )}
-      {draft && isFinished && (
+      {closedNotice && (
+        <p
+          ref={closedNoticeRef}
+          role="status"
+          tabIndex={-1}
+          className="mx-4 my-3 rounded-lg border p-3 text-sm outline-hidden"
+        >
+          {savedElsewhere(closedNotice, elsewhere)}
+        </p>
+      )}
+      {draft && (isFinished || (outdated && !hasConflict)) && (
         <p role="status" className="mx-1 my-3 text-sm">
-          This game is complete. Your unsaved scores are still here.
+          {isFinished
+            ? "This game is complete."
+            : savedElsewhere(draft, elsewhere)}{" "}
+          {!isBlankDraft(draft) && "Your unsaved scores are still here. "}
+          {!draft.round && (
+            <button
+              type="button"
+              className="underline"
+              onClick={session.cancel}
+            >
+              {isFinished ? "See the result" : "See the saved scores"}
+            </button>
+          )}
         </p>
       )}
       {session.error && (
@@ -434,6 +513,7 @@ function ScoringSession({
           isSaving={isSaving}
           blocked={hasConflict || !canEdit}
           onUpdate={session.update}
+          onTouch={session.touch}
           onModeChange={changeMode}
           onSubmit={session.submit}
           onCancel={

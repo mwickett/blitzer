@@ -10,6 +10,7 @@ import type { SubmittedScore } from "@/lib/validation/submissions";
 import { calculateRoundScore } from "@/lib/validation/gameRules";
 import { findPlayerScore } from "./utils";
 import {
+  getEntryStatus,
   type EntryMode,
   type PlayerEntry,
   type PlayerWithScore,
@@ -21,6 +22,8 @@ export interface ScoringDraft {
   players: PlayerWithScore[];
   entries: Record<string, PlayerEntry>;
   mode: EntryMode;
+  /** Someone has pressed a key on this pad, even if its boxes are empty now. */
+  touched?: boolean;
   /** Absent for a new round; edits retain the snapshot they were opened from. */
   round?: RoundData;
 }
@@ -64,13 +67,10 @@ export function newRoundDraft(
   };
 }
 
-/** Whether nobody has typed anything into the draft yet. */
+/** Whether every box on screen is empty. */
 export function isBlankDraft(draft: ScoringDraft) {
   return Object.values(draft.entries).every(
-    (entry) =>
-      entry.blitzRemaining === null &&
-      entry.cardsPlayed === null &&
-      (entry.total ?? null) === null,
+    (entry) => getEntryStatus(entry, draft.mode) === "empty",
   );
 }
 
@@ -165,6 +165,7 @@ export function useScoringDraft(
       (current) =>
         current && {
           ...current,
+          touched: true,
           entries: {
             ...current.entries,
             [playerId]: { ...current.entries[playerId], [field]: value },
@@ -173,6 +174,10 @@ export function useScoringDraft(
     );
     if (!hasConflict) setError(null);
   };
+  const touch = () =>
+    setDraft((current) =>
+      !current || current.touched ? current : { ...current, touched: true },
+    );
   const setMode = (mode: EntryMode) => {
     if (saving.current) return;
     setDraft((current) => current && { ...current, mode });
@@ -192,6 +197,8 @@ export function useScoringDraft(
     setError(null);
     setHasConflict(false);
   };
+  /** Closes an untouched pad whose round is over; safe while rendering. */
+  const dismiss = () => setDraft(null);
   const reconcile = (round: RoundData) => {
     if (saving.current || !draft) return;
     setDraft({ ...draft, round });
@@ -279,8 +286,10 @@ export function useScoringDraft(
     open,
     edit,
     update,
+    touch,
     setMode,
     cancel,
+    dismiss,
     reconcile,
     submit,
   };
