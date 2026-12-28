@@ -516,4 +516,82 @@ describe("calcRaceForecast", () => {
     expect(forecast).not.toBeNull();
     expect(forecastSum(forecast!)).toBe(100);
   });
+
+  describe("on thin evidence", () => {
+    const regular = {
+      playerId: "regular",
+      roundsPlayed: 60,
+      meanDelta: 10,
+      stdDelta: 9,
+      blitzRate: 0.35,
+      meanCardsPlayed: 17,
+      meanBlitzPileRemaining: 3.5,
+      recentDeltas: [],
+    };
+    const afterOneRound = (newcomerScore: number, cards: number, pile: number) =>
+      calcRaceForecast(
+        [
+          { id: "newcomer", score: newcomerScore, roundsPlayed: 1 },
+          { id: "regular", score: 10, roundsPlayed: 1 },
+        ],
+        75,
+        { newcomer: [newcomerScore], regular: [10] },
+        {
+          predictionProfiles: { regular },
+          roundSamplesByPlayer: {
+            newcomer: [{ totalCardsPlayed: cards, blitzPileRemaining: pile }],
+            regular: [{ totalCardsPlayed: 10, blitzPileRemaining: 0 }],
+          },
+        }
+      )!;
+
+    it("keeps a newcomer in the race after one bad round, and unsettled after one good one", () => {
+      const bad = afterOneRound(-6, 8, 7).players.newcomer.winProbability;
+      const good = afterOneRound(14, 20, 3).players.newcomer.winProbability;
+
+      expect(bad).toBeGreaterThanOrEqual(5);
+      expect(good).toBeLessThanOrEqual(75);
+      expect(good).toBeGreaterThan(bad);
+    });
+
+    it("counts typed rounds when another round was entered as cards", () => {
+      const forecast = calcRaceForecast(
+        [
+          { id: "leader", score: 55, roundsPlayed: 5 },
+          { id: "chaser", score: 40, roundsPlayed: 5 },
+        ],
+        75,
+        { leader: [2, 13, 14, 12, 14], chaser: [16, 6, 5, 7, 6] },
+        {
+          roundSamplesByPlayer: {
+            leader: [{ totalCardsPlayed: 12, blitzPileRemaining: 5 }],
+            chaser: [{ totalCardsPlayed: 16, blitzPileRemaining: 0 }],
+          },
+        }
+      )!;
+
+      expect(forecast.players.leader.winProbability).toBeGreaterThan(80);
+    });
+
+    it("lets a typed game outweigh what the cards said in earlier games", () => {
+      const forecast = calcRaceForecast(
+        [
+          { id: "a", score: 60, roundsPlayed: 4 },
+          { id: "b", score: 4, roundsPlayed: 4 },
+        ],
+        200,
+        { a: [15, 16, 14, 15], b: [1, 0, 2, 1] },
+        {
+          predictionProfiles: {
+            a: { ...regular, playerId: "a", roundsPlayed: 5 },
+            b: { ...regular, playerId: "b", roundsPlayed: 5 },
+          },
+          roundSamplesByPlayer: { a: [], b: [] },
+        }
+      )!;
+
+      expect(forecast.usesMechanicsModel).toBe(false);
+      expect(forecast.players.a.winProbability).toBeGreaterThan(90);
+    });
+  });
 });
