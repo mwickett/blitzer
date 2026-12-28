@@ -4,7 +4,7 @@ import prisma from "@/server/db/db";
 import { captureServerEvent } from "@/server/telemetry";
 import { sendGameCompleteEmail, EMAIL_INTER_SEND_DELAY_MS } from "../email";
 import { isFeatureEnabledForUser } from "@/featureFlags";
-import { tellGameStory, tellPersonalGameStory } from "../ai/gameStory";
+import { storySourceKey, tellGameStory, tellPersonalGameStory } from "../ai/gameStory";
 import { getGameById } from "../queries/games";
 import type { RoundTransition, RoundWrite } from "./writeRound";
 
@@ -70,9 +70,9 @@ export function followUpRoundWrite(
   }
   if (transition?.kind === "finished") {
     // Corrections to a finished game never reschedule. The result is re-read
-    // just before sending, so a typo fixed by then is never announced. Each
-    // finish has its own provider key, so a corrected result still goes out
-    // when the game finishes again. This does not promise once-only delivery.
+    // just before sending, so a typo fixed by then is never announced. A game
+    // that reopened and finished again leaves the email to its latest finish,
+    // which has its own provider key. This does not promise once-only delivery.
     after(async () => {
       const recipients = transition.players.flatMap((player) =>
         player.user && !player.user.deactivatedAt ? [player.user] : [],
@@ -123,16 +123,26 @@ export function followUpRoundWrite(
       // and a game reopened by a correction has no result to announce.
       const result = await prisma.game.findUnique({
         where: { id: transition.gameId },
-        select: { isFinished: true, winnerId: true, endedAt: true },
+        select: {
+          isFinished: true,
+          winnerId: true,
+          endedAt: true,
+          rounds: { select: { id: true, revision: true } },
+        },
       });
       if (!result?.isFinished || !result.winnerId || !result.endedAt) return;
       const { winnerId, endedAt } = result;
+      if (endedAt.getTime() !== transition.endedAt?.getTime()) return;
       const winner = transition.players.find(
         (player) => (player.userId ?? player.guestId) === winnerId,
       );
       const winnerName =
         winner?.user?.username ?? winner?.guestUser?.name ?? "Winner";
-      const storyFits = storyGame?.winnerId === winnerId;
+      // A correction can change what the story tells without changing who won.
+      const storyFits =
+        storyGame !== null &&
+        storySourceKey({ rounds: storyGame.rounds }) ===
+          storySourceKey({ rounds: result.rounds });
       const stillActive = new Set(
         (
           await prisma.user.findMany({

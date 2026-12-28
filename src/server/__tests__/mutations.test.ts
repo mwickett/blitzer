@@ -105,6 +105,8 @@ jest.mock("@/featureFlags", () => ({
 const mockTellStory = jest.fn();
 const mockTellPersonal = jest.fn();
 jest.mock("../ai/gameStory", () => ({
+  storySourceKey: ({ rounds }: { rounds: { id: string; revision: number }[] }) =>
+    rounds.map((round) => `${round.id}:${round.revision}`).join(),
   tellGameStory: (...args: unknown[]) => mockTellStory(...args),
   tellPersonalGameStory: (...args: unknown[]) => mockTellPersonal(...args),
 }));
@@ -206,13 +208,21 @@ describe("Game Mutations", () => {
       (prisma.game.update as jest.Mock).mockResolvedValue({});
     });
 
-    const endedAt = new Date("2026-06-15T20:00:00Z");
+    /** Rounds as the story and the email read them back. */
+    const savedRounds = [{ id: "round-1", revision: 0 }];
+    const finishedGame = {
+      id: mockGameId,
+      isFinished: true,
+      winnerId: "player1",
+      rounds: savedRounds,
+    };
     /** The saved result the email callback finds when it re-reads the game. */
     const resultWhenSending = (saved: object) =>
       (prisma.game.findUnique as jest.Mock).mockResolvedValue({
         isFinished: true,
         winnerId: "player1",
-        endedAt,
+        endedAt: new Date(),
+        rounds: savedRounds,
         ...saved,
       });
     /** Finishes a game player one wins, between two players with email. */
@@ -236,6 +246,14 @@ describe("Game Mutations", () => {
       expect(sendGameCompleteEmail).not.toHaveBeenCalled();
     });
 
+    it("leaves the emails to the latest finish when a game finishes twice", async () => {
+      await finishGame();
+      resultWhenSending({ winnerId: "player2", endedAt: new Date(Date.now() + 1_000) });
+      await flushAfter();
+
+      expect(sendGameCompleteEmail).not.toHaveBeenCalled();
+    });
+
     it("announces the corrected winner when the emails go out after the fix", async () => {
       await finishGame();
       resultWhenSending({ winnerId: "player2" });
@@ -247,7 +265,7 @@ describe("Game Mutations", () => {
             email: `${player}@example.com`,
             winnerUsername: "player2",
             winnerId: "player2",
-            endedAt,
+            endedAt: new Date(),
             isWinner,
           }),
         );
@@ -439,7 +457,7 @@ describe("Game Mutations", () => {
         isWinner: true,
         gameId: mockGameId,
         winnerId: "player1",
-        endedAt,
+        endedAt: new Date(),
         userId: "player1",
         guestNames: ["Gran"],
       });
@@ -497,7 +515,7 @@ describe("Game Mutations", () => {
       });
       (sendGameCompleteEmail as jest.Mock).mockResolvedValue({ success: true });
       mockFlagFor.mockImplementation(async (_flag: string, user: { clerkUserId: string }) => user.clerkUserId === "player1");
-      mockGetGameById.mockResolvedValue({ id: mockGameId, isFinished: true, winnerId: "player1" });
+      mockGetGameById.mockResolvedValue(finishedGame);
       mockTellStory.mockResolvedValue({ story: "Player one ran away with it." });
 
       await createRoundForGame(mockGameId, 1, scores);
@@ -512,7 +530,7 @@ describe("Game Mutations", () => {
       expect(mockTellStory).toHaveBeenCalledTimes(1);
       expect(mockTellPersonal).not.toHaveBeenCalled();
       expect(mockTellStory).toHaveBeenCalledWith(
-        { id: mockGameId, isFinished: true, winnerId: "player1" },
+        finishedGame,
         mockUserId,
         "game_email",
       );
@@ -538,8 +556,7 @@ describe("Game Mutations", () => {
       });
       (sendGameCompleteEmail as jest.Mock).mockResolvedValue({ success: true });
       mockFlagFor.mockResolvedValue(true);
-      const loaded = { id: mockGameId, isFinished: true, winnerId: "player1" };
-      mockGetGameById.mockResolvedValue(loaded);
+      mockGetGameById.mockResolvedValue(finishedGame);
       mockTellStory.mockResolvedValue({ story: "Shared story." });
       mockTellPersonal.mockResolvedValueOnce("Yo ho, player one!").mockResolvedValueOnce(null);
 
@@ -548,7 +565,7 @@ describe("Game Mutations", () => {
       await flushAfter();
 
       expect(mockTellPersonal).toHaveBeenCalledWith(
-        loaded,
+        finishedGame,
         { participantId: "player1", stylePrompt: "As a pirate shanty" },
         "player1",
         expect.any(AbortSignal),
@@ -565,17 +582,17 @@ describe("Game Mutations", () => {
       );
     });
 
-    it("omits a story written before a correction changed the winner", async () => {
+    it("omits a story written before a correction, even when the winner is the same", async () => {
       mockFlagFor.mockResolvedValue(true);
-      mockGetGameById.mockResolvedValue({ id: mockGameId, isFinished: true, winnerId: "player1" });
+      mockGetGameById.mockResolvedValue(finishedGame);
       mockTellStory.mockResolvedValue({ story: "Player one ran away with it." });
 
       await finishGame();
-      resultWhenSending({ winnerId: "player2" });
+      resultWhenSending({ rounds: [{ id: "round-1", revision: 1 }] });
       await flushAfter();
 
       expect(sendGameCompleteEmail).toHaveBeenCalledWith(
-        expect.objectContaining({ email: "player2@example.com", isWinner: true, story: undefined }),
+        expect.objectContaining({ email: "player1@example.com", isWinner: true, story: undefined }),
       );
     });
 

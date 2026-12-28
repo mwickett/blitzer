@@ -224,6 +224,7 @@ async function reconcileCompletion(
         gameId: game.id,
         gameKind: game.kind,
         winnerId: completion.winnerId,
+        endedAt,
         players: game.players,
         roundCount: game.rounds.length,
         startedAt: game.startedAt ?? game.createdAt,
