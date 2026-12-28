@@ -39,6 +39,11 @@ interface GameOverViewProps {
   spotlight?: ReactNode;
   /** Tag, note and photos, after the charts. */
   extras?: ReactNode;
+  /**
+   * Set for a game kept only on this phone: its own pinned buttons, in place
+   * of everything that needs the game to be on the server.
+   */
+  phoneActions?: ReactNode;
 }
 
 /** Spreads are averages, so they can carry one decimal place. */
@@ -98,6 +103,7 @@ export function GameOverView({
   share,
   spotlight,
   extras,
+  phoneActions,
 }: GameOverViewProps) {
   const posthog = usePostHog();
   const [isRematching, setIsRematching] = useState(false);
@@ -287,7 +293,7 @@ export function GameOverView({
 
       {extras}
 
-      {canEdit && (
+      {canEdit && !phoneActions && (
         <GuestInvites
           gameId={gameId}
           guests={players.filter((player) => player.isGuest)}
@@ -295,7 +301,7 @@ export function GameOverView({
         />
       )}
 
-      {canEdit && (
+      {canEdit && !phoneActions && (
         <div className="px-4 pt-5 text-center">
           <button
             type="button"
@@ -316,7 +322,9 @@ export function GameOverView({
       )}
 
       {/* Spectators get a read-only result: sharing, but no rematch */}
-      {showRematch ? (
+      {phoneActions ? (
+        <StickyAction>{phoneActions}</StickyAction>
+      ) : showRematch ? (
         <StickyAction
           notice={
             rematchError && (

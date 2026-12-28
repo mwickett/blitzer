@@ -6,6 +6,7 @@ import {
   createRoundForGame,
   updateRoundScores,
 } from "@/server/mutations/rounds";
+import type { SubmittedScore } from "@/lib/validation/submissions";
 import { calculateRoundScore } from "@/lib/validation/gameRules";
 import { findPlayerScore } from "./utils";
 import {
@@ -23,6 +24,27 @@ export interface ScoringDraft {
   /** Absent for a new round; edits retain the snapshot they were opened from. */
   round?: RoundData;
 }
+
+export interface RoundSubmission {
+  roundNumber: number;
+  /** The saved round being corrected; absent for a new one. */
+  round?: RoundData;
+  scores: SubmittedScore[];
+}
+
+/** Stores a round and answers with it as stored, or says why it can't. */
+export type SaveRound = (
+  gameId: string,
+  submission: RoundSubmission,
+) => Promise<
+  | { ok: true; round: RoundData }
+  | { ok: false; reason: string; message: string }
+>;
+
+const saveRoundToServer: SaveRound = (gameId, { round, roundNumber, scores }) =>
+  round
+    ? updateRoundScores(gameId, round.id, scores, round.revision)
+    : createRoundForGame(gameId, roundNumber, scores);
 
 export function newRoundDraft(
   players: PlayerWithScore[],
@@ -53,6 +75,7 @@ export function useScoringDraft(
   gameId: string,
   initialDraft: () => ScoringDraft | null,
   onSaved: (round: RoundData) => void,
+  saveRound: SaveRound = saveRoundToServer,
 ) {
   const [draft, setDraft] = useState(initialDraft);
   const [isSaving, setIsSaving] = useState(false);
@@ -186,14 +209,11 @@ export function useScoringDraft(
         setError(parsed.error.issues[0].message);
         return;
       }
-      const result = draft.round
-        ? await updateRoundScores(
-            gameId,
-            draft.round.id,
-            parsed.data,
-            draft.round.revision,
-          )
-        : await createRoundForGame(gameId, draft.roundNumber, parsed.data);
+      const result = await saveRound(gameId, {
+        roundNumber: draft.roundNumber,
+        round: draft.round,
+        scores: parsed.data,
+      });
       if (!result.ok) {
         setError(result.message);
         setHasConflict(result.reason !== "invalid_input");

@@ -9,7 +9,11 @@ import { GameOverView } from "./GameOverView";
 import { RoundEditor } from "./RoundEditor";
 import { roundEditButtonId } from "./RoundHistoryTable";
 import { findPlayerScore } from "./utils";
-import { newRoundDraft, useScoringDraft } from "./useScoringDraft";
+import {
+  newRoundDraft,
+  useScoringDraft,
+  type SaveRound,
+} from "./useScoringDraft";
 import {
   type EntryMode,
   type PlayerWithScore,
@@ -39,6 +43,17 @@ function savedEntry(score: RoundScoreData | undefined) {
   };
 }
 
+/** A game kept on this phone, with nothing of it on the server. */
+export interface PhoneGame {
+  saveRound: SaveRound;
+  /** Leaves the first round, before anything is scored, for the setup. */
+  onChangePlayers: () => void;
+  /** Shown under the scoreboard between rounds. */
+  saveOffer: ReactNode;
+  /** The finished game's pinned buttons, in place of rematch and share. */
+  gameOverActions: ReactNode;
+}
+
 interface ScoringShellProps {
   gameId: string;
   currentRoundNumber: number;
@@ -62,6 +77,7 @@ interface ScoringShellProps {
   spotlight?: ReactNode;
   /** Page sections kept above the pinned action: tag, note, photos. */
   extras?: ReactNode;
+  phoneGame?: PhoneGame;
 }
 
 export function ScoringShell(props: ScoringShellProps) {
@@ -86,6 +102,7 @@ function ScoringSession({
   share,
   spotlight,
   extras,
+  phoneGame,
 }: ScoringShellProps) {
   const router = useRouter();
   const [preferredMode, setPreferredMode] = useState(entryMode);
@@ -95,7 +112,12 @@ function ScoringSession({
       ? newRoundDraft(players, currentRoundNumber, preferredMode)
       : null;
   // The save action sends the refreshed page back with its response.
-  const session = useScoringDraft(gameId, initialDraft, setSavedRound);
+  const session = useScoringDraft(
+    gameId,
+    initialDraft,
+    setSavedRound,
+    phoneGame?.saveRound,
+  );
   const { draft, isSaving, hasConflict } = session;
   const returnFocusTo = useRef<string | null>(null);
 
@@ -202,6 +224,8 @@ function ScoringSession({
   const changeMode = (mode: EntryMode) => {
     session.setMode(mode);
     setPreferredMode(mode);
+    // The preference belongs to an account, which a phone game doesn't have.
+    if (phoneGame) return;
     // The preference is a convenience; the draft switches even if it fails.
     saveScoreEntryMode(mode === "total" ? "TOTAL" : "CARDS").catch(() => {});
   };
@@ -387,7 +411,14 @@ function ScoringSession({
           onUpdate={session.update}
           onModeChange={changeMode}
           onSubmit={session.submit}
-          onCancel={rounds.length || isFinished ? session.cancel : undefined}
+          onCancel={
+            rounds.length || isFinished
+              ? session.cancel
+              : phoneGame?.onChangePlayers
+          }
+          cancelLabel={
+            phoneGame && !rounds.length ? "Change players" : undefined
+          }
           notice={notice}
         />
       )}
@@ -413,6 +444,7 @@ function ScoringSession({
                 share={share}
                 spotlight={spotlight}
                 extras={extras}
+                phoneActions={phoneGame?.gameOverActions}
                 onRematch={async () => {
                   const id = await cloneGame(gameId);
                   router.push(`/games/${id}`);
@@ -423,6 +455,7 @@ function ScoringSession({
           ) : (
             <BetweenRoundsView
               extras={extras}
+              saveOffer={phoneGame?.saveOffer}
               recapGameId={recapEnabled ? gameId : undefined}
               players={effectivePlayers}
               rounds={effectiveRounds}
