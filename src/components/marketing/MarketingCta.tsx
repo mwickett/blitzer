@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Show, SignUpButton } from "@clerk/nextjs";
+import { SignUpButton } from "@clerk/nextjs";
 import { usePostHog } from "posthog-js/react";
 import { cn } from "@/lib/utils";
 
@@ -34,12 +34,16 @@ export function MarketingCta({
     <Link
       href={href}
       className={cn(BASE, VARIANTS[variant])}
-      onClick={() =>
-        posthog?.capture("marketing_cta_clicked", {
-          section,
-          destination: href,
-        })
-      }
+      onClick={() => {
+        try {
+          posthog?.capture("marketing_cta_clicked", {
+            section,
+            destination: href,
+          });
+        } catch {
+          // Analytics must not stand between a visitor and the page.
+        }
+      }}
     >
       {children}
     </Link>
@@ -90,11 +94,7 @@ export function SignUpCta({
   );
 }
 
-/**
- * The start-game CTA differs by auth state: a signed-out visitor signs up
- * and lands in a new game, a signed-in one goes straight to /games/new.
- * Clerk's <Show> renders exactly one branch at runtime.
- */
+/** Goes straight to a new game: /games/new works without an account. */
 export function StartGameCta({
   section,
   variant = "primary",
@@ -105,17 +105,8 @@ export function StartGameCta({
   children?: React.ReactNode;
 }) {
   return (
-    <>
-      <Show when="signed-out">
-        <SignUpCta section={section} redirectTo="/games/new" variant={variant}>
-          {children}
-        </SignUpCta>
-      </Show>
-      <Show when="signed-in">
-        <MarketingCta section={section} href="/games/new" variant={variant}>
-          {children}
-        </MarketingCta>
-      </Show>
-    </>
+    <MarketingCta section={section} href="/games/new" variant={variant}>
+      {children}
+    </MarketingCta>
   );
 }

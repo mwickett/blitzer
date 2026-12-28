@@ -6,6 +6,7 @@ jest.mock("server-only", () => ({}));
 const mockRequireSignedIn = jest.fn();
 const mockRequireCircle = jest.fn();
 jest.mock("@/server/pageAuth", () => ({
+  isSignedIn: async () => false,
   requireSignedIn: () => mockRequireSignedIn(),
   requireCircle: () => mockRequireCircle(),
 }));
@@ -20,6 +21,9 @@ jest.mock("@/server/queries/lobbies", () => ({ getPickupLobbyForParticipant: moc
 jest.mock("@/server/queries/playerHighlights", () => ({ getPlayerHighlightsForClerkUser: mockDataLoad }));
 jest.mock("@/server/clerkOrgs", () => ({ getOrgMemberClerkIds: mockDataLoad }));
 jest.mock("@/featureFlags", () => ({ isLlmFeaturesEnabled: mockDataLoad }));
+
+// Browser components; their server actions reach the email client.
+jest.mock("@/server/mutations/rounds", () => ({}));
 
 const GAME_ID = "0b6c0d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
 const props = {
@@ -60,6 +64,13 @@ it.each([
   const { default: page } = await pages[path]();
   await expect(page(props)).rejects.toBe(signedOut);
   expect(guard).toHaveBeenCalledTimes(1);
+  expect(mockDataLoad).not.toHaveBeenCalled();
+});
+
+it("/games/new offers a signed-out visitor a game instead of sign-in", async () => {
+  const { default: page } = await pages["/games/new"]();
+  await page({ ...props, searchParams: Promise.resolve({} as never) });
+  expect(mockRequireSignedIn).not.toHaveBeenCalled();
   expect(mockDataLoad).not.toHaveBeenCalled();
 });
 

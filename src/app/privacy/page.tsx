@@ -8,7 +8,7 @@ export const metadata = pageMetadata({
 });
 
 // Hard-coded on purpose: bump it whenever the policy text changes.
-const EFFECTIVE_DATE = "October 30, 2026";
+const EFFECTIVE_DATE = "December 28, 2026";
 
 export default function PrivacyPage() {
   return (
@@ -36,7 +36,9 @@ export default function PrivacyPage() {
           <li>
             <strong>Game data:</strong> the games you play, the players in
             them, and the scores, notes, tags and photos you add. Guests added
-            to a game are stored by the name the host gives them.
+            to a game are stored by the name the host gives them. A game you
+            score without an account stays in your browser, and we store it
+            only if you save it to an account.
           </li>
           <li>
             <strong>Analytics data:</strong> how people use the site, such as

@@ -384,7 +384,7 @@ describe("shared links", () => {
     (getGameById as jest.Mock).mockResolvedValue(finishedGame);
     render(await GameView({ params: Promise.resolve({ id: "game" }) }));
     expect(screen.getByRole("heading", { name: "Scored with Blitzer" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Start a game" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Start a game" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "How it works" })).toHaveAttribute("href", "/guide");
   });
 
