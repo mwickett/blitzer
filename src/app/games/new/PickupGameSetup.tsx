@@ -13,7 +13,12 @@ import { looksLikeHost } from "@/lib/similarName";
 import { PlayerMark } from "@/components/scoring/PlayerMark";
 import { StickyAction } from "@/components/scoring/StickyAction";
 import type { PickupHost } from "@/server/queries/preferences";
-import { GameKindToggle, TargetPicker, isValidThreshold } from "./setupParts";
+import {
+  GameKindToggle,
+  HostHint,
+  TargetPicker,
+  isValidThreshold,
+} from "./setupParts";
 
 interface GuestDraft {
   id: string;
@@ -177,19 +182,7 @@ export function PickupGameSetup({
                 </button>
               </div>
               {looksLikeHost(guest.name, hostNames) && (
-                <p
-                  role="status"
-                  className="px-1 pb-1.5 text-[13px] leading-snug text-textBody"
-                >
-                  Is this you? You&rsquo;re already in the game.{" "}
-                  <button
-                    type="button"
-                    onClick={() => removeGuest(guest.id)}
-                    className="font-semibold text-brandAccent underline underline-offset-4"
-                  >
-                    Remove this guest
-                  </button>
-                </p>
+                <HostHint onRemove={() => removeGuest(guest.id)} />
               )}
             </li>
           ))}

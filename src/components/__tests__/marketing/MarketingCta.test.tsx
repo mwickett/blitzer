@@ -31,7 +31,7 @@ jest.mock("@clerk/nextjs", () => ({
   ),
 }));
 
-import { MarketingCta, StartGameCta } from "@/components/marketing/MarketingCta";
+import { MarketingCta, SignUpCta, StartGameCta } from "@/components/marketing/MarketingCta";
 
 describe("MarketingCta", () => {
   beforeEach(() => mockCapture.mockClear());
@@ -68,19 +68,37 @@ describe("MarketingCta", () => {
 describe("StartGameCta", () => {
   beforeEach(() => mockCapture.mockClear());
 
-  it("signs a visitor up straight into a new game and counts the click", async () => {
+  it("opens a new game without asking for an account, and counts the click", async () => {
     const user = userEvent.setup();
     render(<StartGameCta section="hero" />);
 
-    expect(screen.getByTestId("sign-up")).toHaveAttribute("data-redirect", "/games/new");
-    // A visitor who already has an account and signs in lands there too.
-    expect(screen.getByTestId("sign-up")).toHaveAttribute(
-      "data-sign-in-redirect",
-      "/games/new",
-    );
-    await user.click(screen.getByRole("button", { name: "Start a game" }));
+    const link = screen.getByRole("link", { name: "Start a game" });
+    expect(link).toHaveAttribute("href", "/games/new");
+    await user.click(link);
     expect(mockCapture).toHaveBeenCalledWith("marketing_cta_clicked", {
       section: "hero",
+      destination: "/games/new",
+    });
+  });
+});
+
+describe("SignUpCta", () => {
+  beforeEach(() => mockCapture.mockClear());
+
+  it("lands new and returning players on the same page and counts the click", async () => {
+    const user = userEvent.setup();
+    render(
+      <SignUpCta section="guest_invite" redirectTo="/dashboard">
+        Create a free account
+      </SignUpCta>,
+    );
+
+    const signUp = screen.getByTestId("sign-up");
+    expect(signUp).toHaveAttribute("data-redirect", "/dashboard");
+    expect(signUp).toHaveAttribute("data-sign-in-redirect", "/dashboard");
+    await user.click(screen.getByRole("button", { name: "Create a free account" }));
+    expect(mockCapture).toHaveBeenCalledWith("marketing_cta_clicked", {
+      section: "guest_invite",
       destination: "sign-up",
     });
   });

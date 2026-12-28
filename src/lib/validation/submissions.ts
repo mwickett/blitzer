@@ -151,6 +151,57 @@ export const scoreWriteSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+// A few seconds of clock drift is normal; a phone set to next year is not, so
+// times are read here and held to the present where they are stored.
+const phoneTimeSchema = z.iso.datetime().transform((value) => new Date(value));
+
+/** Far beyond a real game (a round is worth points to someone), but bounded. */
+export const MAX_PHONE_ROUNDS = 100;
+
+/**
+ * A game scored in the browser before its host had an account. Every player,
+ * host included, is scored by `guestId`, which is their id in `players`.
+ */
+export const phoneGameSchema = z
+  .object({
+    id: z.uuid(),
+    startedAt: phoneTimeSchema,
+    endedAt: phoneTimeSchema.optional(),
+    winThreshold: z.number().int().min(25).max(200),
+    players: z
+      .array(
+        z.object({ id: z.uuid(), name: guestNameSchema, isHost: z.boolean() }),
+      )
+      .min(2)
+      .max(GAME_RULES.MAX_PLAYERS),
+    rounds: z
+      .array(z.object({ savedAt: phoneTimeSchema, scores: submittedScoresSchema }))
+      .max(MAX_PHONE_ROUNDS),
+  })
+  .superRefine((game, ctx) => {
+    const roster = new Set(game.players.map((player) => player.id));
+    if (
+      roster.size !== game.players.length ||
+      game.players.filter((player) => player.isHost).length !== 1
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "A game needs one host, and each player once.",
+      });
+    }
+    const matches = game.rounds.every(
+      ({ scores }) =>
+        scores.length === roster.size &&
+        scores.every((score) => score.guestId && roster.has(score.guestId)),
+    );
+    if (!matches) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Every round needs a score for each player.",
+      });
+    }
+  });
+
 // Shape check only; normalizeDashboardLayout drops unknown card ids.
 const dashboardCardIdsSchema = z.array(z.string().max(40)).max(50);
 export const dashboardLayoutSchema = z

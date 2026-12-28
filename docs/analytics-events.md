@@ -25,12 +25,23 @@ Every PostHog product event Blitzer sends, where it fires, and what it carries. 
 | `game_over_rematch` | "Play again" is tapped on the finished screen | `player_count` |
 | `game_over_back_to_games` | "Back to games" is tapped on the finished screen | none |
 | `home_same_table_again` | "Same table again" is tapped on Home, which seats the last finished game's players in a new game | `player_count` |
-| `similar_guest_name_warned` | On the pickup setup screen, a guest's name looks like the host's own, so the "Is this you?" hint shows (once per guest row) | none |
+| `similar_guest_name_warned` | On the pickup setup screen, signed in or out, a guest's name looks like the host's own, so the "Is this you?" hint shows (once per guest row) | none |
 | `game_result_shared` | "Share result" on a finished game shares or copies it (closing the share sheet is not counted) | `game_id`, `method` (`image` for the recap picture, `link`, `copy`) |
 | `game_over_guest_invite` | A guest invite is shared or copied from the finished screen (closing the share sheet is not counted) | `method` (`share`, `copy`), `guest_count` |
 | `year_in_blitz_shared` | "Share your year" or "Share the Circle's year" shares or saves the year's picture (closing the share sheet is not counted) | `scope` (`player`, `circle`), `year`, `method` (`image` through the share sheet, `download` where the device can't share files) |
 
 `entry_duration_ms` runs from the first value typed into the draft to the successful save, so it measures entry effort rather than how long the round took to play. It is `null` when a save happens without any typing (for example, resubmitting an unchanged edit).
+
+## Signed-out games (client)
+
+A visitor can score a whole game on `/games/new` without an account. It stays in the browser, so these are the only record of it until `signed_out_game_claimed`. The `scoring_*` events above fire too, with the id the game keeps once it is saved.
+
+| Event | Fires when | Properties |
+| --- | --- | --- |
+| `signed_out_game_started` | "Start game" or "Play again" starts a game without an account | `player_count`, `win_threshold` |
+| `signed_out_round_recorded` | A new round is kept on the phone | `round_number`, `player_count`, `entry_mode` |
+| `signed_out_game_finished` | A round finishes the game | `round_count`, `player_count` |
+| `signed_out_save_tapped` | An offer to save the game is tapped, which opens sign-up | `placement` (`between_rounds`, `game_over`, `setup`), `round_count` |
 
 ## Game lifecycle (server)
 
@@ -46,6 +57,7 @@ Every PostHog product event Blitzer sends, where it fires, and what it carries. 
 | `round_corrected` | A saved round is changed, from the scoring screen or over MCP (server) | same as `round_recorded` |
 | `update_game_as_finished` | A round save completes the game | `game_id`, `game_kind`, `source` (who saved the final round), `round_count`, `player_count`, `guest_count`, `duration_minutes` (from the game's start) |
 | `game_reopened_after_edit` | An edit drops the leader back under the threshold | `game_id`, `game_kind`, `source`, `round_count` |
+| `signed_out_game_claimed` | A game scored without an account is saved to one after signing up or in. Its earlier rounds don't fire `round_recorded` or `update_game_as_finished`; rounds added after it do | `game_id`, `player_count`, `round_count`, `is_finished` |
 | `create_pickup_game` / `create_pickup_game_rejected` | A pickup lobby is created, or creation is refused | `game_id`, `guest_player_count`, `win_threshold` / `reason` |
 | `join_pickup_game` / `join_pickup_game_rejected` | A player joins a lobby, or the join is refused | `game_id` / `reason`, optional `game_id` |
 | `start_pickup_game` / `start_pickup_game_rejected` | The host starts a lobby, or the start is refused | `game_id` / `reason`, `game_id` |
@@ -121,4 +133,4 @@ Signed-out visitors to `/start` are counted by its pageviews, and its buttons se
 - **Do games get abandoned?** `create_game` and `start_pickup_game` that never reach `update_game_as_finished` for the same `game_id`.
 - **Do the printed sheets and cards get used?** Pageviews of `/start` plus `start_link_opened` count the code being scanned; `printable_print_clicked` by `printable` shows what gets printed.
 - **How often do two devices collide?** `scoring_round_conflict` by `reason`.
-- **Where do new accounts come from?** `user_signed_up` counts them. For the source, run a funnel from `marketing_cta_clicked` with `destination` = `sign-up`, broken down by `section`, to `user_signed_up`: the browser's earlier clicks join the new account when it identifies after sign-up. Pickup players who sign up to join show as `user_signed_up` followed by `join_pickup_game`. Sign-ups from the nav bar and on another device have no click before them.
+- **Where do new accounts come from?** `user_signed_up` counts them. For the source, run a funnel from `marketing_cta_clicked`, broken down by `section`, through `signed_out_game_started`, `signed_out_round_recorded` and `signed_out_save_tapped` to `user_signed_up` and `signed_out_game_claimed`. (Until January 2027 "Start a game" opened sign-up directly, with `destination` = `sign-up`.) The browser's earlier events join the new account when it identifies after sign-up. Pickup players who sign up to join show as `user_signed_up` followed by `join_pickup_game`. Sign-ups from the nav bar and on another device have no click before them.

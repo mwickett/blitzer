@@ -54,7 +54,11 @@ const TOPICS = [
 
 const FAQ = [
   {
-    q: "Do all the players need an account?",
+    q: "Do I need an account to keep score?",
+    a: "No. Start a game, type in the names and score it on your phone. The game stays on that phone until you make a free account, which saves it and adds it to your stats.",
+  },
+  {
+    q: "Do the other players need accounts?",
     a: "Anyone joining from their own phone does. They sign in as they scan the code, and it is free. If someone would rather not make one, the host can add them as a guest instead. Guests are scored exactly like everyone else; they just cannot open the game themselves.",
   },
   {
