@@ -21,6 +21,10 @@ describe("calcTrackBounds", () => {
     const bounds = calcTrackBounds([10, 20], 50);
     expect(bounds.max).toBe(50);
   });
+
+  it("starts at -10 before anyone has a score", () => {
+    expect(calcTrackBounds([], 75)).toEqual({ min: -10, max: 75 });
+  });
 });
 
 describe("scoreToPosition", () => {
@@ -110,5 +114,17 @@ describe("groupMarkers", () => {
     const groups = groupMarkers(markers, 8, -10, 75);
     expect(groups).toHaveLength(1);
     expect(groups[0].markers).toHaveLength(3);
+  });
+
+  it("places a pill at its players' average score", () => {
+    const at = (score: number): TrackMarker => ({ id: `${score}`, name: "", score, color: "" });
+    // On a track from 0 to 100 a score is its own position.
+    const groups = groupMarkers([at(10), at(14), at(60), at(66)], 8, 0, 100);
+    expect(groups.map((group) => group.position)).toEqual([12, 63]);
+  });
+
+  it("splits two players exactly the threshold apart", () => {
+    const at = (score: number): TrackMarker => ({ id: `${score}`, name: "", score, color: "" });
+    expect(groupMarkers([at(10), at(18)], 8, 0, 100)).toHaveLength(2);
   });
 });

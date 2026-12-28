@@ -15,6 +15,8 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
+    "test:dates": "node scripts/test-dates.mjs",
+    "test:mutation": "npx -y -p @stryker-mutator/core@10.3.0 -p @stryker-mutator/jest-runner@10.3.0 stryker run",
     "test:integration": "node scripts/test-integration.mjs",
     "db:seed": "tsx prisma/seed.ts",
     "postinstall": "prisma generate",

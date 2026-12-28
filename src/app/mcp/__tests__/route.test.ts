@@ -1,6 +1,3 @@
-/**
- * @jest-environment node
- */
 import { generateKeyPairSync } from "node:crypto";
 import { SignJWT, importPKCS8 } from "jose";
 
@@ -73,6 +70,15 @@ function clerkApiError(status: number, message: string) {
     { status, headers: { "content-type": "application/json" } },
   );
 }
+
+// Clerk's reporter batches events and sends them on its own timer. Fake that
+// timer, and send what each test queued before the next one starts.
+beforeEach(() => {
+  jest.useFakeTimers({ doNotFake: ["nextTick", "queueMicrotask", "setImmediate"] });
+});
+afterEach(async () => {
+  await jest.runOnlyPendingTimersAsync();
+});
 
 const realFetch = global.fetch;
 beforeAll(() => {
@@ -399,8 +405,7 @@ describe("Clerk MCP analytics", () => {
     reports.length = 0;
     await (await POST(callTool("oat_good"))).text();
     await POST(callTool(undefined));
-    // The reporter batches and flushes on its own timer outside a Next request.
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await jest.runOnlyPendingTimersAsync();
     const events = reports.flatMap((report) => report.events);
     const toolCall = events.find((event) => event.tool_name === "list_circles");
     expect(toolCall).toEqual(

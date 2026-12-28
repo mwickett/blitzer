@@ -996,6 +996,52 @@ describe("Game Mutations", () => {
       expect(rows.map((row: { deck: string | null }) => row.deck)).toEqual(["pump", null, null, "bucket"]);
     });
 
+    it("seats players in the colour picked for this game, then their saved one, then a free one", async () => {
+      mockGetOrganizationMembershipList.mockResolvedValue({
+        data: ["c1", "c2", "c3"].map((userId) => ({ publicUserData: { userId } })),
+      });
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([
+        { id: "p1", clerk_user_id: "c1", accentColor: "#c44536", preferredDeck: null },
+        { id: "p2", clerk_user_id: "c2", accentColor: "#2f7a45", preferredDeck: null },
+        { id: "p3", clerk_user_id: "c3", accentColor: null, preferredDeck: null },
+      ]);
+
+      await createGame([{ id: "p1", accentColor: "#6b4f8f" }, { id: "p2" }, { id: "p3" }]);
+
+      const { data: rows } = (prisma.gamePlayers.createMany as jest.Mock).mock.calls[0][0];
+      expect(rows.map((row: { accentColor: string }) => row.accentColor)).toEqual([
+        "#6b4f8f",
+        "#2f7a45",
+        "#356f9f",
+      ]);
+    });
+
+    it("tidies guest names and counts the table without naming anyone", async () => {
+      (prisma.guestUser.create as jest.Mock).mockResolvedValue({ id: "guest-db" });
+      mockGetOrganizationMembershipList.mockResolvedValue({ data: [{ publicUserData: { userId: "c1" } }] });
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([
+        { id: "p1", clerk_user_id: "c1", accentColor: null, preferredDeck: "pump" },
+      ]);
+
+      await createGame([{ id: "p1" }, { id: "temp-guest", username: "  Gran ", isGuest: true }], 100);
+
+      expect((prisma.guestUser.create as jest.Mock).mock.calls[0][0].data.name).toBe("Gran");
+      expect(mockCapture).toHaveBeenCalledWith({
+        distinctId: mockUserId,
+        event: "create_game",
+        properties: {
+          gameId: "new-game-id",
+          game_id: "new-game-id",
+          playerCount: 2,
+          guestPlayerCount: 1,
+          returning_guest_count: 0,
+          deck_count: 1,
+          win_threshold: 100,
+          source: "app",
+        },
+      });
+    });
+
     it("rejects an unknown deck", async () => {
       const result = await createGame([
         { id: "a", username: "A", isGuest: true, deck: "spoon" as never },

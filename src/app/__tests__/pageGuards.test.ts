@@ -1,4 +1,3 @@
-/** @jest-environment node */
 // Replaces the old middleware route matcher: each protected page must check
 // sign-in (and a Circle where needed) itself, before it loads any data.
 jest.mock("server-only", () => ({}));

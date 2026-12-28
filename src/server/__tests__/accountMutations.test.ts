@@ -1,4 +1,3 @@
-/** @jest-environment node */
 import { auth } from "@clerk/nextjs/server";
 import { deleteOwnAccount } from "../users/deactivate";
 import { deleteMyAccount } from "../mutations/account";

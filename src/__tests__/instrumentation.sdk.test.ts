@@ -1,4 +1,3 @@
-/** @jest-environment node */
 import * as Sentry from "@sentry/nextjs";
 import { onRequestError } from "../instrumentation";
 

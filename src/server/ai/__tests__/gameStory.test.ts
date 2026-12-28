@@ -1,4 +1,3 @@
-/** @jest-environment node */
 import { MockLanguageModelV3 } from "ai/test";
 import {
   buildGameStoryPrompt,

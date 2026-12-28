@@ -317,4 +317,129 @@ describe("transformGameData", () => {
     expect(transformGameData(game).every((p) => !p.isWinner)).toBe(true);
   });
 
+  describe("choosing the winner", () => {
+    const players = ["ann", "bea", "cal"].map((id) => ({ userId: id, username: id }));
+    /** One line per round: what each player scored, in seat order. */
+    const played = (...rounds: [cards: number, pile: number][][]) =>
+      createMockGame(
+        players.slice(0, rounds[0].length),
+        rounds.map((lines, index) => ({
+          roundNumber: index + 1,
+          scores: lines.map(([totalCardsPlayed, blitzPileRemaining], seat) => ({
+            userId: players[seat].userId,
+            totalCardsPlayed,
+            blitzPileRemaining,
+          })),
+        })),
+        50,
+      );
+
+    it("gives the game to the highest total when several players pass the target", () => {
+      const game = played(
+        [[30, 0], [40, 0], [30, 0]],
+        [[21, 0], [22, 0], [25, 0]],
+      );
+      expect(getGameCompletion(game).winnerId).toBe("bea");
+      expect(transformGameData(game).filter((p) => p.isWinner).map((p) => p.id)).toEqual(["bea"]);
+    });
+
+    it("ignores a small Blitz pile when the totals are not tied", () => {
+      // Bea ends the last round with nothing left, but Ann has more points.
+      const game = played([[40, 0], [30, 0]], [[24, 2], [21, 0]]);
+      expect(getGameCompletion(game).winnerId).toBe("ann");
+    });
+
+    it("breaks a tie on the last round played, whatever order rounds are stored in", () => {
+      // Tied on 50. Ann blitzed first, Bea blitzed last.
+      const game = played([[30, 0], [32, 1]], [[24, 2], [20, 0]]);
+      expect(getGameCompletion(game).winnerId).toBe("bea");
+      game.rounds.reverse();
+      expect(getGameCompletion(game).winnerId).toBe("bea");
+    });
+
+    it("lets a guest win a tie on the Blitz pile", () => {
+      const game = played([[30, 0], [30, 0]], [[26, 3], [20, 0]]);
+      game.players[1] = {
+        ...game.players[1],
+        userId: null,
+        guestId: "gran",
+        user: null,
+        guestUser: { name: "Gran" },
+      };
+      game.rounds.forEach((round) => {
+        round.scores[1] = { ...round.scores[1], userId: null, guestId: "gran" };
+      });
+      expect(getGameCompletion(game)).toMatchObject({ winnerId: "gran", isGuestWinner: true });
+    });
+
+    it("picks the same winner of an exact tie whatever the seating order", () => {
+      const game = played([[30, 0], [30, 0]], [[25, 0], [25, 0]]);
+      expect(getGameCompletion(game).winnerId).toBe("ann");
+      game.players.reverse();
+      expect(getGameCompletion(game).winnerId).toBe("ann");
+    });
+
+    it("counts a typed total as a full Blitz pile when breaking a tie", () => {
+      const game = played([[30, 0], [30, 0]], [[25, 0], [29, 2]]);
+      game.rounds[1].scores[0] = {
+        userId: "ann",
+        guestId: null,
+        totalCardsPlayed: null,
+        blitzPileRemaining: null,
+        typedScore: 25,
+      };
+      expect(getGameCompletion(game).winnerId).toBe("bea");
+    });
+
+    it("only asks to finish a game that has a winner and is still open", () => {
+      const won = played([[40, 0], [10, 2]], [[20, 0], [10, 2]]);
+      expect(getGameCompletion(won).gameShouldBeFinalized).toBe(true);
+      expect(getGameCompletion({ ...won, isFinished: true })).toMatchObject({
+        winnerId: "ann",
+        gameShouldBeFinalized: false,
+      });
+      const open = played([[20, 0], [10, 2]]);
+      expect(getGameCompletion(open)).toEqual({
+        winnerId: null,
+        isGuestWinner: false,
+        gameShouldBeFinalized: false,
+      });
+    });
+
+    it("says a player with an account is not a guest winner, wherever they sit", () => {
+      const game = played([[10, 1], [40, 0]], [[10, 1], [20, 0]]);
+      game.players[0] = { ...game.players[0], userId: null, guestId: "gran" };
+      expect(getGameCompletion(game)).toMatchObject({ winnerId: "bea", isGuestWinner: false });
+    });
+  });
+
+  it("lists each player's rounds in playing order, with their name, colour and guest status", () => {
+    const game: ScoredGame = {
+      isFinished: false,
+      winThreshold: 75,
+      players: [
+        { id: "s1", userId: "ann", guestId: null, accentColor: "#356f9f", user: { username: "Ann" }, guestUser: null },
+        { id: "s2", userId: null, guestId: "gran", accentColor: null, user: null, guestUser: { name: "Gran" } },
+      ],
+      rounds: [
+        { round: 2, scores: [
+          { userId: "ann", guestId: null, totalCardsPlayed: 12, blitzPileRemaining: 0 },
+          { userId: null, guestId: "gran", totalCardsPlayed: 9, blitzPileRemaining: 1 },
+        ] },
+        // Gran sat out the first round.
+        { round: 1, scores: [
+          { userId: "ann", guestId: null, totalCardsPlayed: 5, blitzPileRemaining: 0 },
+        ] },
+      ],
+    };
+    expect(transformGameData(game)).toEqual([
+      { id: "ann", username: "Ann", isGuest: false, accentColor: "#356f9f", scoresByRound: [5, 12], total: 17, isInLead: true, isWinner: false },
+      { id: "gran", username: "Gran", isGuest: true, accentColor: null, scoresByRound: [0, 7], total: 7, isInLead: false, isWinner: false },
+    ]);
+  });
+
+  it("shows nobody in the lead before the first round", () => {
+    const game = createMockGame([{ userId: "a", username: "A" }, { userId: "b", username: "B" }], []);
+    expect(transformGameData(game).some((p) => p.isInLead || p.isWinner)).toBe(false);
+  });
 });

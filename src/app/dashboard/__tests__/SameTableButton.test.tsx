@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { SameTableButton } from "../_components/SameTableButton";
 
 const mockClone = jest.fn();
@@ -19,9 +19,9 @@ beforeEach(() => {
 describe("SameTableButton", () => {
   it("deals the same players into a new game and opens it", async () => {
     render(<SameTableButton gameId="game-1" playerCount={4} />);
-    fireEvent.click(screen.getByRole("button", { name: "Same table again" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Same table again" })); });
 
-    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/games/game-2"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/games/game-2");
     expect(mockClone).toHaveBeenCalledWith("game-1");
     // Counts only: no names, ids or game links in analytics.
     expect(mockCapture).toHaveBeenCalledWith("home_same_table_again", { player_count: 4 });
@@ -52,8 +52,8 @@ describe("SameTableButton", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("A player is no longer in this Circle");
     expect(mockRouter.push).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Same table again" }));
-    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/games/game-2"));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Same table again" })); });
+    expect(mockRouter.push).toHaveBeenCalledWith("/games/game-2");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -63,7 +63,7 @@ describe("SameTableButton", () => {
     });
     render(<SameTableButton gameId="game-1" playerCount={2} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Same table again" }));
-    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/games/game-2"));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Same table again" })); });
+    expect(mockRouter.push).toHaveBeenCalledWith("/games/game-2");
   });
 });

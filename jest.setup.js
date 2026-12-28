@@ -4,6 +4,21 @@ import { TextDecoder, TextEncoder } from 'util'
 global.TextDecoder = TextDecoder
 global.TextEncoder = TextEncoder
 
+// Pin Date to the moment set in jest.config.js. Timers stay real unless a test
+// calls jest.useFakeTimers(), which starts from the same moment.
+const pinClock = () =>
+  jest.useFakeTimers({
+    doNotFake: [
+      'hrtime', 'nextTick', 'performance', 'queueMicrotask',
+      'requestAnimationFrame', 'cancelAnimationFrame',
+      'requestIdleCallback', 'cancelIdleCallback',
+      'setImmediate', 'clearImmediate',
+      'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout',
+    ],
+  })
+pinClock() // for fixtures built while the file loads
+beforeEach(pinClock)
+
 // Domain/component tests assert events without running Next background tasks.
 // telemetry.test.ts unmocks this boundary to verify actual deferred delivery.
 jest.mock('@/server/telemetry', () => ({

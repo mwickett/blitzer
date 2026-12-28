@@ -43,6 +43,7 @@
   "exclude": [
     "node_modules",
     ".claude",
-    ".worktrees"
+    ".worktrees",
+    ".stryker-tmp"
   ]
 }

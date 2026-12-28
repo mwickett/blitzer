@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import CircleSetup from "../CircleSetup";
 import CircleSetupPage from "../page";
 
@@ -91,8 +91,8 @@ it("allows retry after invitation acceptance fails", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Join" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Please try again");
   expect(mockSetActive).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Join" }));
-  await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/dashboard"));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Join" })); });
+  expect(mockReplace).toHaveBeenCalledWith("/dashboard");
   expect(mockAccept).toHaveBeenCalledTimes(2);
 });
 
@@ -102,8 +102,8 @@ it("retries activation without accepting an already-accepted invitation again", 
   fireEvent.click(screen.getByRole("button", { name: "Join" }));
   await screen.findByRole("alert");
   expect(screen.queryByRole("button", { name: "Join" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Open Game night" }));
-  await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/dashboard"));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open Game night" })); });
+  expect(mockReplace).toHaveBeenCalledWith("/dashboard");
   expect(mockAccept).toHaveBeenCalledTimes(1);
   expect(mockSetActive).toHaveBeenCalledTimes(2);
 });
@@ -111,8 +111,8 @@ it("retries activation without accepting an already-accepted invitation again", 
 it("allows an existing membership to be activated with no active Circle", async () => {
   mockState.memberships = [{ organization: { id: "existing-circle", name: "Family" } }];
   render(<CircleSetup />);
-  fireEvent.click(screen.getByRole("button", { name: "Open" }));
-  await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/dashboard"));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open" })); });
+  expect(mockReplace).toHaveBeenCalledWith("/dashboard");
   expect(mockSetActive).toHaveBeenCalledWith({ organization: "existing-circle" });
   expect(mockAccept).not.toHaveBeenCalled();
 });

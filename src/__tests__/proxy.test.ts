@@ -1,6 +1,3 @@
-/**
- * @jest-environment node
- */
 import { NextRequest } from "next/server";
 
 jest.mock("@clerk/nextjs/server", () => ({

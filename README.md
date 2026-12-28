@@ -41,6 +41,8 @@ npm test -- --runInBand
 npm run test:integration
 ```
 
+See [docs/testing.md](docs/testing.md) for how tests are written, plus `npm run test:dates` and `npm run test:mutation`.
+
 Jest discovers tests under `src/`, so nested agent worktrees are excluded. PostgreSQL integration tests require Docker: the runner creates a PostgreSQL 17 container on a random loopback port, overrides `DATABASE_URL`, applies the migration history, tests transactions/read models/fixtures, and removes the container. It never uses the configured development or production database.
 
 CI also runs `npx next build` with synthetic initialization credentials. That build check does not run migrations or seed data. Browser verification still matters for auth hydration, Circle invitations, shared pickup scoring, historical edits, and mobile score entry.

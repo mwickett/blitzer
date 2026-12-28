@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import Page, { metadata } from "@/app/guide/play-with-claude-and-chatgpt/page";
 import sitemap from "@/app/sitemap";
 
@@ -35,10 +35,8 @@ describe("/guide/play-with-claude-and-chatgpt", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: "Copy" })[0]);
 
+    expect(await screen.findByText("Address copied")).toBeInTheDocument();
     expect(writeText).toHaveBeenCalledWith("https://www.blitzer.fun/mcp");
-    await waitFor(() =>
-      expect(screen.getByText("Address copied")).toBeInTheDocument(),
-    );
   });
 
   it("is a listed guide page that shares as itself", () => {

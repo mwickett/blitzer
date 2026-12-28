@@ -1,4 +1,3 @@
-/** @jest-environment node */
 import { clerkClient } from "@clerk/nextjs/server";
 import prisma from "../db/db";
 import { deactivateUser, deleteOwnAccount } from "../users/deactivate";
