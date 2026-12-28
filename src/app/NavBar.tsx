@@ -243,7 +243,10 @@ export default function NavBar({
               {/* A game page ends on its own pinned action instead. */}
               {gameRoute ? null : <AppFooter />}
             </Show>
-            <Show when="signed-out">{footer}</Show>
+            {/* A new game is played right here, above its own pinned action. */}
+            {pathName === "/games/new" ? null : (
+              <Show when="signed-out">{footer}</Show>
+            )}
           </>
         ) : (
           footer

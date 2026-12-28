@@ -50,8 +50,9 @@ export function RememberSection() {
             sits in one place instead of on whichever napkin survived.
           </p>
           <p className="mt-3 text-base leading-relaxed text-textBody">
-            Every finished game also gets a link anyone can open. No account, no
-            app, just send it to the group chat.
+            Every finished game in your account also gets a link anyone can
+            open. They need no account and no app, so just send it to the group
+            chat.
           </p>
         </div>
       </div>

@@ -1,4 +1,8 @@
-import { MarketingCta, SignUpCta } from "@/components/marketing/MarketingCta";
+import {
+  MarketingCta,
+  SignUpCta,
+  StartGameCta,
+} from "@/components/marketing/MarketingCta";
 
 /**
  * Shown under a game to signed-out viewers, who mostly arrive from a shared
@@ -29,9 +33,7 @@ export default function ScoredWithBlitzer({ invite }: { invite: boolean }) {
           </SignUpCta>
         ) : (
           <>
-            <SignUpCta section="shared_game" redirectTo="/games/new">
-              Start a game
-            </SignUpCta>
+            <StartGameCta section="shared_game" />
             <MarketingCta section="shared_game" href="/guide" variant="ghost">
               How it works
             </MarketingCta>

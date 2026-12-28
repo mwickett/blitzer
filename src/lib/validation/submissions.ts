@@ -7,13 +7,23 @@ import {
 } from "./gameRules";
 import { scoreValidationSchema } from "./schema";
 import { DECK_IDS } from "@/lib/scoring/decks";
-import { GAME_NOTE_MAX_LENGTH, GAME_TAG_MAX_LENGTH } from "./limits";
+import {
+  GAME_NOTE_MAX_LENGTH,
+  GAME_TAG_MAX_LENGTH,
+  MAX_PHONE_ROUNDS,
+} from "./limits";
 
 export { GAME_NOTE_MAX_LENGTH, GAME_TAG_MAX_LENGTH };
 
 export const winThresholdSchema = z.number().int().min(25).max(200).default(75);
 export const deckSchema = z.enum(DECK_IDS);
-export const guestNameSchema = z.string().trim().min(1).max(50);
+export const guestNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(50)
+  // PostgreSQL can't store a NUL character.
+  .refine((name) => !name.includes("\0"));
 export const pickupGameSchema = z.object({
   winThreshold: winThresholdSchema,
   guestNames: z
@@ -150,6 +160,55 @@ export const scoreWriteSchema = z.discriminatedUnion("kind", [
     scores: submittedScoresSchema,
   }),
 ]);
+
+// A phone's clock can be wrong or move back mid-game. That is no reason to
+// refuse a real game, so times are only read here; `claimPhoneGame` puts them
+// in order and holds them to the present.
+const phoneTimeSchema = z.iso.datetime().transform((value) => new Date(value));
+
+/**
+ * A game scored in the browser before its host had an account. Every player,
+ * host included, is scored by `guestId`, which is their id in `players`.
+ */
+export const phoneGameSchema = z
+  .object({
+    id: z.uuid(),
+    startedAt: phoneTimeSchema,
+    endedAt: phoneTimeSchema.optional(),
+    winThreshold: z.number().int().min(25).max(200),
+    players: z
+      .array(
+        z.object({ id: z.uuid(), name: guestNameSchema, isHost: z.boolean() }),
+      )
+      .min(2)
+      .max(GAME_RULES.MAX_PLAYERS),
+    rounds: z
+      .array(z.object({ savedAt: phoneTimeSchema, scores: submittedScoresSchema }))
+      .max(MAX_PHONE_ROUNDS),
+  })
+  .superRefine((game, ctx) => {
+    const roster = new Set(game.players.map((player) => player.id));
+    if (
+      roster.size !== game.players.length ||
+      game.players.filter((player) => player.isHost).length !== 1
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "A game needs one host, and each player once.",
+      });
+    }
+    const matches = game.rounds.every(
+      ({ scores }) =>
+        scores.length === roster.size &&
+        scores.every((score) => score.guestId && roster.has(score.guestId)),
+    );
+    if (!matches) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Every round needs a score for each player.",
+      });
+    }
+  });
 
 // Shape check only; normalizeDashboardLayout drops unknown card ids.
 const dashboardCardIdsSchema = z.array(z.string().max(40)).max(50);

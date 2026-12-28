@@ -8,7 +8,7 @@ export const metadata = pageMetadata({
 });
 
 // Hard-coded on purpose: bump it whenever the terms change.
-const EFFECTIVE_DATE = "October 30, 2026";
+const EFFECTIVE_DATE = "December 28, 2026";
 
 export default function TermsPage() {
   return (
@@ -33,10 +33,12 @@ export default function TermsPage() {
 
         <h2>2. Accounts and access</h2>
         <p>
-          You need an account to host a game, join one from your own device, or
-          keep stats. A host can add people without an account as guests, and
-          anyone can view a finished game&apos;s page from its link. If you have
-          an account, you are responsible for keeping it secure.
+          You can score a game on your own phone without an account. You need an
+          account to save a game, host one that others join, join one from your
+          own device, or keep stats. A host can add people without an account as
+          guests, and anyone can view a saved game&apos;s page from its link once
+          it is finished. If you have an account, you are responsible for keeping
+          it secure.
         </p>
 
         <h2>3. Prohibited use</h2>

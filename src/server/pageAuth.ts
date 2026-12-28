@@ -11,6 +11,11 @@ export async function requireSignedIn() {
   return auth.protect();
 }
 
+/** For pages that also have something to show a signed-out visitor. */
+export async function isSignedIn() {
+  return !!(await auth()).userId;
+}
+
 /**
  * For pages that only make sense inside an active Circle. Pickup players can
  * be signed in without one, so they are sent to Circle setup instead.

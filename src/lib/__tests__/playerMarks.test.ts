@@ -35,4 +35,9 @@ describe("playerMarkLabels", () => {
     ]);
     expect(new Set(labels).size).toBe(8);
   });
+
+  it("gives blank names no mark, so they don't count up", () => {
+    expect(playerMarkLabels(["", ""])).toEqual(["", ""]);
+    expect(playerMarkLabels(["Ana", "", " "])).toEqual(["A", "", ""]);
+  });
 });
