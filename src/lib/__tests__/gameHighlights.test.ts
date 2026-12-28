@@ -93,6 +93,47 @@ describe("findGameHighlights", () => {
   it("returns nothing without rounds", () => {
     expect(highlights({ a: [], b: [], c: [] }, "a")).toEqual([]);
   });
+
+  const kinds = (...args: Parameters<typeof highlights>) => highlights(...args).map((h) => h.kind);
+
+  it("needs the winner alone in front after every round for wire to wire", () => {
+    expect(kinds({ a: [20, 20, 20, 20], b: [20, 1, 1, 1], c: [0, 0, 0, 0] }, "a")).not.toContain("wire_to_wire");
+  });
+
+  it("calls it a comeback from exactly 15 points back, and says when it was worst first", () => {
+    // Alice is 15 behind after round 1 and again after round 2.
+    expect(highlights({ a: [0, 5, 60], b: [15, 5, 0], c: [0, 0, 0] }, "a")).toContainEqual({
+      kind: "comeback", playerId: "a", deficit: 15, roundNumber: 1,
+    });
+    expect(kinds({ a: [0, 5, 60], b: [14, 5, 0], c: [0, 0, 0] }, "a")).not.toContain("comeback");
+  });
+
+  it("measures a photo finish between the top two, wherever they sit", () => {
+    expect(highlights({ c: [5], a: [75], b: [70] }, "a")).toContainEqual({ kind: "photo_finish", playerId: "a", margin: 5 });
+    expect(kinds({ a: [76], b: [70], c: [5] }, "a")).not.toContain("photo_finish");
+    expect(kinds({ a: [5], b: [4], c: [80] }, "c")).not.toContain("photo_finish");
+  });
+
+  it("only calls a snipe when everyone else went below zero", () => {
+    expect(kinds({ a: [12], b: [-4], c: [0] }, "a")).not.toContain("lone_survivor");
+    expect(kinds({ a: [12], b: [3], c: [-4] }, "a")).not.toContain("lone_survivor");
+    const pair = findGameHighlights({
+      players: players.slice(0, 2),
+      winnerId: "a",
+      scoresByRound: { a: [80], b: [-4] },
+      deltasByRound: { a: [80], b: [-4] },
+      blitzByRound: {},
+    });
+    expect(pair).toEqual([]);
+  });
+
+  it("gives an equal blitz streak to whoever sits first, and needs three in a row", () => {
+    const flat = { a: [9, 9, 9, 9], b: [1, 1, 1, 1], c: [1, 1, 1, 1] };
+    expect(highlights(flat, "a", { a: [1, 1, 1, 1], b: [0, 0, 0, 1], c: [1, 0, 0, 0] })).toContainEqual({
+      kind: "blitz_streak", playerId: "b", length: 3,
+    });
+    expect(kinds(flat, "a", { a: [0, 0, 1, 0], b: [1, 1, 1, 1], c: [1, 1, 1, 1] })).not.toContain("blitz_streak");
+  });
 });
 
 describe("findScoredGameHighlights", () => {
@@ -185,16 +226,28 @@ describe("findScoredGameHighlights", () => {
 });
 
 describe("describeHighlight", () => {
-  it("writes plain-language copy", () => {
-    expect(
-      describeHighlight({ kind: "lead_changes", count: 3 }, () => "").detail,
-    ).toBe("The lead changed hands 3 times.");
+  const name = (id: string) => players.find((p) => p.id === id)!.name;
+
+  it.each([
+    [{ kind: "wire_to_wire", playerId: "a" }, "Wire to wire", "Alice led after every round."],
+    [
+      { kind: "comeback", playerId: "a", deficit: 22, roundNumber: 2 },
+      "Comeback",
+      "Alice was 22 points back after round 2 and still won.",
+    ],
+    [{ kind: "lead_changes", count: 3 }, "Seesaw", "The lead changed hands 3 times."],
+    [{ kind: "photo_finish", playerId: "a", margin: 0 }, "Photo finish", "Level on points; decided on the tiebreak."],
+    [{ kind: "photo_finish", playerId: "a", margin: 1 }, "Photo finish", "Won by just 1 point."],
+    [{ kind: "photo_finish", playerId: "a", margin: 2 }, "Photo finish", "Won by just 2 points."],
     // Named in #95.
-    expect(
-      describeHighlight({ kind: "lone_survivor", playerId: "a", roundNumber: 2 }, () => "").title,
-    ).toBe("Snipe");
-    expect(
-      describeHighlight({ kind: "blitz_streak", playerId: "a", length: 3 }, () => "").title,
-    ).toBe("Triple blitz");
+    [
+      { kind: "lone_survivor", playerId: "b", roundNumber: 2 },
+      "Snipe",
+      "In round 2, Bob was the only one to score. Everyone else went negative.",
+    ],
+    [{ kind: "blitz_streak", playerId: "c", length: 3 }, "Triple blitz", "Cara blitzed 3 rounds in a row."],
+    [{ kind: "blitz_streak", playerId: "c", length: 4 }, "On fire", "Cara blitzed 4 rounds in a row."],
+  ] as const)("tells the players about %j", (highlight, title, detail) => {
+    expect(describeHighlight(highlight, name)).toMatchObject({ title, detail });
   });
 });

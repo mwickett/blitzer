@@ -1,4 +1,3 @@
-/** @jest-environment node */
 import type { NextRequest } from "next/server";
 import type { User } from "@/generated/prisma/client";
 import { auth, currentUser } from "@clerk/nextjs/server";

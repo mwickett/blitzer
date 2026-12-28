@@ -1,4 +1,3 @@
-/** @jest-environment node */
 import { POST } from "./route";
 
 const mockAuth = jest.fn();

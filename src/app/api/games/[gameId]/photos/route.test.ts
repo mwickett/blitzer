@@ -1,4 +1,3 @@
-/** @jest-environment node */
 import { POST } from "./route";
 import { DELETE } from "./[photoId]/route";
 

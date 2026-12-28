@@ -1,4 +1,3 @@
-/** @jest-environment node */
 import PostHogClient from "../posthog";
 import { PostHog } from "posthog-node";
 

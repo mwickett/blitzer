@@ -79,6 +79,36 @@ describe("findNamedMoments", () => {
     expect(result).toContainEqual({ kind: "shortcoming", playerId: "c", score: -20 });
   });
 
+  it("needs one clear leader and one clear last place", () => {
+    const find = (deltas: Record<string, number[]>) => moments(deltas, "a").map((m) => m.kind);
+    const long = [0, 0, 0];
+    // Alice and Cara share last place, then Alice jumps to first.
+    expect(find({ a: [0, 40, 40, ...long], b: [15, 0, 0, ...long], c: [0, 5, 5, ...long] })).toEqual([]);
+    // Alice is alone in last but only catches up with Bob.
+    expect(find({ a: [0, 15, 65, ...long], b: [15, 0, 0, ...long], c: [5, 0, 0, ...long] })).toEqual([]);
+  });
+
+  it("tells the latest tornado when the table turned over twice", () => {
+    // Bob leads and Alice is last after rounds 1 and 3; Bob finishes last.
+    expect(
+      moments({ a: [0, 30, -30, 80, 0], b: [20, 0, 0, -20, 0], c: [10, 0, 0, 0, 0] }, "a"),
+    ).toContainEqual({ kind: "tornado", playerId: "a", victimId: "b", roundNumber: 3 });
+  });
+
+  it("counts four rounds as a short fuse, five not", () => {
+    const rounds = (count: number) => ({ a: Array(count).fill(20), b: Array(count).fill(5), c: Array(count).fill(1) });
+    expect(moments(rounds(4), "a")).toEqual([{ kind: "short_fuse", playerId: "a", roundCount: 4 }]);
+    expect(moments(rounds(5), "a")).toEqual([]);
+  });
+
+  it("does not call a finish on exactly zero a shortcoming, and names one player on a tie", () => {
+    const zeros = [0, 0, 0, 0];
+    expect(moments({ a: [80, ...zeros], b: [0, ...zeros], c: [5, ...zeros] }, "a")).toEqual([]);
+    expect(moments({ a: [80, ...zeros], b: [-6, ...zeros], c: [-6, ...zeros] }, "a")).toEqual([
+      { kind: "shortcoming", playerId: "b", score: -6 },
+    ]);
+  });
+
   it("returns nothing without rounds", () => {
     expect(moments({ a: [], b: [], c: [] }, "a")).toEqual([]);
   });
@@ -119,6 +149,20 @@ describe("findScoredGameNamedMoments", () => {
 });
 
 describe("describeNamedMoment", () => {
+  it.each([
+    [
+      { kind: "tornado", playerId: "a", victimId: "b", roundNumber: 3 },
+      "Tornado",
+      "Alice climbed from dead last after round 3 to the win, while Bob, leading then, finished last.",
+    ],
+    [{ kind: "u_turn", playerId: "a", roundNumber: 2 }, "U-turn", "Alice went from last to first in round 2."],
+    [{ kind: "short_fuse", playerId: "a", roundCount: 1 }, "Short fuse", "Alice won in just 1 round."],
+    [{ kind: "short_fuse", playerId: "a", roundCount: 3 }, "Short fuse", "Alice won in just 3 rounds."],
+    [{ kind: "shortcoming", playerId: "c", score: -20 }, "Shortcoming", "Cara finished on -20 points."],
+  ] as const)("tells the players about %j", (moment, title, detail) => {
+    expect(describeNamedMoment(moment, name)).toMatchObject({ title, detail });
+  });
+
   it("keeps the viewer's name readable mid-sentence", () => {
     const you = (id: string) => (id === "b" ? "You" : name(id));
     expect(
@@ -172,6 +216,41 @@ describe("summarizeMomentHistory", () => {
   it("counts tornadoes the viewer suffered", () => {
     expect(summarizeMomentHistory(games, "b").tornadoesSuffered).toBe(1);
     expect(summarizeMomentHistory(games, "b").mine.bounce_back).toBe(0);
+  });
+
+  it("leaves another player's wins, falls and comebacks out of the viewer's tally", () => {
+    const cara = summarizeMomentHistory(games, "c");
+    expect(cara.mine).toEqual({ tornado: 0, u_turn: 0, short_fuse: 0, shortcoming: 0, bounce_back: 0 });
+    expect(cara.tornadoesSuffered).toBe(0);
+    expect(cara.leadChanges).toMatchObject({ leadsTaken: 0, leadsLost: 0, winsFromBehind: 0 });
+    // The feed still tells Cara about it, by name.
+    expect(cara.feed[0]).toMatchObject({ starring: false, detail: expect.stringMatching(/^Alice climbed.*while Bob/) });
+  });
+
+  it("only counts a win from behind when the viewer trailed", () => {
+    const led = game("led", "2026-09-04T00:00:00Z", "a", { a: [20, 20, 20, 20, 20], b: [20, 0, 0, 0, 0], c: [0, 0, 0, 0, 0] });
+    expect(summarizeMomentHistory([led], "a").leadChanges.winsFromBehind).toBe(0);
+  });
+
+  it("only counts a win right after a loss as a bounce back, whatever order games load in", () => {
+    const even = { a: [16, 16, 16, 16, 16], b: [1, 1, 1, 1, 1], c: [0, 0, 0, 0, 0] };
+    const won = (day: number, winnerId: string | null) => game(`d${day}`, `2026-09-0${day}T00:00:00Z`, winnerId, even);
+    // Won, won, lost, (unfinished), won.
+    const run = [won(5, "a"), won(1, "a"), won(3, "b"), won(2, "a"), won(4, null)];
+    expect(summarizeMomentHistory(run, "a").mine.bounce_back).toBe(1);
+  });
+
+  it("skips games with no rounds and keeps the newest of two equally wild games", () => {
+    const seesaw = { a: [10, 0, 0, 30], b: [0, 11, 0, 0], c: [0, 0, 0, 0] };
+    const result = summarizeMomentHistory(
+      [
+        game("empty", "2026-09-09T00:00:00Z", null, { a: [], b: [], c: [] }),
+        game("old", "2026-09-01T00:00:00Z", null, seesaw),
+        game("new", "2026-09-02T00:00:00Z", null, seesaw),
+      ],
+      "a",
+    );
+    expect(result.leadChanges).toMatchObject({ gamesAnalyzed: 2, mostLeadChanges: { gameId: "new", count: 2 } });
   });
 
   it("caps the feed and handles no games", () => {

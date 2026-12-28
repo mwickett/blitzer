@@ -60,4 +60,24 @@ describe("dashboard layout", () => {
     expect(visibleCards(shown).at(-1)).toBe("record");
     expect(shown.hidden).toEqual(["averages"]);
   });
+
+  it("moves only the card it was asked to move", () => {
+    const layout = defaultDashboardLayout();
+    // Not on the dashboard, so there is nothing to move.
+    expect(moveCard(layout, "averages", 1)).toBe(layout);
+    expect(moveCard(layout, "record", 1).order).toEqual([allIds[1], allIds[0], ...allIds.slice(2)]);
+  });
+
+  it("keeps every other card in place when one is shown again", () => {
+    const shown = setCardVisible(defaultDashboardLayout(), "averages", true);
+    expect(shown).toEqual({ order: allIds, hidden: [] });
+    const rivalsBack = setCardVisible(setCardVisible(shown, "rivals", false), "rivals", true);
+    expect(rivalsBack.order).toEqual([...allIds.filter((id) => id !== "rivals"), "rivals"]);
+  });
+
+  it("is only the default layout when the hidden cards match too, in any order", () => {
+    const layout = defaultDashboardLayout();
+    expect(isDefaultLayout({ ...layout, hidden: [] })).toBe(false);
+    expect(isDefaultLayout({ ...layout, hidden: ["averages", "record"] })).toBe(false);
+  });
 });

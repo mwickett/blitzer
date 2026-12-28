@@ -1,3 +1,4 @@
+/** @jest-environment jsdom */
 import type { CaptureResult } from "posthog-js";
 import posthog from "posthog-js";
 import { PostHog } from "posthog-js/lib/src/posthog-core";

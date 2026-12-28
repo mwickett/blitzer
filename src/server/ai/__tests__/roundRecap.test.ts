@@ -1,4 +1,3 @@
-/** @jest-environment node */
 import { MockLanguageModelV3 } from "ai/test";
 import { buildRoundRecapPrompt, writeRoundRecap } from "../roundRecap";
 import { EMPTY_ROSTER_HISTORY } from "@/server/queries/rosterHistory";

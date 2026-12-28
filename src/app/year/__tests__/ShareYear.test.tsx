@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import ShareYear from "../ShareYear";
 
 const mockCapture = jest.fn();
@@ -78,8 +78,8 @@ it("counts nothing when the share sheet is closed", async () => {
   Object.assign(nav, { share, canShare: () => true });
   renderShare();
   await screen.findByRole("img");
-  fireEvent.click(screen.getByRole("button", { name: "Share your year" }));
-  await waitFor(() => expect(share).toHaveBeenCalled());
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Share your year" })); });
+  expect(share).toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Share your year" })).toBeInTheDocument();
   expect(screen.queryByText(/Couldn't/)).not.toBeInTheDocument();
   expect(mockCapture).not.toHaveBeenCalled();

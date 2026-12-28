@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import DashboardGrid from "../_components/DashboardGrid";
 import { saveDashboardLayout } from "@/server/mutations/dashboard";
@@ -175,7 +175,7 @@ describe("DashboardGrid", () => {
     expect(cardTitles().at(-1)).toBe("Per-round averages");
     expect(screen.getByText("15")).toBeInTheDocument();
 
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved"));
+    expect(screen.getByRole("status")).toHaveTextContent("Saved");
     expect(saveDashboardLayout).toHaveBeenCalledTimes(3);
     const lastSaved = (saveDashboardLayout as jest.Mock).mock.calls.at(-1)[0];
     expect(lastSaved.hidden).toEqual(["record"]);
@@ -197,9 +197,7 @@ describe("DashboardGrid", () => {
     await user.click(screen.getByRole("button", { name: "Customize" }));
     await user.click(screen.getByRole("button", { name: "Hide Rivals" }));
 
-    await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent("Couldn't save your layout"),
-    );
+    expect(screen.getByRole("status")).toHaveTextContent("Couldn't save your layout");
     expect(cardTitles()).not.toContain("Rivals");
   });
 
@@ -276,13 +274,13 @@ describe("DashboardGrid saving", () => {
 
     // The first save is still in flight, so nothing else has been sent.
     expect(saveDashboardLayout).toHaveBeenCalledTimes(1);
-    resolvers.shift()!();
-    await waitFor(() => expect(saveDashboardLayout).toHaveBeenCalledTimes(2));
+    await act(async () => resolvers.shift()!());
+    expect(saveDashboardLayout).toHaveBeenCalledTimes(2);
     // The two queued changes collapse into the final one: the reset.
     expect(saveDashboardLayout).toHaveBeenLastCalledWith(null);
     expect(screen.getByRole("status")).toHaveTextContent("Saving");
-    resolvers.shift()!();
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved"));
+    await act(async () => resolvers.shift()!());
+    expect(screen.getByRole("status")).toHaveTextContent("Saved");
     expect(saveDashboardLayout).toHaveBeenCalledTimes(2);
   });
 });

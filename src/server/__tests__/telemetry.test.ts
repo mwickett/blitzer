@@ -1,4 +1,3 @@
-/** @jest-environment node */
 import { after } from "next/server";
 import { captureServerEvent } from "../telemetry";
 

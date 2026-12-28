@@ -10,6 +10,8 @@ npm run dev                    # Start Next with Turbopack
 npm run typecheck
 npm run lint
 npm test -- --runInBand         # Jest source tests
+npm run test:dates              # Same tests at awkward dates and timezones
+npm run test:mutation -- --mutate <file>  # Finds code no unit test protects
 npm run test:integration        # Disposable PostgreSQL integration tests; Docker required
 npx next build                 # Bundle check only; no migration or seeding
 npm run build                  # Apply migrations to DATABASE_URL, then build
@@ -70,4 +72,4 @@ Sentry instrumentation receives Next's real request-error context. Preserve rout
 
 Keep changes scoped to the request. Verify runtime consumers before retaining compatibility aliases or deleting code. Prefer existing domain functions and small DTOs over another layer. Update supported-interface tests when removing dead wrappers; preserve regression coverage for authorization, conflicts, retries, and data contracts.
 
-Use mocked service boundaries for unit tests and synthetic local fixtures for database/browser verification. Real Clerk, email, and production database writes require the user's authorization. Do not infer authorization from an old plan or fixture script.
+Follow `docs/testing.md` when writing tests: check outcomes a player or caller would notice, use `*.test.ts` for logic (no DOM) and `*.test.tsx` for components, and don't sleep or use `waitFor`. Use mocked service boundaries for unit tests and synthetic local fixtures for database/browser verification. Real Clerk, email, and production database writes require the user's authorization. Do not infer authorization from an old plan or fixture script.

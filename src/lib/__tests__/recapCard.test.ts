@@ -69,3 +69,34 @@ it("leads with a named moment over other highlights", () => {
     detail: "priya won in just 3 rounds.",
   });
 });
+
+it("sorts by score below the winner, whatever the seating order", () => {
+  const card = buildRecapCard(
+    game([
+      { guest: [5, 5], sam: [20, 0], priya: [40, 0], lee: [25, 0] },
+      { guest: [2, 6], sam: [25, 0], priya: [40, 0], lee: [30, 0] },
+    ]),
+  )!;
+  expect(card.players.map((p) => p.name)).toEqual(["priya", "lee", "sam", "Grandpa"]);
+  expect(card.players.map((p) => p.isWinner)).toEqual([true, false, false, false]);
+});
+
+it("puts the winner of a tie first", () => {
+  // Tied on 80; Sam ended the last round with the smaller Blitz pile.
+  const card = buildRecapCard(
+    game([
+      { priya: [40, 0], sam: [40, 0] },
+      { priya: [36, 0], sam: [36, 0] },
+      { priya: [8, 2], sam: [4, 0] },
+    ]),
+  )!;
+  expect(card.players.map((p) => [p.name, p.score])).toEqual([["sam", 80], ["priya", 80]]);
+});
+
+it("paints each player in the colour they picked for the game, then their own", () => {
+  const picked = game([{ priya: [40, 0], sam: [10, 0] }, { priya: [40, 0], sam: [10, 0] }]);
+  picked.players[0].accentColor = "#2f7a45";
+  picked.players[0].user!.accentColor = "#c44536";
+  picked.players[1].user!.accentColor = "#6b4f8f";
+  expect(buildRecapCard(picked)!.players.map((p) => p.color)).toEqual(["#2f7a45", "#6b4f8f"]);
+});

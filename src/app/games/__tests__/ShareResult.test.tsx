@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import ShareResult from "../[id]/ShareResult";
 
 const mockCapture = jest.fn();
@@ -23,10 +23,7 @@ function press() {
 }
 
 /** Lets the picture that starts loading with the page finish. */
-const pictureLoaded = () =>
-  waitFor(() => expect(global.fetch).toHaveBeenCalled()).then(
-    () => new Promise((r) => setTimeout(r, 0)),
-  );
+const pictureLoaded = () => act(async () => {});
 
 it("shares the recap picture when the device can share files", async () => {
   const share = jest.fn().mockResolvedValue(undefined);
@@ -85,8 +82,8 @@ it("treats closing the share sheet as nothing happening", async () => {
     .mockRejectedValue(new DOMException("closed", "AbortError"));
   Object.assign(nav, { share, canShare: () => true });
   render(<ShareResult gameId="g1" winnerName="Priya" />);
-  press();
-  await waitFor(() => expect(share).toHaveBeenCalled());
+  await act(async () => press());
+  expect(share).toHaveBeenCalled();
   expect(
     screen.getByRole("button", { name: /Share result/ }),
   ).toBeInTheDocument();
