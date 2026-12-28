@@ -347,6 +347,36 @@ it("pauses polling for an open draft and preserves it when another device finish
   ).toBeInTheDocument();
 });
 
+it("moves a second phone off round 1 once someone else saves it", () => {
+  jest.useFakeTimers();
+  const { rerender } = render(<ScoringShell {...emptyProps} />);
+  act(() => jest.advanceTimersByTime(5_000));
+  expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+
+  rerender(<ScoringShell {...props} />);
+
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Enter round 2" }));
+  expect(screen.getByRole("heading", { name: "Round 2" })).toBeInTheDocument();
+});
+
+it("keeps scores already typed when someone else saves the round first", () => {
+  jest.useFakeTimers();
+  const { rerender } = render(<ScoringShell {...emptyProps} />);
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Alice Cards played" }),
+    { target: { value: "12" } },
+  );
+  act(() => jest.advanceTimersByTime(10_000));
+  expect(mockRouter.refresh).not.toHaveBeenCalled();
+
+  rerender(<ScoringShell {...props} />);
+
+  expect(
+    screen.getByRole("textbox", { name: "Alice Cards played" }),
+  ).toHaveValue("12");
+});
+
 it("does not replay celebrations for old completed games", () => {
   render(
     <ScoringShell
