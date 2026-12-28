@@ -99,7 +99,7 @@ describe("adding a round", () => {
     const { game, add } = table([[ann(20), gran(30)]]);
     expect(await add(2, [ann(12, 1), gran(20)])).toMatchObject({
       ok: true,
-      transition: { kind: "finished", winnerId: "gran", roundCount: 2, startedAt: new Date("2026-06-15T15:00:00Z") },
+      transition: { kind: "finished", winnerId: "gran", endedAt: new Date(), roundCount: 2, startedAt: new Date("2026-06-15T15:00:00Z") },
     });
     expect(game).toMatchObject({ isFinished: true, winnerId: "gran", endedAt: new Date() });
   });

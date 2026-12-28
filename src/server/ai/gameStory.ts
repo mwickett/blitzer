@@ -30,7 +30,8 @@ const STORY_MAX_OUTPUT_TOKENS = 400;
  * was removed mid-generation can never be served as current.
  */
 export function storySourceKey(
-  game: Pick<GameDetail, "rounds"> & {
+  game: {
+    rounds: Pick<GameDetail["rounds"][number], "id" | "revision">[];
     players?: { user: { id: string; anonymizedAt: Date | null } | null }[];
   },
 ): string {
