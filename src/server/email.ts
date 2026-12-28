@@ -177,6 +177,9 @@ export async function sendGameCompleteEmail(params: {
   winnerUsername: string;
   isWinner: boolean;
   gameId: string;
+  /** Who won and when the game ended: a corrected result is a new email. */
+  winnerId: string;
+  endedAt: Date;
   userId?: string;
   /** AI recap, included only for recipients with llm-features enabled. */
   story?: string;
@@ -204,6 +207,8 @@ export async function sendGameCompleteEmail(params: {
     idempotencyKey: createIdempotencyKey(
       "game-complete",
       params.gameId,
+      params.winnerId,
+      params.endedAt.toISOString(),
       params.email
     ),
   });

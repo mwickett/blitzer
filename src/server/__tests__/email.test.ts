@@ -14,7 +14,7 @@ jest.mock("@/components/email/welcome-template", () => ({ WelcomeEmail: () => ({
 
 const recipient = {
   email: "player@example.invalid", username: "Private player name", winnerUsername: "Private winner name",
-  isWinner: false, gameId: "fixture-game", userId: "fixture-clerk-user",
+  isWinner: false, gameId: "fixture-game", winnerId: "winner", endedAt: new Date("2026-06-15T20:00:00Z"), userId: "fixture-clerk-user",
 };
 
 test("email delivery keeps destination/content private while recording outcome", async () => {
@@ -166,7 +166,7 @@ describe("idempotency keys", () => {
   });
   const keyOf = (call: number) => mockSend.mock.calls[call][1].idempotencyKey as string;
 
-  test("game-complete keys are stable per game and recipient, and opaque", async () => {
+  test("game-complete keys are stable per finish and recipient, and opaque", async () => {
     await sendGameCompleteEmail(recipient);
     await sendGameCompleteEmail({ ...recipient, isWinner: true });
     await sendGameCompleteEmail({ ...recipient, email: "other@example.invalid" });
@@ -177,6 +177,14 @@ describe("idempotency keys", () => {
     expect(keyOf(2)).not.toBe(keyOf(0));
     expect(keyOf(3)).not.toBe(keyOf(0));
     expect(keyOf(0)).not.toContain("player@");
+  });
+
+  test("a corrected winner or a second finish is not mistaken for the first email", async () => {
+    await sendGameCompleteEmail(recipient);
+    await sendGameCompleteEmail({ ...recipient, winnerId: "real-winner" });
+    await sendGameCompleteEmail({ ...recipient, endedAt: new Date("2026-06-15T20:30:00Z") });
+
+    expect(new Set([keyOf(0), keyOf(1), keyOf(2)]).size).toBe(3);
   });
 
   test("winners get a you-won subject and others hear who won", async () => {

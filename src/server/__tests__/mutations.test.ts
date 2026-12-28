@@ -206,6 +206,53 @@ describe("Game Mutations", () => {
       (prisma.game.update as jest.Mock).mockResolvedValue({});
     });
 
+    const endedAt = new Date("2026-06-15T20:00:00Z");
+    /** The saved result the email callback finds when it re-reads the game. */
+    const resultWhenSending = (saved: object) =>
+      (prisma.game.findUnique as jest.Mock).mockResolvedValue({
+        isFinished: true,
+        winnerId: "player1",
+        endedAt,
+        ...saved,
+      });
+    /** Finishes a game player one wins, between two players with email. */
+    const finishGame = async () => {
+      (prisma.game.findUnique as jest.Mock).mockResolvedValue({
+        ...game(),
+        players: game().players.map((player) => ({
+          ...player,
+          user: { ...player.user, email: `${player.userId}@example.com` },
+        })),
+      });
+      (sendGameCompleteEmail as jest.Mock).mockResolvedValue({ success: true });
+      await createRoundForGame(mockGameId, 1, scores);
+    };
+
+    it("sends nothing when a correction reopened the game before the emails", async () => {
+      await finishGame();
+      resultWhenSending({ isFinished: false, winnerId: null, endedAt: null });
+      await flushAfter();
+
+      expect(sendGameCompleteEmail).not.toHaveBeenCalled();
+    });
+
+    it("announces the corrected winner when the emails go out after the fix", async () => {
+      await finishGame();
+      resultWhenSending({ winnerId: "player2" });
+      await flushAfter();
+
+      for (const [player, isWinner] of [["player1", false], ["player2", true]])
+        expect(sendGameCompleteEmail).toHaveBeenCalledWith(
+          expect.objectContaining({
+            email: `${player}@example.com`,
+            winnerUsername: "player2",
+            winnerId: "player2",
+            endedAt,
+            isWinner,
+          }),
+        );
+    });
+
     it.each([-1, 41, 0.5, NaN, Infinity, "10", null])(
       "rejects cards %p before a write",
       async (cards) => {
@@ -315,6 +362,7 @@ describe("Game Mutations", () => {
       (sendGameCompleteEmail as jest.Mock).mockResolvedValue({ success: true });
 
       await createRoundForGame(mockGameId, 1, scores);
+      resultWhenSending({});
       await flushAfter();
 
       expect(sendGameCompleteEmail).toHaveBeenCalledTimes(1);
@@ -345,6 +393,7 @@ describe("Game Mutations", () => {
       (prisma.user.findMany as jest.Mock).mockResolvedValue([{ id: "player1" }]);
 
       await createRoundForGame(mockGameId, 1, scores);
+      resultWhenSending({});
       await flushAfter();
 
       expect(prisma.user.findMany).toHaveBeenCalledWith({
@@ -378,6 +427,7 @@ describe("Game Mutations", () => {
 
       await createRoundForGame(mockGameId, 1, withGuest);
       expect(sendGameCompleteEmail).not.toHaveBeenCalled();
+      resultWhenSending({});
       await flushAfter();
 
       // Guests have no email address, so only the two users are notified
@@ -388,6 +438,8 @@ describe("Game Mutations", () => {
         winnerUsername: "player1",
         isWinner: true,
         gameId: mockGameId,
+        winnerId: "player1",
+        endedAt,
         userId: "player1",
         guestNames: ["Gran"],
       });
@@ -449,6 +501,7 @@ describe("Game Mutations", () => {
       mockTellStory.mockResolvedValue({ story: "Player one ran away with it." });
 
       await createRoundForGame(mockGameId, 1, scores);
+      resultWhenSending({});
       await flushAfter();
 
       expect(mockFlagFor).toHaveBeenCalledWith("llm-features", {
@@ -491,6 +544,7 @@ describe("Game Mutations", () => {
       mockTellPersonal.mockResolvedValueOnce("Yo ho, player one!").mockResolvedValueOnce(null);
 
       await createRoundForGame(mockGameId, 1, scores);
+      resultWhenSending({});
       await flushAfter();
 
       expect(mockTellPersonal).toHaveBeenCalledWith(
@@ -511,24 +565,17 @@ describe("Game Mutations", () => {
       );
     });
 
-    it("omits the story when a correction changed the winner before the email", async () => {
-      (prisma.game.findUnique as jest.Mock).mockResolvedValue({
-        ...game(),
-        players: game().players.map((player) => ({
-          ...player,
-          user: { ...player.user, email: `${player.userId}@example.com` },
-        })),
-      });
-      (sendGameCompleteEmail as jest.Mock).mockResolvedValue({ success: true });
+    it("omits a story written before a correction changed the winner", async () => {
       mockFlagFor.mockResolvedValue(true);
-      mockGetGameById.mockResolvedValue({ id: mockGameId, isFinished: true, winnerId: "player2" });
+      mockGetGameById.mockResolvedValue({ id: mockGameId, isFinished: true, winnerId: "player1" });
+      mockTellStory.mockResolvedValue({ story: "Player one ran away with it." });
 
-      await createRoundForGame(mockGameId, 1, scores);
+      await finishGame();
+      resultWhenSending({ winnerId: "player2" });
       await flushAfter();
 
-      expect(mockTellStory).not.toHaveBeenCalled();
       expect(sendGameCompleteEmail).toHaveBeenCalledWith(
-        expect.objectContaining({ email: "player1@example.com", isWinner: true, story: undefined }),
+        expect.objectContaining({ email: "player2@example.com", isWinner: true, story: undefined }),
       );
     });
 
@@ -544,6 +591,7 @@ describe("Game Mutations", () => {
       mockFlagFor.mockResolvedValue(false);
 
       await createRoundForGame(mockGameId, 1, scores);
+      resultWhenSending({});
       await flushAfter();
 
       expect(mockGetGameById).not.toHaveBeenCalled();
@@ -564,6 +612,7 @@ describe("Game Mutations", () => {
         .mockResolvedValueOnce({ success: true });
 
       await createRoundForGame(mockGameId, 1, scores);
+      resultWhenSending({});
       await flushAfter();
 
       expect(sendGameCompleteEmail).toHaveBeenCalledTimes(2);
