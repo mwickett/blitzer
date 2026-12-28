@@ -6,6 +6,12 @@ const MAX_FUTURE_ROUNDS = 50;
 const UNRESOLVED_OUTCOME_ID = "__unresolved";
 
 const HISTORY_BLEND_ROUND_CAP = 8;
+// A player without usable history is assumed to play like the others at the
+// table; the assumption counts as this many rounds against their real ones.
+// One round says little: scores vary far more by round than by player.
+const TABLE_PRIOR_ROUNDS = 8;
+// Fewer card rounds than this can't show how much a player varies.
+const MIN_CARD_ROUNDS_WITHOUT_HISTORY = 3;
 const SWING_ROUND_SCORE = 20;
 export const MIN_SIMULATED_ROUND_SCORE = -20;
 export const MAX_SIMULATED_ROUND_SCORE = 40;
@@ -358,10 +364,65 @@ function blendMechanics(
   };
 }
 
+function buildMechanics(
+  samples: ForecastRoundSample[],
+  roundsPlayed: number,
+  profile: PredictionProfile | undefined,
+  currentWeight: number
+): PlayerMechanicsStats | undefined {
+  // Typed totals have no cards. Describing the player by the remaining rounds
+  // would ignore the typed ones, so a mixed game uses round scores instead.
+  if (samples.length < roundsPlayed) return undefined;
+  const historical = buildHistoricalMechanics(profile);
+  if (!historical && samples.length < MIN_CARD_ROUNDS_WITHOUT_HISTORY)
+    return undefined;
+  return blendMechanics(
+    buildCurrentMechanics(samples),
+    historical,
+    currentWeight
+  );
+}
+
+/** How the players with history play on average, to stand in for a newcomer. */
+function buildTableProfile(
+  profiles: PredictionProfile[]
+): PredictionProfile | undefined {
+  if (profiles.length === 0) return undefined;
+  const withCards = profiles.filter(
+    (profile) => buildHistoricalMechanics(profile) !== undefined
+  );
+  const average = (
+    from: PredictionProfile[],
+    value: (profile: PredictionProfile) => number
+  ) => (from.length > 0 ? mean(from.map(value)) : 0);
+  const means = profiles.map((profile) => profile.meanDelta);
+  const meanDelta = mean(means);
+
+  return {
+    playerId: "",
+    roundsPlayed: MIN_HISTORICAL_ROUNDS,
+    meanDelta,
+    // Not knowing which of them the newcomer resembles widens the range.
+    stdDelta: Math.sqrt(
+      average(profiles, (profile) => profile.stdDelta ** 2) +
+        stddev(means, meanDelta) ** 2
+    ),
+    breakdownRounds: withCards.length > 0 ? MIN_HISTORICAL_ROUNDS : 0,
+    blitzRate: average(withCards, (profile) => profile.blitzRate),
+    meanCardsPlayed: average(withCards, (profile) => profile.meanCardsPlayed),
+    meanBlitzPileRemaining: average(
+      withCards,
+      (profile) => profile.meanBlitzPileRemaining
+    ),
+    recentDeltas: [],
+  };
+}
+
 function buildPlayerStats(
   player: { id: string; score: number; roundsPlayed: number },
   deltas: number[] | undefined,
   profile: PredictionProfile | undefined,
+  tableProfile: PredictionProfile | undefined,
   roundSamples: ForecastRoundSample[] | undefined
 ): PlayerStats {
   const currentDeltas = deltas ?? [];
@@ -375,55 +436,43 @@ function buildPlayerStats(
     currentDeltas.length >= 2
       ? stddev(currentDeltas, currentMean)
       : Math.abs(currentMean) * 0.5;
-  const historicalProfile = hasUsableHistory(profile) ? profile : undefined;
-  const currentWeight = historicalProfile
-    ? calcCurrentWeight(currentDeltas.length, historicalProfile.roundsPlayed)
-    : 1;
-  const mechanics = blendMechanics(
-    buildCurrentMechanics(roundSamples),
-    buildHistoricalMechanics(historicalProfile),
-    currentWeight
-  );
-
-  if (historicalProfile) {
-    const blendedMean =
-      currentMean * currentWeight +
-      historicalProfile.meanDelta * (1 - currentWeight);
-    const blendedStd = blendStd(
-      currentMean,
-      currentStd,
-      historicalProfile.meanDelta,
-      historicalProfile.stdDelta,
-      currentWeight
+  const ownProfile = hasUsableHistory(profile) ? profile : undefined;
+  const historicalProfile = ownProfile ?? tableProfile;
+  let currentWeight = 1;
+  if (ownProfile)
+    currentWeight = calcCurrentWeight(
+      currentDeltas.length,
+      ownProfile.roundsPlayed
     );
-
-    return {
-      id: player.id,
-      currentScore: player.score,
-      mean: blendedMean,
-      std: blendedStd,
-      historicalSampleCount: historicalProfile.roundsPlayed,
-      mechanics,
-    };
-  }
-
-  if (currentDeltas.length >= 2) {
-    return {
-      id: player.id,
-      currentScore: player.score,
-      mean: currentMean,
-      std: currentStd,
-      historicalSampleCount: 0,
-      mechanics,
-    };
-  }
+  else if (tableProfile)
+    currentWeight =
+      currentDeltas.length / (currentDeltas.length + TABLE_PRIOR_ROUNDS);
+  const mechanics = roundSamples
+    ? buildMechanics(
+        roundSamples,
+        currentDeltas.length,
+        historicalProfile,
+        currentWeight
+      )
+    : buildHistoricalMechanics(historicalProfile);
 
   return {
     id: player.id,
     currentScore: player.score,
-    mean: currentMean,
-    std: Math.abs(currentMean) * 0.5,
-    historicalSampleCount: 0,
+    mean: historicalProfile
+      ? currentMean * currentWeight +
+        historicalProfile.meanDelta * (1 - currentWeight)
+      : currentMean,
+    std: historicalProfile
+      ? blendStd(
+          currentMean,
+          currentStd,
+          historicalProfile.meanDelta,
+          historicalProfile.stdDelta,
+          currentWeight
+        )
+      : currentStd,
+    historicalSampleCount: ownProfile?.roundsPlayed ?? 0,
     mechanics,
   };
 }
@@ -589,14 +638,26 @@ export function calcRaceForecast(
 
   const orderedPlayers = [...players].sort((a, b) => a.id.localeCompare(b.id));
 
-  const stats: PlayerStats[] = orderedPlayers.map((p) =>
+  const tableProfile = buildTableProfile(
+    orderedPlayers
+      .map((p) => options.predictionProfiles?.[p.id])
+      .filter(hasUsableHistory)
+  );
+  const playerStats = orderedPlayers.map((p) =>
     buildPlayerStats(
       p,
       deltasByPlayer?.[p.id],
       options.predictionProfiles?.[p.id],
+      tableProfile,
       options.roundSamplesByPlayer?.[p.id]
     )
   );
+  // Someone blitzes every simulated round, so the card model needs everyone's
+  // cards; otherwise only the players who have them would ever blitz.
+  const everyoneHasCards = playerStats.every((stat) => stat.mechanics);
+  const stats: PlayerStats[] = everyoneHasCards
+    ? playerStats
+    : playerStats.map((stat) => ({ ...stat, mechanics: undefined }));
   const historicalSampleCount = stats.reduce(
     (sum, stat) => sum + stat.historicalSampleCount,
     0
