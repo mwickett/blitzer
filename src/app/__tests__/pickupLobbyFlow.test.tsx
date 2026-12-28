@@ -12,6 +12,13 @@ const mockJoin = jest.fn();
 const mockJoinByCode = jest.fn();
 const mockStart = jest.fn();
 
+const mockCapture = jest.fn();
+let mockUser: { username?: string; firstName?: string; fullName?: string } | null = null;
+
+jest.mock("@clerk/nextjs", () => ({ useUser: () => ({ user: mockUser }) }));
+jest.mock("posthog-js/react", () => ({
+  usePostHog: () => ({ capture: mockCapture }),
+}));
 jest.mock("next/navigation", () => ({ useRouter: () => mockRouter }));
 jest.mock("@/server/mutations/lobbies", () => ({
   createPickupGame: (...args: unknown[]) => mockCreate(...args),
@@ -22,6 +29,7 @@ jest.mock("@/server/mutations/lobbies", () => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockUser = null;
 });
 
 describe("PickupGameSetup", () => {
@@ -107,6 +115,45 @@ describe("PickupGameSetup", () => {
 
     expect(add).toBeDisabled();
     expect(screen.getByText(/Room for 0 more seats/)).toBeInTheDocument();
+  });
+
+  it("seats the host first and labels them", () => {
+    render(
+      <PickupGameSetup
+        host={{ username: "samk88", accentColor: null }}
+      />,
+    );
+    const [first] = screen.getAllByRole("listitem");
+    expect(first).toHaveTextContent("samk88");
+    expect(first).toHaveTextContent("You");
+  });
+
+  it("hints when a guest looks like the host, without blocking the lobby", async () => {
+    const user = userEvent.setup();
+    mockCreate.mockResolvedValue({ ok: true, gameId: "lobby-1" });
+    render(
+      <PickupGameSetup
+        host={{ username: "samk88", accentColor: null }}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Add guest" }));
+    await user.type(screen.getByLabelText("Guest 1 name"), "Sam");
+    expect(screen.getByText(/Is this you\?/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Create lobby" }));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalled());
+    expect(mockCapture).toHaveBeenCalledTimes(1);
+    expect(mockCapture).toHaveBeenCalledWith("similar_guest_name_warned");
+  });
+
+  it("removes the guest from the hint, and knows the host's real name", async () => {
+    const user = userEvent.setup();
+    mockUser = { username: "blitzfan", firstName: "Robin", fullName: "Robin Hale" };
+    render(<PickupGameSetup />);
+    await user.click(screen.getByRole("button", { name: "Add guest" }));
+    await user.type(screen.getByLabelText("Guest 1 name"), "Robin");
+    await user.click(screen.getByRole("button", { name: "Remove this guest" }));
+    expect(screen.queryByLabelText("Guest 1 name")).toBeNull();
   });
 
   it("shows a refusal from the server and stays on the form", async () => {

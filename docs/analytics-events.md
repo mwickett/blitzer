@@ -25,6 +25,7 @@ Every PostHog product event Blitzer sends, where it fires, and what it carries. 
 | `game_over_rematch` | "Play again" is tapped on the finished screen | `player_count` |
 | `game_over_back_to_games` | "Back to games" is tapped on the finished screen | none |
 | `home_same_table_again` | "Same table again" is tapped on Home, which seats the last finished game's players in a new game | `player_count` |
+| `similar_guest_name_warned` | On the pickup setup screen, a guest's name looks like the host's own, so the "Is this you?" hint shows (once per guest row) | none |
 | `game_result_shared` | "Share result" on a finished game shares or copies it (closing the share sheet is not counted) | `game_id`, `method` (`image` for the recap picture, `link`, `copy`) |
 | `game_over_guest_invite` | A guest invite is shared or copied from the finished screen (closing the share sheet is not counted) | `method` (`share`, `copy`), `guest_count` |
 | `year_in_blitz_shared` | "Share your year" or "Share the Circle's year" shares or saves the year's picture (closing the share sheet is not counted) | `scope` (`player`, `circle`), `year`, `method` (`image` through the share sheet, `download` where the device can't share files) |

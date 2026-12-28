@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { requireSignedIn } from "@/server/pageAuth";
 import { getNewGameRoster } from "@/server/queries/newGameRoster";
+import { getPickupHost } from "@/server/queries/preferences";
 import CircleGameSetup from "./CircleGameSetup";
 import { PickupGameSetup } from "./PickupGameSetup";
 
@@ -43,9 +44,10 @@ export default async function NewGamePage({
     );
 
   if (type === "pickup" || !orgId) {
+    const host = await getPickupHost(userId);
     return (
       <>
-        <PickupGameSetup hasCircle={!!orgId} />
+        <PickupGameSetup hasCircle={!!orgId} host={host} />
         {!orgId && (
           <p className="mx-auto max-w-[560px] px-4 pt-2 pb-6 text-center text-sm text-textMuted">
             Play with the same people often?{" "}

@@ -12,3 +12,21 @@ export async function getScoreEntryMode(
   });
   return user?.scoreEntryMode === "TOTAL" ? "total" : "cards";
 }
+
+export interface PickupHost {
+  username: string;
+  accentColor: string | null;
+}
+
+/**
+ * How the host appears at their own table. Null for a new account whose
+ * local row has not arrived yet; creating the game provisions it.
+ */
+export async function getPickupHost(
+  clerkUserId: string,
+): Promise<PickupHost | null> {
+  return prisma.user.findUnique({
+    where: { clerk_user_id: clerkUserId },
+    select: { username: true, accentColor: true },
+  });
+}
