@@ -9,6 +9,10 @@ export const runtime = "nodejs";
 const handler = createMcpHandler(registerBlitzerTools, {
   serverInfo: { name: "blitzer", version: "1.0.0" },
   instructions: MCP_INSTRUCTIONS,
+  // The tool list only changes with a deploy. Advertising live changes (the
+  // SDK default) makes clients hold a subscriptions/listen stream open until
+  // Vercel times the function out.
+  capabilities: { tools: { listChanged: false } },
 });
 
 // Verifies each Clerk OAuth access token (issuer, expiry and this endpoint as

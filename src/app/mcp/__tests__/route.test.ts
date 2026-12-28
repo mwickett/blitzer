@@ -345,6 +345,40 @@ describe("MCP route authentication", () => {
     );
   });
 
+  it("doesn't offer live tool changes, and ends a listen stream at once", async () => {
+    const { POST } = await loadRoute();
+    const version = "2026-07-28";
+    const modernRequest = (method: string, params: object = {}) => {
+      const request = mcpRequest("oat_good", {
+        jsonrpc: "2.0",
+        id: nextId++,
+        method,
+        params: {
+          ...params,
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": version,
+            "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        },
+      });
+      request.headers.set("mcp-protocol-version", version);
+      request.headers.set("mcp-method", method);
+      return request;
+    };
+    const discovered = await rpcResult(await POST(modernRequest("server/discover")));
+    expect(discovered.result.capabilities.tools).toEqual({ listChanged: false });
+
+    const stream = await POST(
+      modernRequest("subscriptions/listen", {
+        notifications: { toolsListChanged: true },
+      }),
+    );
+    expect(stream.status).toBe(200);
+    // Reading to the end only resolves because the server closes the stream.
+    expect(await stream.text()).toContain('"resultType":"complete"');
+  });
+
   it("answers the CORS preflight", async () => {
     const { OPTIONS } = await loadRoute();
     const response = OPTIONS();
