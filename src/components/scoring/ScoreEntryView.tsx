@@ -15,6 +15,7 @@ interface ScoreEntryViewProps {
     field: keyof PlayerEntry,
     value: number | null,
   ) => void;
+  onTouch: () => void;
   onModeChange: (mode: EntryMode) => void;
   onSubmit: () => void;
   onCancel?: () => void;
@@ -29,6 +30,7 @@ export function ScoreEntryView({
   isSaving,
   blocked,
   onUpdate,
+  onTouch,
   onModeChange,
   onSubmit,
   onCancel,
@@ -46,6 +48,7 @@ export function ScoreEntryView({
       isSaving={isSaving}
       blocked={blocked}
       onUpdate={onUpdate}
+      onTouch={onTouch}
       onModeChange={onModeChange}
       onSubmit={onSubmit}
       onCancel={onCancel}

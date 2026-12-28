@@ -356,25 +356,125 @@ it("moves a second phone off round 1 once someone else saves it", () => {
   rerender(<ScoringShell {...props} />);
 
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(screen.getByText("Round 1 was saved on another phone.")).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "Enter round 2" }));
   expect(screen.getByRole("heading", { name: "Round 2" })).toBeInTheDocument();
+  expect(screen.queryByText(/on another phone/)).not.toBeInTheDocument();
 });
 
 it("keeps scores already typed when someone else saves the round first", () => {
   jest.useFakeTimers();
   const { rerender } = render(<ScoringShell {...emptyProps} />);
-  fireEvent.change(
-    screen.getByRole("textbox", { name: "Alice Cards played" }),
-    { target: { value: "12" } },
-  );
+  const box = () => screen.getByRole("textbox", { name: "Alice Cards played" });
+  fireEvent.change(box(), { target: { value: "12" } });
   act(() => jest.advanceTimersByTime(10_000));
   expect(mockRouter.refresh).not.toHaveBeenCalled();
 
   rerender(<ScoringShell {...props} />);
+  expect(box()).toHaveValue("12");
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Round 1 was saved on another phone. Your unsaved scores are still here.",
+  );
+
+  // Clearing the box to retype it must not close the pad under the player.
+  fireEvent.change(box(), { target: { value: "" } });
+  expect(box()).toHaveValue("");
+  fireEvent.click(screen.getByRole("button", { name: "See the saved scores" }));
+  expect(
+    screen.getByRole("button", { name: "Enter round 2" }),
+  ).toBeInTheDocument();
+});
+
+it("keeps the pad open for someone who has only typed a minus sign", () => {
+  const { rerender } = render(<ScoringShell {...emptyProps} entryMode="total" />);
+  fireEvent.click(screen.getByRole("button", { name: "Minus" }));
+
+  rerender(<ScoringShell {...props} entryMode="total" />);
 
   expect(
+    screen.getByRole("textbox", { name: "Alice Round score" }),
+  ).toHaveValue("−");
+});
+
+it("keeps checking for updates after switching away from the boxes typed in", () => {
+  jest.useFakeTimers();
+  render(<ScoringShell {...emptyProps} />);
+  fireEvent.change(
     screen.getByRole("textbox", { name: "Alice Cards played" }),
-  ).toHaveValue("12");
+    { target: { value: "12" } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Round totals/ }));
+  act(() => jest.advanceTimersByTime(5_000));
+  expect(mockRouter.refresh).toHaveBeenCalledTimes(1);
+});
+
+it("shows the result when a correction ends the game behind an untouched pad", () => {
+  const { rerender } = render(<ScoringShell {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "Enter round 2" }));
+  const corrected = [{ ...firstRound, revision: 1 }];
+
+  rerender(
+    <ScoringShell
+      {...props}
+      rounds={corrected}
+      isFinished
+      winnerId="alice"
+      endedAt={new Date().toISOString()}
+    />,
+  );
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(
+    screen.getByText("The game was finished on another phone."),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/unsaved scores/)).not.toBeInTheDocument();
+
+  // Reopened by another correction: the old pad doesn't come back.
+  rerender(<ScoringShell {...props} rounds={corrected} />);
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+});
+
+it("adds a new round to the corrected totals", () => {
+  const { rerender } = render(<ScoringShell {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "Enter round 2" }));
+  rerender(
+    <ScoringShell
+      {...props}
+      rounds={[
+        {
+          ...firstRound,
+          revision: 1,
+          scores: [
+            { userId: "alice", blitzPileRemaining: 0, totalCardsPlayed: 38 },
+            firstRound.scores[1],
+          ],
+        },
+      ]}
+    />,
+  );
+  fillScores();
+  const alice = screen
+    .getByRole("textbox", { name: "Alice Cards played" })
+    .closest("li");
+  expect(alice).toHaveTextContent("38→then68");
+});
+
+it("keeps the conflict on screen when the boxes are cleared", async () => {
+  mockCreate.mockResolvedValueOnce({
+    ok: false,
+    reason: "round_conflict",
+    message: "Round already recorded",
+  });
+  const { rerender } = render(<ScoringShell {...emptyProps} />);
+  fillScores();
+  fireEvent.click(screen.getByRole("button", { name: "Save round" }));
+  await screen.findByRole("alert");
+  rerender(<ScoringShell {...props} />);
+  for (const box of screen.getAllByRole("textbox"))
+    fireEvent.change(box, { target: { value: "" } });
+
+  expect(screen.getAllByRole("textbox")).toHaveLength(4);
+  fireEvent.click(screen.getByRole("button", { name: "Use saved round" }));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("does not replay celebrations for old completed games", () => {
