@@ -1,3 +1,4 @@
+/** @jest-environment jsdom */
 import {
   phoneGameView,
   readPhoneGames,
@@ -174,15 +175,20 @@ it("drops a damaged game and keeps the others", () => {
   expect(readPhoneGames().games).toEqual([good]);
 });
 
-it("answers a save request once, and not after half an hour", () => {
+it("answers a save request once, for its own token, within half an hour", () => {
   const game = startPhoneGame({ winThreshold: 75, names: ["Ana", "Bo"] });
-  requestPhoneGameSave(game.id);
-  expect(takePhoneGameSave()).toEqual(game);
-  expect(takePhoneGameSave()).toBeUndefined();
+  requestPhoneGameSave(game.id, "one");
+  expect(takePhoneGameSave("one")).toEqual(game);
+  expect(takePhoneGameSave("one")).toBeUndefined();
 
-  requestPhoneGameSave(game.id);
-  const later = Date.now() + 31 * 60_000;
-  const now = jest.spyOn(Date, "now").mockReturnValue(later);
-  expect(takePhoneGameSave()).toBeUndefined();
-  now.mockRestore();
+  requestPhoneGameSave(game.id, "one");
+  expect(takePhoneGameSave("two")).toBeUndefined();
+
+  for (const minutes of [31, -31]) {
+    requestPhoneGameSave(game.id, "one");
+    const then = Date.now() + minutes * 60_000;
+    const now = jest.spyOn(Date, "now").mockReturnValue(then);
+    expect(takePhoneGameSave("one")).toBeUndefined();
+    now.mockRestore();
+  }
 });

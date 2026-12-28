@@ -11,6 +11,7 @@ describe("looksLikeHost", () => {
     ["Bo", ["bo"]],
     ["ดี", ["ดี"]],
     ["明", ["明"]],
+    ["진", ["진"]],
     ["げんじ", ["げんじ".normalize("NFD")]],
   ])("matches %p against %p", (guest, host) => {
     expect(looksLikeHost(guest, host)).toBe(true);

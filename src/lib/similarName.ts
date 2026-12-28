@@ -14,9 +14,9 @@ function normalize(name: string) {
 
 const lengthOf = (text: string) => Array.from(text).length;
 
-/** One letter says nothing, unless it is a whole name such as "明". */
+/** One letter says nothing, unless it is a whole name such as "明" or "진". */
 const isName = (text: string) =>
-  lengthOf(text) >= 2 || /^\p{Script=Han}$/u.test(text);
+  lengthOf(text) >= 2 || /^[\p{Script=Han}\uAC00-\uD7A3]$/u.test(text);
 
 /**
  * True when a guest's name looks like the host typed themselves in: the name

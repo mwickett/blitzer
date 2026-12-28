@@ -34,7 +34,7 @@ Every PostHog product event Blitzer sends, where it fires, and what it carries. 
 
 ## Signed-out games (client)
 
-A visitor can score a whole game on `/games/new` without an account. It stays in the browser, so these are the only record of it until `signed_out_game_claimed`. The `scoring_*` events above fire too, with the id the game keeps once it is saved. Session replays and autocapture skip the scoring screens of these games (`ph-no-capture`), because the names and scores are only on the phone; use the events below instead.
+A visitor can score a whole game on `/games/new` without an account. It stays in the browser, so these are the only record of it until `signed_out_game_claimed`. The `scoring_*` events above fire too, with the id the game keeps once it is saved. Session replays and autocapture skip the scoring screens of these games, the player list on their setup screen, and the "save it to your account?" screen (`ph-no-capture`), because the names and scores are only on the phone; use the events below instead.
 
 | Event | Fires when | Properties |
 | --- | --- | --- |

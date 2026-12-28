@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { SignUpButton, useAuth } from "@clerk/nextjs";
+import { useState } from "react";
+import { SignUpButton } from "@clerk/nextjs";
 import { usePostHog } from "posthog-js/react";
 import { ScoringShell } from "@/components/scoring/ScoringShell";
 import type { EntryMode } from "@/components/scoring/types";
@@ -13,14 +13,10 @@ import {
   savePhoneRound,
   setAsidePhoneGame,
   startPhoneGame,
-  takePhoneGameSave,
   type PhoneGame,
 } from "@/lib/phoneGames";
 import { PhoneGameSetup, type PhoneTable } from "./PhoneGameSetup";
 import { usePhoneGames } from "./usePhoneGames";
-
-/** Where signing up from a phone game comes back to; PhoneGameClaim saves it. */
-const SAVE_URL = "/games/new";
 
 function useTrack() {
   const posthog = usePostHog();
@@ -39,17 +35,6 @@ export function SignedOutGame() {
   const { games, activeId } = usePhoneGames();
   const [table, setTable] = useState<PhoneTable | undefined>();
   const active = games.find((game) => game.id === activeId);
-
-  // Back here still signed out means the sign-up was left. Forget the save it
-  // was for, or it would go to whoever signs in next.
-  const { isLoaded, isSignedIn } = useAuth();
-  useEffect(() => {
-    if (!isLoaded || isSignedIn) return;
-    takePhoneGameSave();
-    const forget = () => takePhoneGameSave();
-    window.addEventListener("pageshow", forget);
-    return () => window.removeEventListener("pageshow", forget);
-  }, [isLoaded, isSignedIn]);
 
   // A table keeps entering rounds the way it entered the last one.
   const lastRound = (active?.rounds.length ? [active] : games)
@@ -121,13 +106,17 @@ function SaveButton({
   children: React.ReactNode;
 }) {
   const track = useTrack();
+  const [token] = useState(() => crypto.randomUUID());
+  // Where PhoneGameClaim takes over, once there is an account.
+  const returnTo =
+    games.length === 1 ? `/games/new?save=${token}` : "/games/new";
   return (
-    <SignUpButton forceRedirectUrl={SAVE_URL} signInForceRedirectUrl={SAVE_URL}>
+    <SignUpButton forceRedirectUrl={returnTo} signInForceRedirectUrl={returnTo}>
       <button
         type="button"
         className={className}
         onClick={() => {
-          if (games.length === 1) requestPhoneGameSave(games[0].id);
+          if (games.length === 1) requestPhoneGameSave(games[0].id, token);
           track("signed_out_save_tapped", {
             placement,
             round_count: games[games.length - 1].rounds.length,
@@ -155,18 +144,23 @@ function PhoneGamePlay({
   const track = useTrack();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
-  const attempt = (action: () => void) => {
+  /** `refusal` replaces what storage says about not keeping a game. */
+  const attempt = (action: () => void, refusal?: string) => {
     setError("");
     try {
       action();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "That didn't work.");
+      setError(
+        refusal ??
+          (cause instanceof Error ? cause.message : "That didn't work."),
+      );
     }
   };
   const { players, winnerId } = phoneGameView(game);
 
   const saveRound: SaveRound = async (gameId, submission) => {
     const result = await savePhoneRound(gameId, submission);
+    if (result.ok) setError("");
     if (result.ok && !submission.round) {
       track("signed_out_round_recorded", {
         round_number: submission.roundNumber,
@@ -201,7 +195,8 @@ function PhoneGamePlay({
 
   const extras = (
     <div className="px-4 pt-6 text-center text-sm text-textMuted">
-      {error && (
+      {/* A finished game shows it above its pinned buttons instead. */}
+      {error && !winnerId && (
         <p role="alert" className="mb-2 text-loss">
           {error}
         </p>
@@ -212,7 +207,10 @@ function PhoneGamePlay({
           <button
             type="button"
             onClick={() =>
-              attempt(() => onLeave(() => removePhoneGame(game.id)))
+              attempt(
+                () => onLeave(() => removePhoneGame(game.id)),
+                "This browser wouldn't delete the game.",
+              )
             }
             className="min-h-11 px-2 font-semibold text-loss underline underline-offset-4"
           >
@@ -231,7 +229,12 @@ function PhoneGamePlay({
           {winnerId && (
             <button
               type="button"
-              onClick={() => attempt(() => onLeave(setAsidePhoneGame))}
+              onClick={() =>
+                attempt(
+                  () => onLeave(setAsidePhoneGame),
+                  "This browser wouldn't start another game.",
+                )
+              }
               className="min-h-11 px-3 font-semibold underline underline-offset-4"
             >
               New game, different players
@@ -273,7 +276,10 @@ function PhoneGamePlay({
           saveRound,
           error,
           onChangePlayers: () =>
-            attempt(() => onLeave(() => removePhoneGame(game.id))),
+            attempt(
+              () => onLeave(() => removePhoneGame(game.id)),
+              "This browser wouldn't change the players.",
+            ),
           saveOffer: (
             <SaveCard title="This game is only on this phone">
               Make a free account to keep it. You&rsquo;ll carry on from round{" "}

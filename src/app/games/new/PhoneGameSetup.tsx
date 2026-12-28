@@ -117,8 +117,8 @@ export function PhoneGameSetup({
             {seats.length} of {GAME_RULES.MAX_PLAYERS} seats
           </span>
         </legend>
-        {/* Names stay out of session replays until the game is saved. */}
-        <ul className="ph-mask mt-2.5 overflow-hidden rounded-2xl border-[1.5px] border-borderWarm bg-white">
+        {/* Analytics records no names from a game that is only on the phone. */}
+        <ul className="ph-no-capture mt-2.5 overflow-hidden rounded-2xl border-[1.5px] border-borderWarm bg-white">
           {seats.map((seat, index) => {
             const isHost = index === 0;
             return (

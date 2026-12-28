@@ -161,18 +161,21 @@ export function startPhoneGame(input: {
 /**
  * With `saved`, the copy that reached the account, the game goes only if it
  * is still that copy: another tab may have added a round while it was sent.
+ * Answers false when that kept it.
  *
  * @throws {Error} with a message for the player, when storage refuses.
  */
-export function removePhoneGame(id: string, saved?: PhoneGame) {
+export function removePhoneGame(id: string, saved?: PhoneGame): boolean {
   const { games, activeId } = readPhoneGames();
   const current = games.find((game) => game.id === id);
-  if (saved && JSON.stringify(current) !== JSON.stringify(saved)) return;
+  if (saved && current && JSON.stringify(current) !== JSON.stringify(saved))
+    return false;
   write({
     version: 1,
     activeId: activeId === id ? null : activeId,
     games: games.filter((game) => game.id !== id),
   });
+  return true;
 }
 
 /** Clears the table for another game; this one stays to be saved. */
@@ -181,34 +184,39 @@ export function setAsidePhoneGame() {
 }
 
 const SAVE_REQUEST_KEY = "blitzer:save-phone-game";
-/** Long enough to sign up, short enough not to act for whoever is next. */
+/** Long enough to sign up. */
 const SAVE_REQUEST_MS = 30 * 60_000;
 
 /**
  * Remembers, in this tab, which game "Save this game" was tapped on, so only
- * that one is saved without asking after sign-up.
+ * that one is saved without asking after sign-up. `token` also travels in the
+ * address sign-up returns to: whoever signs in by another way has no token,
+ * and is asked.
  */
-export function requestPhoneGameSave(id: string) {
+export function requestPhoneGameSave(id: string, token: string) {
   try {
     window.sessionStorage.setItem(
       SAVE_REQUEST_KEY,
-      JSON.stringify({ id, at: Date.now() }),
+      JSON.stringify({ id, token, at: Date.now() }),
     );
   } catch {
     // Without it, the player is asked about the game instead.
   }
 }
 
-/** The game to save now, if one was asked for. It answers only once. */
-export function takePhoneGameSave(): PhoneGame | undefined {
+/** The game `token` was made for, if it is still here. It answers only once. */
+export function takePhoneGameSave(token: string): PhoneGame | undefined {
   try {
     const text = window.sessionStorage.getItem(SAVE_REQUEST_KEY);
     window.sessionStorage.removeItem(SAVE_REQUEST_KEY);
     const request = JSON.parse(text ?? "null") as {
       id: string;
+      token: string;
       at: number;
     } | null;
-    if (!request || !(Date.now() - request.at < SAVE_REQUEST_MS)) return;
+    if (request?.token !== token) return;
+    const age = Date.now() - request.at;
+    if (!(age >= 0 && age < SAVE_REQUEST_MS)) return;
     return readPhoneGames().games.find((game) => game.id === request.id);
   } catch {
     return undefined;

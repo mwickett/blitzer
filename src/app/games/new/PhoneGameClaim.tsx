@@ -36,6 +36,7 @@ function countRounds({ rounds }: PhoneGame) {
   return rounds.length === 1 ? "1 round" : `${rounds.length} rounds`;
 }
 
+/** Why a game wasn't saved. */
 interface Problem {
   message: string;
   /** The account's answer won't change, so there is no point trying again. */
@@ -49,14 +50,22 @@ interface Problem {
  * The one "Save this game" was tapped on is saved without another question.
  * Any other is asked about, since someone else may have scored it here.
  */
-export function PhoneGameClaim({ children }: { children: ReactNode }) {
+export function PhoneGameClaim({
+  saveToken,
+  children,
+}: {
+  /** From the address, when the player is back from "Save this game". */
+  saveToken?: string;
+  children: ReactNode;
+}) {
   const router = useRouter();
   const { games } = usePhoneGames();
   const [savingId, setSavingId] = useState<string | null>(null);
   /** Shows only "Saving your game…", through to the game's own page. */
-  const [leaving, setLeaving] = useState(false);
+  const [leaving, setLeaving] = useState(!!saveToken);
   const [saved, setSaved] = useState<{ id: string; title: string }[]>([]);
   const [problems, setProblems] = useState<Record<string, Problem>>({});
+  const [undeletedId, setUndeletedId] = useState<string | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [later, setLater] = useState(false);
   const running = useRef(false);
@@ -83,22 +92,27 @@ export function PhoneGameClaim({ children }: { children: ReactNode }) {
           setLeaving(false);
           return;
         }
+        const saved = { id: result.gameId, title: describe(game) };
         const isLast = readPhoneGames().games.every(({ id }) => id === game.id);
         // Someone who has gone to another page meanwhile stays there.
-        if ((wasAskedFor || isLast) && mounted.current) {
-          setLeaving(true);
-          router.replace(`/games/${result.gameId}`);
-        } else {
-          setSaved((current) => [
-            ...current,
-            { id: result.gameId, title: describe(game) },
-          ]);
-        }
+        const opens = (wasAskedFor || isLast) && mounted.current;
+        if (opens) setLeaving(true);
+        let isCurrent = true;
         try {
-          removePhoneGame(game.id, game);
+          isCurrent = removePhoneGame(game.id, game);
         } catch {
           // It is in the account; saving the leftover again finds that copy.
         }
+        if (!isCurrent) {
+          report(game.id, {
+            message:
+              "This game changed on this phone while it was being saved. The saved one doesn’t have the change.",
+            final: true,
+            hasSavedVersion: true,
+          });
+          setLeaving(false);
+        } else if (opens) router.replace(`/games/${saved.id}`);
+        else setSaved((current) => [...current, saved]);
       } catch {
         report(game.id, {
           message: "Couldn’t save just now. This game is still on this phone.",
@@ -115,12 +129,18 @@ export function PhoneGameClaim({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     mounted.current = true;
-    const askedFor = takePhoneGameSave();
-    if (askedFor) queueMicrotask(() => void save(askedFor, true));
+    if (saveToken) {
+      const askedFor = takePhoneGameSave(saveToken);
+      queueMicrotask(() => {
+        if (askedFor) void save(askedFor, true);
+        // A second run of this effect finds the save under way.
+        else if (!running.current) setLeaving(false);
+      });
+    }
     return () => {
       mounted.current = false;
     };
-  }, [save]);
+  }, [save, saveToken]);
 
   if (leaving) {
     return (
@@ -135,7 +155,8 @@ export function PhoneGameClaim({ children }: { children: ReactNode }) {
   if (games.length === 0 || later) return children;
 
   return (
-    <div className="view-enter mx-auto w-full max-w-md px-4 py-10">
+    // Analytics records no names from a game that is only on the phone.
+    <div className="ph-no-capture view-enter mx-auto w-full max-w-md px-4 py-10">
       <h1 className="font-display text-[28px] font-bold leading-[1.1] tracking-[-0.02em] text-brandAccent">
         {games.length === 1
           ? "There’s a game on this phone"
@@ -146,7 +167,7 @@ export function PhoneGameClaim({ children }: { children: ReactNode }) {
         account? The host&rsquo;s scores become yours.
       </p>
       {saved.map((game) => (
-        <p key={game.id} role="status" className="ph-mask mt-3 text-sm text-textBody">
+        <p key={game.id} role="status" className="mt-3 text-sm text-textBody">
           Saved {game.title}.{" "}
           <Link
             href={`/games/${game.id}`}
@@ -167,7 +188,7 @@ export function PhoneGameClaim({ children }: { children: ReactNode }) {
             >
               <p
                 id={`phone-game-${game.id}`}
-                className="ph-mask text-base font-bold leading-tight text-brandAccent [overflow-wrap:anywhere]"
+                className="text-base font-bold leading-tight text-brandAccent [overflow-wrap:anywhere]"
               >
                 {describe(game)}
               </p>
@@ -177,6 +198,11 @@ export function PhoneGameClaim({ children }: { children: ReactNode }) {
               {problem && (
                 <p role="alert" className="mt-2 text-sm text-loss">
                   {problem.message}
+                </p>
+              )}
+              {undeletedId === game.id && (
+                <p role="alert" className="mt-2 text-sm text-loss">
+                  This browser wouldn&rsquo;t delete the game.
                 </p>
               )}
               <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -212,11 +238,9 @@ export function PhoneGameClaim({ children }: { children: ReactNode }) {
                       return setConfirmingId(game.id);
                     try {
                       removePhoneGame(game.id);
+                      setUndeletedId(null);
                     } catch {
-                      report(game.id, {
-                        message: "This browser wouldn’t delete the game.",
-                        final: !!problem?.final,
-                      });
+                      setUndeletedId(game.id);
                     }
                     setConfirmingId(null);
                   }}

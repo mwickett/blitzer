@@ -52,7 +52,7 @@ export interface PhoneGame {
   saveOffer: ReactNode;
   /** The finished game's pinned buttons, in place of rematch and share. */
   gameOverActions: ReactNode;
-  /** Why "Change players" didn't work; that button is on the entry screen. */
+  /** Why leaving or replacing the game didn't work. */
   error?: string;
 }
 
@@ -294,7 +294,8 @@ function ScoringSession({
         </p>
       )}
 
-      {hasConflict && draft && (
+      {/* A phone game has nothing to refresh, only a newer round to compare. */}
+      {hasConflict && draft && (!phoneGame || canReconcile) && (
         <section
           className="my-3 space-y-3 rounded-lg border bg-white p-3"
           aria-label="Review score conflict"
@@ -304,7 +305,6 @@ function ScoringSession({
               ? "Your draft is still here."
               : "Your draft is still here. Refresh to compare it with the saved round."}
           </p>
-          {/* A phone game follows its storage; the server has nothing newer. */}
           {!phoneGame && (
             <button
               type="button"
@@ -460,6 +460,7 @@ function ScoringSession({
                 spotlight={spotlight}
                 extras={extras}
                 phoneActions={phoneGame?.gameOverActions}
+                phoneError={phoneGame?.error}
                 onRematch={async () => {
                   const id = await cloneGame(gameId);
                   router.push(`/games/${id}`);

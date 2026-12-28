@@ -257,3 +257,38 @@ test("times from a wrong clock are put in order, not refused", async () => {
   const result = await claimPhoneGame(db, caller, named);
   assert.equal(!result.ok && result.reason, "invalid_input");
 });
+
+test("swapping two guests' scores is a different game, unless they can't be told apart", async () => {
+  const caller = await claimant();
+  const threePlayers = (names: [string, string]) => {
+    const input = phoneGame([[20, 15], [10, 12]]);
+    const third = { id: randomUUID(), name: names[1], isHost: false };
+    input.players[1].name = names[0];
+    input.players.push(third);
+    for (const round of input.rounds)
+      round.scores.push({ guestId: third.id, totalCardsPlayed: 9, blitzPileRemaining: 2, typedScore: null });
+    return input;
+  };
+  const swap = (input: ReturnType<typeof phoneGame>, rounds: number[]) => {
+    const swapped = structuredClone(input);
+    for (const index of rounds) {
+      const [, second, third] = swapped.rounds[index].scores;
+      [second.guestId, third.guestId] = [third.guestId, second.guestId];
+    }
+    return swapped;
+  };
+
+  const named = threePlayers(["Bo", "Cy"]);
+  await claimPhoneGame(db, caller, named);
+  assert.equal((await claimPhoneGame(db, caller, named)).ok, true);
+  for (const rounds of [[0], [0, 1]]) {
+    const result = await claimPhoneGame(db, caller, swap(named, rounds));
+    assert.equal(!result.ok && result.reason, "saved_differently");
+  }
+
+  const twins = threePlayers(["Bo", "Bo"]);
+  await claimPhoneGame(db, caller, twins);
+  const result = await claimPhoneGame(db, caller, swap(twins, [0]));
+  assert.equal(!result.ok && result.reason, "saved_differently");
+  assert.equal((await claimPhoneGame(db, caller, swap(twins, [0, 1]))).ok, true);
+});

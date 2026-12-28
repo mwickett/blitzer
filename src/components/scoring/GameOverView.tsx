@@ -44,6 +44,8 @@ interface GameOverViewProps {
    * of everything that needs the game to be on the server.
    */
   phoneActions?: ReactNode;
+  /** Why the last of those actions didn't work. */
+  phoneError?: string;
 }
 
 /** Spreads are averages, so they can carry one decimal place. */
@@ -104,6 +106,7 @@ export function GameOverView({
   spotlight,
   extras,
   phoneActions,
+  phoneError,
 }: GameOverViewProps) {
   const posthog = usePostHog();
   const [isRematching, setIsRematching] = useState(false);
@@ -323,7 +326,17 @@ export function GameOverView({
 
       {/* Spectators get a read-only result: sharing, but no rematch */}
       {phoneActions ? (
-        <StickyAction>{phoneActions}</StickyAction>
+        <StickyAction
+          notice={
+            phoneError && (
+              <p role="alert" className="mb-2 text-sm text-loss">
+                {phoneError}
+              </p>
+            )
+          }
+        >
+          {phoneActions}
+        </StickyAction>
       ) : showRematch ? (
         <StickyAction
           notice={

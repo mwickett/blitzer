@@ -34,26 +34,31 @@ const savedDifferently: Rejected<Reason> = {
 /** No phone kept a game before this; an older time is a clock that was wrong. */
 const EARLIEST = Date.UTC(2020, 0, 1);
 
-/** A round's scores as text. Guests have other ids once they are saved. */
-function describeRound(
-  scores: {
-    isHost: boolean;
-    blitzPileRemaining?: number | null;
-    totalCardsPlayed?: number | null;
-    typedScore?: number | null;
-  }[],
+interface SavedScore {
+  blitzPileRemaining?: number | null;
+  totalCardsPlayed?: number | null;
+  typedScore?: number | null;
+}
+
+/**
+ * Each player's scores, round by round, as text in no particular order. A
+ * guest goes by name here, having another id once saved. Two guests with one
+ * name and the same scores are the same either way round.
+ */
+function describeScores(
+  players: { name: string | null; scores: (SavedScore | undefined)[] }[],
 ) {
-  return scores
-    .map((score) =>
-      [
-        score.isHost ? "host" : "guest",
-        score.blitzPileRemaining ?? "",
-        score.totalCardsPlayed ?? "",
-        score.typedScore ?? "",
-      ].join(":"),
-    )
-    .sort()
-    .join("|");
+  const lines = players.map(({ name, scores }) =>
+    JSON.stringify([
+      name,
+      scores.map((score) => [
+        score?.blitzPileRemaining ?? null,
+        score?.totalCardsPlayed ?? null,
+        score?.typedScore ?? null,
+      ]),
+    ]),
+  );
+  return lines.sort().join("\n");
 }
 
 /**
@@ -80,46 +85,46 @@ export async function claimPhoneGame(
     };
   }
   const game = parsed.data;
-  const phoneHost = game.players.find((player) => player.isHost)!;
 
   const existingClaim = async (): Promise<ClaimResult | null> => {
     const existing = await db.game.findUnique({
       where: { id: game.id },
       select: {
         hostUserId: true,
-        rounds: {
-          orderBy: { round: "asc" },
+        players: {
           select: {
-            scores: {
-              select: {
-                userId: true,
-                blitzPileRemaining: true,
-                totalCardsPlayed: true,
-                typedScore: true,
-              },
-            },
+            userId: true,
+            guestId: true,
+            guestUser: { select: { name: true } },
           },
         },
+        rounds: { orderBy: { round: "asc" }, select: { scores: true } },
       },
     });
     if (!existing) return null;
     if (existing.hostUserId !== host.id) return takenByAnother;
-    const saved = existing.rounds.map(({ scores }) =>
-      describeRound(
-        scores.map((score) => ({ ...score, isHost: score.userId === host.id })),
-      ),
-    );
-    const hasEveryRound = game.rounds.every(
-      ({ scores }, index) =>
-        saved[index] ===
-        describeRound(
-          scores.map((score) => ({
-            ...score,
-            isHost: score.guestId === phoneHost.id,
-          })),
+    // The account's copy may have more rounds; it must have all of these.
+    const saved = describeScores(
+      existing.players.map((player) => ({
+        name: player.guestUser?.name ?? null,
+        scores: game.rounds.map((_, index) =>
+          existing.rounds[index]?.scores.find(
+            (score) =>
+              score.userId === player.userId &&
+              score.guestId === player.guestId,
+          ),
         ),
+      })),
     );
-    return hasEveryRound ? { ok: true, gameId: game.id } : savedDifferently;
+    const sent = describeScores(
+      game.players.map((player) => ({
+        name: player.isHost ? null : player.name,
+        scores: game.rounds.map((round) =>
+          round.scores.find((score) => score.guestId === player.id),
+        ),
+      })),
+    );
+    return saved === sent ? { ok: true, gameId: game.id } : savedDifferently;
   };
   const claimed = await existingClaim();
   if (claimed) return claimed;
