@@ -235,9 +235,9 @@ describe("summarizeMomentHistory", () => {
   it("only counts a win right after a loss as a bounce back, whatever order games load in", () => {
     const even = { a: [16, 16, 16, 16, 16], b: [1, 1, 1, 1, 1], c: [0, 0, 0, 0, 0] };
     const won = (day: number, winnerId: string | null) => game(`d${day}`, `2026-09-0${day}T00:00:00Z`, winnerId, even);
-    // Won, won, lost, (unfinished), won.
-    const run = [won(5, "a"), won(1, "a"), won(3, "b"), won(2, "a"), won(4, null)];
-    expect(summarizeMomentHistory(run, "a").mine.bounce_back).toBe(1);
+    // Lost, won, lost, won, (no winner), won. The last win follows a win.
+    const run = [won(1, "b"), won(3, "b"), won(4, "a"), won(2, "a"), won(5, null), won(6, "a")];
+    expect(summarizeMomentHistory(run, "a").mine.bounce_back).toBe(2);
   });
 
   it("skips games with no rounds and keeps the newest of two equally wild games", () => {

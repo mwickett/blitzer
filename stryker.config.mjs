@@ -6,7 +6,7 @@ const config = {
   coverageAnalysis: "perTest",
   jest: { configFile: "jest.mutation.config.js" },
   // Constants evaluated on import re-run every test file, which takes most of
-  // the time. Pass --ignoreStatic=false to include them.
+  // the time. Set this to false to include them.
   ignoreStatic: true,
   mutate: [
     "src/lib/gameLogic.ts",

@@ -42,6 +42,7 @@ module.exports = async () => ({
   collectCoverageFrom: [
     'src/**/*.{js,jsx,ts,tsx}',
     '!src/**/*.d.ts',
+    '!src/**/*.test.{ts,tsx}',
     '!src/**/_*.{js,jsx,ts,tsx}',
     '!src/**/*.stories.{js,jsx,ts,tsx}',
     '!src/generated/prisma/**',

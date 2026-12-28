@@ -75,9 +75,11 @@ describe("dashboard layout", () => {
     expect(rivalsBack.order).toEqual([...allIds.filter((id) => id !== "rivals"), "rivals"]);
   });
 
-  it("is only the default layout when the hidden cards match too, in any order", () => {
+  it("is only the default layout when the hidden cards match too", () => {
     const layout = defaultDashboardLayout();
     expect(isDefaultLayout({ ...layout, hidden: [] })).toBe(false);
+    // As many hidden cards as the default, but a different one.
+    expect(isDefaultLayout({ ...layout, hidden: ["record"] })).toBe(false);
     expect(isDefaultLayout({ ...layout, hidden: ["averages", "record"] })).toBe(false);
   });
 });

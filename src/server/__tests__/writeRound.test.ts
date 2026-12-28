@@ -143,6 +143,18 @@ describe("adding a round", () => {
   });
 });
 
+it("refuses a round that leaves out one of three players", async () => {
+  const { game, add } = table([]);
+  game.players.push({
+    ...game.players[0], id: "s3", userId: "cal", guestId: null, guestUser: null, user: { username: "Cal", clerk_user_id: "clerk-cal" },
+  });
+  expect(await add(1, [ann(20), gran(9)])).toMatchObject({
+    ok: false,
+    message: "Scores must match the players in this game.",
+  });
+  expect(game.rounds).toEqual([]);
+});
+
 describe("sending the same round twice", () => {
   it("saves it once, whatever order the players are in", async () => {
     const { game, add } = table([[ann(20), gran(10, 1)]]);
@@ -215,6 +227,7 @@ describe("correcting a round", () => {
   it.each([
     ["is missing a player", [ann(20)]],
     ["has one player twice", [ann(20), ann(9)]],
+    ["has everyone plus a repeat", [ann(20), gran(9), ann(9)]],
     ["includes someone who isn't playing", [ann(20), { userId: "bea", totalCardsPlayed: 9, blitzPileRemaining: 1 }]],
     ["has an extra player", [ann(20), gran(9), { userId: "bea", totalCardsPlayed: 9, blitzPileRemaining: 1 }]],
   ])("refuses to correct a stored round that %s", async (_, stored) => {

@@ -1,6 +1,6 @@
 // Runs the unit and component tests at moments that tend to break date code.
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,8 @@ const moments = [
 ];
 
 function run({ name, ...env }) {
+  // Jest caches the config, so each moment needs its own cache.
+  const cache = mkdtempSync(join(tmpdir(), "blitzer-dates-"));
   return new Promise((resolve) => {
     const child = spawn(
       process.execPath,
@@ -20,8 +22,7 @@ function run({ name, ...env }) {
         jest,
         "--silent",
         "--maxWorkers=2",
-        // Jest caches the config, so each moment needs its own cache.
-        `--cacheDirectory=${mkdtempSync(join(tmpdir(), "blitzer-dates-"))}`,
+        `--cacheDirectory=${cache}`,
         ...process.argv.slice(2),
       ],
       { env: { ...process.env, ...env } },
@@ -30,6 +31,7 @@ function run({ name, ...env }) {
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
     child.on("close", (code) => {
+      rmSync(cache, { recursive: true, force: true });
       console.log(`${code === 0 ? "✓" : "✗"} ${name} (TZ=${env.TZ} TEST_NOW=${env.TEST_NOW})`);
       if (code !== 0) console.log(output);
       resolve(code === 0);

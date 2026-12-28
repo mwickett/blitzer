@@ -5,19 +5,26 @@ const testFiles = ["src/**/*.test.{ts,tsx}", "tests/**/*.test.ts"];
 // Each message says what to do instead. See docs/testing.md.
 const testRules = [
   {
-    selector: "CallExpression[callee.name='setTimeout']",
+    selector:
+      "CallExpression[callee.name='setTimeout'], CallExpression[callee.object.name=/^(global|globalThis|window)$/][callee.property.name='setTimeout']",
     message:
       "Don't sleep in a test. Await the visible result with findBy*, or fake the timer and advance it.",
   },
   {
     selector:
-      "CallExpression[callee.name=/^(it|test)$/][arguments.length>2], CallExpression[callee.object.name='jest'][callee.property.name='setTimeout']",
+      [
+        "CallExpression[callee.name=/^(it|test)$/][arguments.length>2]",
+        "CallExpression[callee.callee.property.name='each'][arguments.length>2]",
+        "CallExpression[callee.name=/^(before|after)(Each|All)$/][arguments.length>1]",
+        "CallExpression[callee.object.name='jest'][callee.property.name='setTimeout']",
+      ].join(", "),
     message:
       "Don't raise a test's time limit. Find what it is waiting for and control that instead.",
   },
   {
-    selector: "MemberExpression[object.name=/^(it|test|describe)$/][property.name='only']",
-    message: "Remove .only so the rest of the file still runs.",
+    selector:
+      "MemberExpression[object.name=/^(it|test|describe)$/][property.name='only'], CallExpression[callee.name=/^(fit|fdescribe)$/]",
+    message: "Remove this focus so the rest of the file still runs.",
   },
 ];
 
