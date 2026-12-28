@@ -319,7 +319,7 @@ describe("calcRaceForecast", () => {
         { id: "leader", score: 3, roundsPlayed: 3 },
         { id: "trailing", score: 0, roundsPlayed: 3 },
       ],
-      75,
+      2000,
       {
         leader: [1, 1, 1],
         trailing: [0, 0, 0],
@@ -363,8 +363,12 @@ describe("calcRaceForecast", () => {
     );
 
     expect(forecast).not.toBeNull();
-    expect(forecast!.players.a.winProbability).toBe(50);
-    expect(forecast!.players.b.winProbability).toBe(50);
+    expect(forecast!.unresolvedProbability).toBe(0);
+    expect(
+      Math.abs(
+        forecast!.players.a.winProbability - forecast!.players.b.winProbability
+      )
+    ).toBeLessThanOrEqual(3);
     expect(forecast!.players.a.winningRound?.median).toBe(6);
     expect(forecast!.players.b.winningRound?.median).toBe(6);
     expect(forecastSum(forecast!)).toBe(100);
@@ -384,7 +388,7 @@ describe("calcRaceForecast", () => {
     );
 
     expect(forecast).not.toBeNull();
-    expect(forecast!.players.close.nextRoundWinProbability).toBeGreaterThan(90);
+    expect(forecast!.players.close.nextRoundWinProbability).toBeGreaterThan(75);
     expect(forecast!.players.close.nextRoundWinProbability).toBeLessThanOrEqual(
       forecast!.players.close.winProbability
     );
@@ -421,10 +425,14 @@ describe("calcRaceForecast", () => {
 
     expect(forecast).not.toBeNull();
     expect(forecast!.usesMechanicsModel).toBe(true);
-    expect(forecast!.players.close.nextRoundWinProbability).toBe(100);
-    expect(forecast!.players.close.nextRoundBlitzWinProbability).toBe(100);
-    expect(forecast!.players.close.nextRoundSwingProbability).toBe(100);
-    expect(forecast!.players.steady.nextRoundSwingProbability).toBe(0);
+    const { close, steady } = forecast!.players;
+    expect(close.nextRoundWinProbability).toBeGreaterThan(50);
+    expect(close.nextRoundBlitzWinProbability).toBeGreaterThan(50);
+    expect(close.nextRoundSwingProbability).toBeGreaterThan(50);
+    expect(steady.nextRoundWinProbability).toBe(0);
+    expect(steady.nextRoundSwingProbability).toBeLessThan(
+      close.nextRoundSwingProbability
+    );
   });
 
   it("conditions mechanics-mode future rounds on at least one blitzer", () => {
@@ -459,11 +467,11 @@ describe("calcRaceForecast", () => {
     expect(
       forecast!.players.a.nextRoundWinProbability +
         forecast!.players.b.nextRoundWinProbability
-    ).toBe(100);
+    ).toBeGreaterThanOrEqual(98);
     expect(
       forecast!.players.a.nextRoundBlitzWinProbability +
         forecast!.players.b.nextRoundBlitzWinProbability
-    ).toBe(100);
+    ).toBeGreaterThan(80);
   });
 
   it("keeps swing probability separate from next-round win probability", () => {
@@ -495,7 +503,7 @@ describe("calcRaceForecast", () => {
 
     expect(forecast).not.toBeNull();
     expect(forecast!.players.trailer.nextRoundWinProbability).toBe(0);
-    expect(forecast!.players.trailer.nextRoundSwingProbability).toBe(100);
+    expect(forecast!.players.trailer.nextRoundSwingProbability).toBeGreaterThan(50);
   });
 
   it("returns player outcomes plus unresolved outcomes that sum to 100", () => {
@@ -554,23 +562,128 @@ describe("calcRaceForecast", () => {
       expect(good).toBeGreaterThan(bad);
     });
 
-    it("counts typed rounds when another round was entered as cards", () => {
+    it("counts a typed round when the others were entered as cards", () => {
+      // Level on the card rounds; the typed round is what separates them.
+      const cards = [
+        { totalCardsPlayed: 14, blitzPileRemaining: 2 },
+        { totalCardsPlayed: 10, blitzPileRemaining: 0 },
+        { totalCardsPlayed: 16, blitzPileRemaining: 3 },
+      ];
       const forecast = calcRaceForecast(
         [
-          { id: "leader", score: 55, roundsPlayed: 5 },
-          { id: "chaser", score: 40, roundsPlayed: 5 },
+          { id: "a", score: 60, roundsPlayed: 4 },
+          { id: "b", score: 15, roundsPlayed: 4 },
         ],
-        75,
-        { leader: [2, 13, 14, 12, 14], chaser: [16, 6, 5, 7, 6] },
-        {
-          roundSamplesByPlayer: {
-            leader: [{ totalCardsPlayed: 12, blitzPileRemaining: 5 }],
-            chaser: [{ totalCardsPlayed: 16, blitzPileRemaining: 0 }],
-          },
-        }
+        300,
+        { a: [10, 10, 10, 30], b: [10, 10, 10, -15] },
+        { roundSamplesByPlayer: { a: cards, b: cards } }
+      )!;
+      const cardRoundsOnly = calcRaceForecast(
+        [
+          { id: "a", score: 60, roundsPlayed: 3 },
+          { id: "b", score: 15, roundsPlayed: 3 },
+        ],
+        300,
+        { a: [10, 10, 10], b: [10, 10, 10] },
+        { roundSamplesByPlayer: { a: cards, b: cards } }
       )!;
 
-      expect(forecast.players.leader.winProbability).toBeGreaterThan(80);
+      expect(forecast.usesMechanicsModel).toBe(false);
+      expect(forecast.players.a.winProbability).toBeGreaterThan(
+        cardRoundsOnly.players.a.winProbability
+      );
+    });
+
+    it.each([
+      ["typed", undefined],
+      [
+        "card",
+        {
+          behind: [[10, 2], [9, 0], [13, 4]],
+          ahead: [[12, 0], [16, 3], [13, 0]],
+        },
+      ],
+    ])(
+      "keeps the race open after three %s rounds when nobody has history",
+      (_entry, cards) => {
+        const samples = (rounds: number[][]) =>
+          rounds.map(([totalCardsPlayed, blitzPileRemaining]) => ({
+            totalCardsPlayed,
+            blitzPileRemaining,
+          }));
+        const forecast = calcRaceForecast(
+          [
+            { id: "behind", score: 20, roundsPlayed: 3 },
+            { id: "ahead", score: 35, roundsPlayed: 3 },
+          ],
+          75,
+          { behind: [6, 9, 5], ahead: [12, 10, 13] },
+          cards && {
+            roundSamplesByPlayer: {
+              behind: samples(cards.behind),
+              ahead: samples(cards.ahead),
+            },
+          }
+        )!;
+
+        expect(forecast.usesMechanicsModel).toBe(Boolean(cards));
+        expect(forecast.players.behind.winProbability).toBeGreaterThanOrEqual(10);
+        expect(forecast.players.behind.winProbability).toBeLessThan(40);
+      }
+    );
+
+    it("keeps using a typed history once card rounds come in", () => {
+      const typedHistory = (playerId: string, meanDelta: number) => ({
+        ...regular,
+        playerId,
+        meanDelta,
+        breakdownRounds: 5,
+        blitzRate: 0.35,
+      });
+      const oddsAfter = (rounds: number) => {
+        const cards = Array.from({ length: rounds }, () => ({
+          totalCardsPlayed: 16,
+          blitzPileRemaining: 3,
+        }));
+        const deltas = Array.from({ length: rounds }, () => 10);
+        return calcRaceForecast(
+          ["strong", "weak"].map((id) => ({
+            id,
+            score: 10 * rounds,
+            roundsPlayed: rounds,
+          })),
+          75,
+          { strong: deltas, weak: deltas },
+          {
+            predictionProfiles: {
+              strong: typedHistory("strong", 15),
+              weak: typedHistory("weak", 5),
+            },
+            roundSamplesByPlayer: { strong: cards, weak: cards },
+          }
+        )!.players.strong.winProbability;
+      };
+
+      expect(oddsAfter(2)).toBeGreaterThan(65);
+      expect(oddsAfter(3)).toBeGreaterThan(65);
+      expect(oddsAfter(4)).toBeGreaterThan(60);
+    });
+
+    it("judges a regular and a newcomer alike after the same first round", () => {
+      const forecast = calcRaceForecast(
+        [
+          { id: "newcomer", score: -6, roundsPlayed: 1 },
+          { id: "regular", score: -6, roundsPlayed: 1 },
+        ],
+        75,
+        { newcomer: [-6], regular: [-6] },
+        { predictionProfiles: { regular } }
+      )!;
+      const { newcomer, regular: known } = forecast.players;
+
+      expect(
+        Math.abs(newcomer.winProbability - known.winProbability)
+      ).toBeLessThanOrEqual(4);
     });
 
     it("lets a typed game outweigh what the cards said in earlier games", () => {

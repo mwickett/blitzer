@@ -40,9 +40,10 @@ export default function ReadingYourStats() {
         <p>
           Mid-game, Blitzer estimates each player&apos;s chance of winning by
           simulating the rest of the game thousands of times. The simulation
-          runs on how this table has been scoring tonight, not on a generic
-          assumption. It normally needs three rounds before it has enough to go
-          on. In a Circle game, when players already have enough prior rounds in
+          runs on how this table has been scoring tonight. A few rounds
+          don&apos;t say much about one player, so early odds stay cautious and
+          sharpen as the game goes on. It normally needs three rounds before it
+          has enough to go on. In a Circle game, when players already have enough prior rounds in
           that Circle, it can start sooner. Pickup games always wait for three
           rounds tonight.
         </p>
