@@ -36,6 +36,8 @@ interface BetweenRoundsViewProps {
   predictionProfiles?: PredictionProfilesByPlayer;
   /** Tag, note and photos, kept above the pinned action. */
   extras?: ReactNode;
+  /** The offer to keep a phone-only game, under the scoreboard. */
+  saveOffer?: ReactNode;
 }
 
 /** The standings in one line, the way someone at the table would say it. */
@@ -69,6 +71,7 @@ export function BetweenRoundsView({
   canEdit = true,
   predictionProfiles,
   extras,
+  saveOffer,
 }: BetweenRoundsViewProps) {
   const posthog = usePostHog();
 
@@ -132,6 +135,8 @@ export function BetweenRoundsView({
         winThreshold={winThreshold}
         scoresByRound={scoresByRound}
       />
+
+      {saveOffer}
 
       {recapGameId && canEdit && (
         <RoundRecap key={recapKey} gameId={recapGameId} roundsPlayed={rounds.length} />

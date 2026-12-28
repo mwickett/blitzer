@@ -19,6 +19,13 @@ export default function GettingStarted() {
       />
 
       <Prose>
+        <p>
+          You can score a whole game without an account: start a game, type in
+          the names and enter each round. It stays on your phone until you make
+          a free account to save it. The steps below are for games you play
+          signed in.
+        </p>
+
         <h2>1. Pick how you are playing</h2>
         <p>
           When you start a new game, Blitzer asks whether it is a pickup game or

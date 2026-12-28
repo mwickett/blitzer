@@ -54,7 +54,11 @@ const TOPICS = [
 
 const FAQ = [
   {
-    q: "Do all the players need an account?",
+    q: "Do I need an account to keep score?",
+    a: "No. Start a game, type in the names and score it on your phone. The game stays on that phone until you make a free account, which saves it and adds it to your stats.",
+  },
+  {
+    q: "Do the other players need accounts?",
     a: "Anyone joining from their own phone does. They sign in as they scan the code, and it is free. If someone would rather not make one, the host can add them as a guest instead. Guests are scored exactly like everyone else; they just cannot open the game themselves.",
   },
   {
@@ -71,7 +75,7 @@ const FAQ = [
   },
   {
     q: "Can I share the result with people who do not use Blitzer?",
-    a: "Yes. Every finished game has a page anyone can open with the link. No account needed.",
+    a: "Yes. Every finished game saved to an account has a page anyone can open with the link. They do not need an account to see it.",
   },
   {
     q: "Is this made by Dutch Blitz?",

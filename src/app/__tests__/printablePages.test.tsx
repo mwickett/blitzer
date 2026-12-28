@@ -50,9 +50,9 @@ describe("/start", () => {
       screen.getByRole("heading", { level: 1, name: "Score this game on one phone" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Only the person keeping score needs one."),
+      screen.getByText("Up to eight players. You don't need an account to start."),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Start a game" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Start a game" })).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "How scoring works" }),
     ).toHaveAttribute("href", "/guide/how-scoring-works");

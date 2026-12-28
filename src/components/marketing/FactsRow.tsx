@@ -4,14 +4,15 @@ import { GAME_RULES } from "@/lib/validation/gameRules";
 /**
  * Each fact must stay true of the product: the player cap comes from
  * GAME_RULES, guests are added by the host, recorded rounds stay editable
- * after a game ends, and every finished game has a public link.
+ * after a game ends, and every finished game
+ * saved to an account has a public link.
  */
 export const FACTS = [
   "Free",
   `Up to ${GAME_RULES.MAX_PLAYERS} players`,
   "Guests welcome",
   "Fix any score",
-  "Share results with a link",
+  "Share saved games with a link",
 ];
 
 export function FactsRow({ className }: { className?: string }) {

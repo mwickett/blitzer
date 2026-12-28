@@ -9,7 +9,11 @@ import { GameOverView } from "./GameOverView";
 import { RoundEditor } from "./RoundEditor";
 import { roundEditButtonId } from "./RoundHistoryTable";
 import { findPlayerScore } from "./utils";
-import { newRoundDraft, useScoringDraft } from "./useScoringDraft";
+import {
+  newRoundDraft,
+  useScoringDraft,
+  type SaveRound,
+} from "./useScoringDraft";
 import {
   type EntryMode,
   type PlayerWithScore,
@@ -39,6 +43,19 @@ function savedEntry(score: RoundScoreData | undefined) {
   };
 }
 
+/** A game kept on this phone, with nothing of it on the server. */
+export interface PhoneGame {
+  saveRound: SaveRound;
+  /** Leaves the first round, before anything is scored, for the setup. */
+  onChangePlayers: () => void;
+  /** Shown under the scoreboard between rounds. */
+  saveOffer: ReactNode;
+  /** The finished game's pinned buttons, in place of rematch and share. */
+  gameOverActions: ReactNode;
+  /** Why leaving or replacing the game didn't work. */
+  error?: string;
+}
+
 interface ScoringShellProps {
   gameId: string;
   currentRoundNumber: number;
@@ -62,6 +79,7 @@ interface ScoringShellProps {
   spotlight?: ReactNode;
   /** Page sections kept above the pinned action: tag, note, photos. */
   extras?: ReactNode;
+  phoneGame?: PhoneGame;
 }
 
 export function ScoringShell(props: ScoringShellProps) {
@@ -86,6 +104,7 @@ function ScoringSession({
   share,
   spotlight,
   extras,
+  phoneGame,
 }: ScoringShellProps) {
   const router = useRouter();
   const [preferredMode, setPreferredMode] = useState(entryMode);
@@ -95,7 +114,12 @@ function ScoringSession({
       ? newRoundDraft(players, currentRoundNumber, preferredMode)
       : null;
   // The save action sends the refreshed page back with its response.
-  const session = useScoringDraft(gameId, initialDraft, setSavedRound);
+  const session = useScoringDraft(
+    gameId,
+    initialDraft,
+    setSavedRound,
+    phoneGame?.saveRound,
+  );
   const { draft, isSaving, hasConflict } = session;
   const returnFocusTo = useRef<string | null>(null);
 
@@ -202,6 +226,8 @@ function ScoringSession({
   const changeMode = (mode: EntryMode) => {
     session.setMode(mode);
     setPreferredMode(mode);
+    // The preference belongs to an account, which a phone game doesn't have.
+    if (phoneGame) return;
     // The preference is a convenience; the draft switches even if it fails.
     saveScoreEntryMode(mode === "total" ? "TOTAL" : "CARDS").catch(() => {});
   };
@@ -259,22 +285,36 @@ function ScoringSession({
         </p>
       )}
 
-      {hasConflict && draft && (
+      {/* From "Change players", which only the first round offers. */}
+      {draft && rounds.length === 0 && phoneGame?.error && (
+        <p
+          role="alert"
+          className="my-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800"
+        >
+          {phoneGame.error}
+        </p>
+      )}
+
+      {/* A phone game has nothing to refresh, only a newer round to compare. */}
+      {hasConflict && draft && (!phoneGame || canReconcile) && (
         <section
           className="my-3 space-y-3 rounded-lg border bg-white p-3"
           aria-label="Review score conflict"
         >
           <p className="text-sm">
-            Your draft is still here. Refresh to compare it with the saved
-            round.
+            {phoneGame
+              ? "Your draft is still here."
+              : "Your draft is still here. Refresh to compare it with the saved round."}
           </p>
-          <button
-            type="button"
-            onClick={() => router.refresh()}
-            className="underline"
-          >
-            Refresh current scores
-          </button>
+          {!phoneGame && (
+            <button
+              type="button"
+              onClick={() => router.refresh()}
+              className="underline"
+            >
+              Refresh current scores
+            </button>
+          )}
           {canReconcile && (
             <>
               <div className="overflow-x-auto">
@@ -387,7 +427,14 @@ function ScoringSession({
           onUpdate={session.update}
           onModeChange={changeMode}
           onSubmit={session.submit}
-          onCancel={rounds.length || isFinished ? session.cancel : undefined}
+          onCancel={
+            rounds.length || isFinished
+              ? session.cancel
+              : phoneGame?.onChangePlayers
+          }
+          cancelLabel={
+            phoneGame && !rounds.length ? "Change players" : undefined
+          }
           notice={notice}
         />
       )}
@@ -413,6 +460,8 @@ function ScoringSession({
                 share={share}
                 spotlight={spotlight}
                 extras={extras}
+                phoneActions={phoneGame?.gameOverActions}
+                phoneError={phoneGame?.error}
                 onRematch={async () => {
                   const id = await cloneGame(gameId);
                   router.push(`/games/${id}`);
@@ -423,6 +472,7 @@ function ScoringSession({
           ) : (
             <BetweenRoundsView
               extras={extras}
+              saveOffer={phoneGame?.saveOffer}
               recapGameId={recapEnabled ? gameId : undefined}
               players={effectivePlayers}
               rounds={effectiveRounds}

@@ -18,6 +18,7 @@ interface ScoreEntryViewProps {
   onModeChange: (mode: EntryMode) => void;
   onSubmit: () => void;
   onCancel?: () => void;
+  cancelLabel?: string;
   notice?: ReactNode;
 }
 
@@ -31,6 +32,7 @@ export function ScoreEntryView({
   onModeChange,
   onSubmit,
   onCancel,
+  cancelLabel,
   notice,
 }: ScoreEntryViewProps) {
   return (
@@ -47,6 +49,7 @@ export function ScoreEntryView({
       onModeChange={onModeChange}
       onSubmit={onSubmit}
       onCancel={onCancel}
+      cancelLabel={cancelLabel}
       notice={notice}
     />
   );

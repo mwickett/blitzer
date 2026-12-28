@@ -27,16 +27,16 @@ export const metadata: Metadata = {
 
 const STEPS = [
   {
-    title: "Make a free account",
-    body: "Only the person keeping score needs one.",
-  },
-  {
-    title: "Add the players",
-    body: "Anyone without an account plays as a guest, added by name.",
+    title: "Type everyone's names",
+    body: "Up to eight players. You don't need an account to start.",
   },
   {
     title: "Enter each round",
     body: "Cards played and cards left in each Blitz pile. Blitzer does the rest.",
+  },
+  {
+    title: "Save it if you want to",
+    body: "A free account keeps the game and starts your stats.",
   },
 ];
 

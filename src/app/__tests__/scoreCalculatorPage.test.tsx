@@ -23,7 +23,7 @@ describe("/guide/score-calculator", () => {
     ).toHaveAttribute("href", "/guide/score-sheet");
     // Signed out, the call to action is Clerk's sign-up button.
     expect(
-      screen.getByRole("button", { name: "Start a game" }),
+      screen.getByRole("link", { name: "Start a game" }),
     ).toBeInTheDocument();
   });
 
