@@ -5,10 +5,11 @@ import { NextResponse } from "next/server";
 // live in each page and route (see server/pageAuth.ts), so game detail pages
 // stay public spectator views.
 export default clerkMiddleware((_auth, request) => {
-  // Crawlers request paths such as "/guide\". On Vercel those reach a page
-  // module that doesn't exist and answer 500, so show the not-found page. The
-  // target must match no page: Vercel serves "/_not-found" itself as a 200.
-  if (/(?:%5C|\\)$/i.test(request.nextUrl.pathname))
+  // Crawlers request paths such as "/guide%5C" and "/guide%5Cscoring". Vercel
+  // reads the backslash as a slash, picks that page, then looks for a module
+  // that doesn't exist and answers 500, so show the not-found page. The target
+  // must match no page: Vercel serves "/_not-found" itself as a 200.
+  if (/%5C/i.test(request.nextUrl.pathname))
     return NextResponse.rewrite(new URL("/no-such-page", request.url));
 });
 

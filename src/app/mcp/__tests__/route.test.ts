@@ -373,7 +373,11 @@ describe("MCP route authentication", () => {
       return request;
     };
     const discovered = await rpcResult(await POST(modernRequest("server/discover")));
-    expect(discovered.result.capabilities.tools).toEqual({ listChanged: false });
+    // All of them: a prompt or resource added later would bring back the SDK's
+    // listChanged default, and the idle streams with it.
+    expect(discovered.result.capabilities).toEqual({
+      tools: { listChanged: false },
+    });
 
     const stream = await POST(
       modernRequest("subscriptions/listen", {
